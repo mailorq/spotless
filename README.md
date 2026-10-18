@@ -43,7 +43,7 @@ Production binary (use the Tauri CLI; a plain `cargo build --release` produces a
 npm run tauri build -- --no-bundle -- --locked
 ```
 
-Checks run in CI on pushes to `main` and `dev` and on all pull requests:
+Checks run in CI on pushes to `main`, `dev`, `feature/*`, `fix/*` and `hotfix/*` and on all pull requests:
 
 ```bash
 node scripts/check-versions.mjs
