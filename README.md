@@ -2,53 +2,73 @@
 
 Lightweight open-source desktop audio player and importer for a local, offline-first music library.
 
-Status: early development. Stage 1 (project foundation) only; there is no playable build yet.
+Status: early development. The repository currently contains only the project foundation (workspace, window shell, CI). Nothing under "Design goals" is implemented yet.
 
-## Principles
+## Design goals (not implemented yet)
 
-- Offline-first: playback, search and library management work without a network. The network is used only for import, metadata lookup and updates.
-- No telemetry, no accounts, no server component.
+- Offline-first: playback, search and library management work without a network. The network is meant to be used only for import, metadata lookup and updates.
+- No telemetry, no accounts, no server component. This describes the application's own code; the operating system's web component (WebView2 on Windows, WebKit elsewhere) is outside the project's control.
 - Local library: a SQLite database plus a content-addressed file pool. Playlists are references to tracks, so a track added to many playlists is stored once.
-- Imports never bypass DRM. See [DISCLAIMER.md](DISCLAIMER.md).
+- Spotify and Apple Music links are meant to be used only to read track lists. The project's own code does not download or record audio from them and does not decrypt DRM-protected content. See [DISCLAIMER.md](DISCLAIMER.md).
 
 ## Stack
 
-Tauri v2, Rust workspace, React and TypeScript frontend. `ffmpeg`, `ffprobe` and `yt-dlp` are used as independent sidecar binaries.
+Tauri v2, Rust workspace, React and TypeScript frontend. `ffmpeg`, `ffprobe` and `yt-dlp` are planned as independent sidecar binaries.
 
 ## Layout
 
 | Path | Purpose |
 |---|---|
-| `crates/core` | Domain types and trait boundaries, no I/O |
-| `crates/audio` | Playback engine, queue, decoding |
-| `crates/ingest` | Download, quarantine, validation, normalization |
-| `crates/metadata` | Source resolving, track matching, tags, cover art |
-| `crates/storage` | SQLite database and file pool |
-| `src-tauri` | Tauri adapter: commands, events, window |
+| `crates/core` | Domain types and trait boundaries, no I/O (empty) |
+| `crates/audio` | Playback engine, queue, decoding (empty) |
+| `crates/ingest` | Download, quarantine, validation, normalization (empty) |
+| `crates/metadata` | Source resolving, track matching, tags, cover art (empty) |
+| `crates/storage` | SQLite database and file pool (empty) |
+| `src-tauri` | Tauri adapter: window, navigation guard |
 | `src` | React frontend |
 | `docs/decisions` | Decision records with sources |
 
 ## Development
 
-Requirements: Rust 1.90 or newer, Node.js 24 LTS, the Tauri v2 platform prerequisites (https://v2.tauri.app/start/prerequisites/).
+Requirements: the Rust toolchain pinned in `rust-toolchain.toml` (the minimum supported version is 1.90, but only the pinned version is tested), Node.js 24 LTS (`^24.15.0`), `cargo-deny` (`cargo install --locked cargo-deny`), and the Tauri v2 platform prerequisites (https://v2.tauri.app/start/prerequisites/).
 
 ```bash
 npm ci
 npm run tauri dev
 ```
 
-Checks run in CI on every branch:
+Production binary (use the Tauri CLI; a plain `cargo build --release` produces a development-mode binary that expects the dev server):
 
 ```bash
-cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
-cargo deny check
+npm run tauri build -- --no-bundle -- --locked
+```
+
+Checks run in CI on pushes to `main` and `dev` and on all pull requests:
+
+```bash
+node scripts/check-versions.mjs
+npm ci --ignore-scripts
 npm run typecheck
 npm run lint
 npm test
+npm run licenses
+npm run build
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+cargo deny check
 ```
+
+The development server (`npm run tauri dev`) is served by Vite without a Content Security Policy; the strict policy applies to production builds.
+
+## Releases
+
+Builds attached to GitHub releases are development builds and are not code-signed. Windows SmartScreen and macOS Gatekeeper warn about unsigned software. Each release lists SHA-256 sums in `SHA256SUMS.txt`; verify downloads against them.
 
 ## License
 
-GPL-3.0-or-later. See [LICENSE](LICENSE).
+Copyright (C) 2026 The Spotless contributors.
+
+This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See [LICENSE](LICENSE) and [DISCLAIMER.md](DISCLAIMER.md).

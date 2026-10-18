@@ -15,6 +15,12 @@ Date verified: 2026-10-18 (measured on Windows x64 release assets)
 - Fallback: Deno, if QuickJS-NG is too slow or unstable on real YouTube extraction.
 - Open verification: measure challenge-solving time and stability with the pinned yt-dlp version before locking this decision.
 
+## Threat model
+
+- yt-dlp passes JavaScript delivered by YouTube (player code and yt-dlp-ejs) to the runtime. Deno runs with restricted permissions; QuickJS-NG has no permission model, so isolation must come from the process: no network access where the OS allows it, empty environment, a temporary working directory, a time limit and a memory limit, started only by the sidecar manager with fixed arguments.
+- All sidecar binaries (yt-dlp, qjs, ffmpeg, ffprobe) are pinned by version and SHA-256 in the repository and verified in CI and before the first launch in a session. Runtime updates of yt-dlp are accepted only for a release whose published checksum matches (the checksum file format is UNVERIFIED and must be checked first).
+- yt-dlp itself is licensed under the Unlicense; the PyInstaller-built executables are distributed as GPLv3+ combined works (yt-dlp README).
+
 ## Sources
 
 - https://github.com/yt-dlp/yt-dlp/wiki/EJS
