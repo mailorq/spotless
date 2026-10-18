@@ -1,0 +1,28 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "src-tauri"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+license = "GPL-3.0-or-later"
+publish = false
+
+[workspace.dependencies]
+spotless-core = { path = "crates/core" }
+spotless-audio = { path = "crates/audio" }
+spotless-ingest = { path = "crates/ingest" }
+spotless-metadata = { path = "crates/metadata" }
+spotless-storage = { path = "crates/storage" }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

@@ -1,0 +1,26 @@
+[package]
+name = "spotless-app"
+description = "Tauri adapter: commands, events and window"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "spotless_app_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.7.3", features = [] }
+
+[dependencies]
+tauri = { version = "2.12.4", features = [] }
+spotless-core.workspace = true
+spotless-audio.workspace = true
+spotless-ingest.workspace = true
+spotless-metadata.workspace = true
+spotless-storage.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,14 @@
+[package]
+name = "spotless-storage"
+description = "SQLite library database and content-addressed file pool"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+spotless-core.workspace = true
+
+[lints]
+workspace = true
