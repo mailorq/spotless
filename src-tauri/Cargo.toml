@@ -22,5 +22,8 @@ spotless-ingest.workspace = true
 spotless-metadata.workspace = true
 spotless-storage.workspace = true
 
+[features]
+custom-protocol = ["tauri/custom-protocol"]
+
 [lints]
 workspace = true

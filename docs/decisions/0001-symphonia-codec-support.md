@@ -16,6 +16,11 @@ Date verified: 2026-10-18
 - Opus is not decoded natively. For sources that only offer Opus the ingest pipeline transcodes to a supported format with ffmpeg and shows a warning. The yt-dlp format selector prefers decodable codecs (AAC in m4a) in "Original" mode.
 - Using libopus through the adapter requires a separate ADR because it adds a C dependency.
 
+## License notes
+
+- symphonia is MPL-2.0 (crates.io metadata), which is compatible with GPL-3.0 at file level; modified symphonia files must stay available under MPL-2.0.
+- Patent positions for AAC and HE-AAC decoding are not assessed here.
+
 ## Sources
 
 - https://crates.io/api/v1/crates/symphonia/0.6.1

@@ -13,7 +13,8 @@ Date verified: 2026-10-18 (documentation only, no binary inspected yet)
 
 - Use the BtbN `lgpl` static build. The app needs remux and MP3 encoding only.
 - Before pinning, with explicit user approval to download, run `ffmpeg -version` and `ffmpeg -encoders` and confirm: no `--enable-nonfree`, an MP3 encoder (libmp3lame) is present.
-- Record build source, version and checksum in `THIRD_PARTY_LICENSES`. If a GPL build is used instead, publish corresponding source or a written offer.
+- For any FFmpeg build, LGPL or GPL: distribute the license text, distribute the FFmpeg source that corresponds exactly to the shipped binary (the ffmpeg.org legal checklist asks to host it next to the binary and to document the configure options), and keep the binary an external, replaceable sidecar. Record build source, exact version and checksum in `THIRD_PARTY_LICENSES`.
+- Codec patent positions for the enabled encoders and decoders (MP3, AAC) are not assessed here and need a separate note before release.
 
 ## Sources
 
