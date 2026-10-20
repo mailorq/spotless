@@ -15,7 +15,21 @@ export default tseslint.config(
     files: ["src/**/*.{ts,tsx}"],
     languageOptions: { globals: globals.browser },
     plugins: { "react-hooks": reactHooks },
-    rules: reactHooks.configs.recommended.rules,
+    rules: {
+      ...reactHooks.configs.recommended.rules,
+      // Titles and other metadata come from untrusted sources and are rendered only as text.
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector: "JSXAttribute[name.name='dangerouslySetInnerHTML']",
+          message: "Rendering HTML strings is not allowed",
+        },
+        {
+          selector: "MemberExpression[property.name=/^(innerHTML|outerHTML)$/]",
+          message: "Writing HTML strings is not allowed",
+        },
+      ],
+    },
   },
   {
     files: ["scripts/**/*.mjs", "*.config.{js,ts}"],
