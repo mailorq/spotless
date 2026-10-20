@@ -174,7 +174,10 @@ impl PlaybackSource {
             return true;
         }
         let channels = usize::from(self.channels.get());
-        // Read before the fill level: once the input is complete, every sample is visible.
+        // Read in this order with acquire loads: once the decode side has left, its last
+        // samples and the completion flag are visible; once the input is complete, every sample
+        // is visible. A track that ended normally is then never taken for a failure.
+        let abandoned = self.consumer.is_abandoned();
         let input_complete = self.shared.input_complete.load(Ordering::Acquire);
         if self.consumer.slots() >= channels {
             if self.gain < target {
@@ -188,7 +191,7 @@ impl PlaybackSource {
             self.shared.finished.store(true, Ordering::Release);
             return false;
         }
-        if self.consumer.is_abandoned() {
+        if abandoned {
             // The decode side ended without completing the input, so no more samples come.
             self.shared.fail(PlaybackError::DecodeFailed);
             self.shared.finished.store(true, Ordering::Release);
@@ -370,6 +373,39 @@ mod tests {
         shared.complete_input();
         let output: Vec<f32> = source.collect();
         assert_eq!(output, vec![0.0, 0.0, 1.0, -1.0, 0.0]);
+    }
+
+    /// The decode side completes the input and leaves while the callback reads; a normal end
+    /// must never be reported as a failure. The window is a few nanoseconds wide, so this runs
+    /// many rounds with varying timing: about 20 s in a release build, where the earlier read
+    /// order failed about once per thousand rounds.
+    /// `cargo test -p spotless-audio --release -- --ignored a_normal_end`
+    #[test]
+    #[ignore = "stress test of a narrow race, run manually in release"]
+    fn a_normal_end_is_never_taken_for_a_failure() {
+        for round in 0..200_000 {
+            let (mut producer, consumer) = rtrb::RingBuffer::new(16);
+            let shared = Shared::new(1.0, false);
+            let mut source = PlaybackSource::new(
+                consumer,
+                Arc::clone(&shared),
+                NonZero::new(1).unwrap(),
+                NonZero::new(RATE).unwrap(),
+            );
+            let decode_side = Arc::clone(&shared);
+            let writer = std::thread::spawn(move || {
+                for _ in 0..round % 50 {
+                    std::hint::spin_loop();
+                }
+                for _ in 0..4 {
+                    producer.push(0.5).unwrap();
+                }
+                decode_side.complete_input();
+            });
+            while source.next().is_some() {}
+            writer.join().unwrap();
+            assert_eq!(shared.failure(), None, "round {round}");
+        }
     }
 
     #[test]
