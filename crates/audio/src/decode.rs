@@ -20,6 +20,12 @@ use crate::control::PlaybackError;
 /// broken; a damaged stream must not keep the decode thread spinning.
 const MAX_BAD_PACKETS: u32 = 64;
 
+/// Formats outside these limits are refused. The resampler's buffers grow with the ratio to the
+/// output rate and with the channel count, so a forged header must not size them; real music
+/// stays well inside, and rodio downmixes more than two channels.
+const SAMPLE_RATES: std::ops::RangeInclusive<u32> = 8_000..=768_000;
+const MAX_CHANNELS: usize = 8;
+
 /// Reads a pool file and decodes its default audio track to interleaved `f32` samples.
 pub(crate) struct Decoder {
     reader: Box<dyn FormatReader>,
@@ -204,6 +210,9 @@ impl Decoder {
                 continue;
             }
             if self.channels == 0 {
+                if !SAMPLE_RATES.contains(&rate) || channels > MAX_CHANNELS {
+                    return Err(PlaybackError::UnsupportedFormat);
+                }
                 self.sample_rate = rate;
                 self.channels = channels;
             } else if (rate, channels) != (self.sample_rate, self.channels) {
@@ -391,6 +400,33 @@ mod tests {
             Decoder::open(&path, AudioContainer::Opus).err(),
             Some(PlaybackError::UnsupportedFormat)
         );
+    }
+
+    #[test]
+    fn implausible_rates_and_channel_counts_are_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, rate, channels) in [
+            ("one-hertz.wav", 1, 2),
+            ("seven-hertz.wav", 7, 2),
+            ("too-fast.wav", 1_000_000, 2),
+            ("too-wide.wav", 48_000, 16),
+        ] {
+            let path = dir.path().join(name);
+            write_wav(&path, rate, channels, 64, 1.0);
+            assert_eq!(
+                Decoder::open(&path, AudioContainer::Wav).err(),
+                Some(PlaybackError::UnsupportedFormat),
+                "{name}"
+            );
+        }
+        for (rate, channels) in [(8_000, 1), (768_000, 2), (48_000, 8)] {
+            let path = dir.path().join(format!("ok-{rate}-{channels}.wav"));
+            write_wav(&path, rate, channels, 1_024, 100.0);
+            assert!(
+                Decoder::open(&path, AudioContainer::Wav).is_ok(),
+                "{rate} {channels}"
+            );
+        }
     }
 
     #[test]
