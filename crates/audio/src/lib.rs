@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 mod control;
 mod decode;
+mod engine;
 #[cfg(test)]
 mod fixtures;
+mod output;
 mod queue;
 mod resample;
-#[cfg_attr(not(test), expect(dead_code, reason = "used by the playback engine"))]
 mod session;
-#[cfg_attr(not(test), expect(dead_code, reason = "used by the playback engine"))]
 mod source;
 
 pub use control::{Controller, Effect, PlaybackError, RESTART_THRESHOLD, Snapshot};
+pub use engine::{
+    Command, Event, OnEvent, POSITION_INTERVAL, Player, PlayerState, QUEUE_VIEW_LIMIT, QueueView,
+    ResolveTrack,
+};
 pub use queue::{EntryId, MAX_QUEUE_LEN, Queue, QueueEntry};

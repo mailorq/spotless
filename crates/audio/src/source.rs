@@ -85,6 +85,7 @@ impl Shared {
         self.finished.load(Ordering::Acquire)
     }
 
+    #[cfg(test)]
     pub(crate) fn underruns(&self) -> u64 {
         self.underruns.load(Ordering::Relaxed)
     }
