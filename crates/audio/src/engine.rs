@@ -199,6 +199,7 @@ impl Engine {
     }
 
     fn handle(&mut self, command: Command) {
+        let current_before = self.controller.queue().current().map(|entry| entry.id);
         let mut queue_changed = false;
         let effects = match command {
             Command::PlayTracks { tracks, start } => {
@@ -254,7 +255,10 @@ impl Engine {
                 self.controller.clear()
             }
         };
-        if self.apply(effects) || queue_changed {
+        let skipped = self.apply(effects);
+        // Any change of the current entry moves it between "now playing" and "next up".
+        let current_after = self.controller.queue().current().map(|entry| entry.id);
+        if skipped || queue_changed || current_after != current_before {
             self.emit_queue();
         }
     }
@@ -738,6 +742,23 @@ mod tests {
             positions <= 12,
             "{positions} position updates in one second"
         );
+    }
+
+    #[test]
+    fn resuming_after_the_queue_ended_updates_the_queue() {
+        let id = TrackId::generate();
+        let harness = Harness::new(&[(id, Some(300))], true);
+        harness.play(&[id], 0);
+        harness.wait_for_state(playing(id));
+        harness.wait_for_state(|state| {
+            state.status == PlaybackStatus::Stopped && state.current.is_none()
+        });
+        // The queue update for the end of the queue is sent before that state.
+        while harness.events.try_recv().is_ok() {}
+        harness.player.send(Command::Resume);
+        harness.wait_for("a queue update with the restarted entry", |event| {
+            matches!(event, Event::Queue(view) if view.current.map(|entry| entry.track) == Some(id))
+        });
     }
 
     #[test]
