@@ -18,7 +18,7 @@ Date verified: 2026-10-20 (crates.io index through `cargo info`, crates.io API, 
 - Seeking and changing tracks start a new session (new decode thread and source) and stop the previous one; gapless playback and crossfade are revisited in stage S10.
 - A decoder error mutes output (ramp to zero) and reports an error state instead of emitting noise.
 - The device error callback forwards `DeviceNotAvailable`, `HostUnavailable` and `StreamInvalidated` to the engine, which reopens the default device and resumes the session from the current position. A device lost again within one second of reopening stops playback with an error instead of being reopened in a loop. `DeviceChanged` and `Xrun` need no reaction.
-- Decoded formats outside 8 to 768 kHz or with more than 8 channels are refused, because the FFT resampler sizes its buffers from the ratio of the rates and from the channel count. Decoded samples are limited to full scale before resampling and again before the gain, so damaged files never play louder than the chosen volume.
+- Decoded formats outside 8 to 768 kHz or with more than 8 channels are refused, because the FFT resampler sizes its buffers from the ratio of the rates and from the channel count. Decoded samples are limited to a headroom of twice full scale (+6 dB) before resampling and before the gain, and the output to full scale after it: normal overs of loud lossy masters stay unclipped below full volume, and a damaged file never plays more than 6 dB above the chosen volume or above full scale.
 - A panic while opening, seeking or decoding a file fails the track; a source whose decode side disappears without finishing ends with a failure.
 - The output device is closed when playback stops and after a pause of one minute, because an open output stream can keep the system awake; resuming reopens it at the same position.
 - The CI Linux jobs install `libasound2-dev`.
@@ -26,7 +26,7 @@ Date verified: 2026-10-20 (crates.io index through `cargo info`, crates.io API, 
 ## Known limitations
 
 - The rodio mixer drops a finished source on the audio callback thread; when the decode thread has already ended, this frees the ring buffer there. Revisit with gapless playback in stage S10, where sources become long-lived.
-- Resampling can raise intersample peaks slightly above the chosen gain (measured about 1.27 times for a full-scale square wave); the output never exceeds full scale. Gain staging is part of ReplayGain in stage S10.
+- Overs and intersample peaks raised by resampling can take the output slightly above the chosen gain (measured about 1.27 times for a full-scale square wave, at most twice the gain for damaged input); the output never exceeds full scale. Gain staging is part of ReplayGain in stage S10.
 - The declared container is only a hint to the probe, and the duration comes from the file header. Stage S4 admits files to the pool only after ffprobe and a full decode confirm the container and the duration.
 - Choosing an output device other than the system default is not offered yet; it belongs to the settings stage.
 

@@ -205,6 +205,7 @@ mod tests {
 
     use super::*;
     use crate::fixtures::{write_float_wav, write_wav};
+    use crate::source::HEADROOM;
 
     fn rate(value: u32) -> NonZero<u32> {
         NonZero::new(value).unwrap()
@@ -311,7 +312,7 @@ mod tests {
     }
 
     #[test]
-    fn a_file_with_out_of_range_values_plays_no_louder_than_the_volume() {
+    fn a_file_with_out_of_range_values_stays_within_the_headroom_of_the_volume() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("broken.wav");
         let samples: Vec<f32> = (0..44_100 * 2)
@@ -333,7 +334,7 @@ mod tests {
             .iter()
             .fold(0.0f32, |peak, sample| peak.max(sample.abs()));
         assert!(
-            peak > 0.0 && peak <= gain * 1.5,
+            peak > 0.0 && peak <= gain * HEADROOM * 1.5,
             "peak {peak} at gain {gain}"
         );
     }

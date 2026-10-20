@@ -91,10 +91,14 @@ impl Shared {
     }
 }
 
-/// Limits a sample to full scale; values that are not numbers become silence.
+/// Decoded samples may exceed full scale a little on loud lossy masters; values beyond this
+/// headroom (+6 dB) only come from broken streams.
+pub(crate) const HEADROOM: f32 = 2.0;
+
+/// Limits a decoded sample to the headroom; values that are not numbers become silence.
 pub(crate) fn sanitize(sample: f32) -> f32 {
     if sample.is_finite() {
-        sample.clamp(-1.0, 1.0)
+        sample.clamp(-HEADROOM, HEADROOM)
     } else {
         0.0
     }
@@ -211,9 +215,9 @@ impl Iterator for PlaybackSource {
             return Some(0.0);
         }
         let sample = self.consumer.pop().unwrap_or(0.0);
-        // A broken decoder must never reach the speakers louder than the chosen volume: the
-        // sample is limited to full scale before the gain is applied.
-        Some(sanitize(sample) * self.gain)
+        // Limiting to the headroom before the gain keeps a broken stream within 6 dB of the
+        // chosen volume while normal overs stay clean; the output never exceeds full scale.
+        Some((sanitize(sample) * self.gain).clamp(-1.0, 1.0))
     }
 }
 
@@ -396,7 +400,7 @@ mod tests {
     }
 
     #[test]
-    fn out_of_range_samples_never_exceed_the_chosen_volume() {
+    fn out_of_range_samples_stay_within_the_headroom_of_the_chosen_volume() {
         let samples = [1_000.0, -1_000.0, 8.0, f32::MAX];
         let (mut source, shared, _producer) = source(1, &samples, 0.1);
         source.gain = 0.1;
@@ -406,8 +410,24 @@ mod tests {
         assert!(
             output
                 .iter()
-                .all(|sample| sample.abs() <= 0.1 + f32::EPSILON),
+                .all(|sample| sample.abs() <= 0.1 * HEADROOM + f32::EPSILON),
             "{output:?}"
+        );
+    }
+
+    #[test]
+    fn small_overs_pass_unclipped_below_full_volume() {
+        let (mut half, shared, _producer) = source(1, &[1.2, -1.5, 0.5], 0.5);
+        half.gain = 0.5;
+        shared.complete_input();
+        assert_eq!(half.collect::<Vec<_>>(), vec![0.6, -0.75, 0.25]);
+        let (mut full, shared, _producer) = source(1, &[1.5], 1.0);
+        full.gain = 1.0;
+        shared.complete_input();
+        assert_eq!(
+            full.collect::<Vec<_>>(),
+            vec![1.0],
+            "never above full scale"
         );
     }
 
