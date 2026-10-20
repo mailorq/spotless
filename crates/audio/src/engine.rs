@@ -157,8 +157,14 @@ struct Engine {
     /// When the output was last reopened after a device loss.
     reopened_at: Option<Instant>,
     paused_since: Option<Instant>,
-    /// Where a paused track continues after its session and the output were released.
-    released_at: Option<Duration>,
+    /// A paused track whose session and output were released after a long pause.
+    released: Option<Released>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Released {
+    position: Duration,
+    duration: Option<Duration>,
 }
 
 impl Engine {
@@ -181,7 +187,7 @@ impl Engine {
             last_position: None,
             reopened_at: None,
             paused_since: None,
-            released_at: None,
+            released: None,
         }
     }
 
@@ -297,8 +303,8 @@ impl Engine {
                 }
                 Effect::Resume => {
                     self.paused_since = None;
-                    match self.released_at.take() {
-                        Some(position) => self.resume_released(position).err(),
+                    match self.released.take() {
+                        Some(released) => self.resume_released(released.position).err(),
                         None => {
                             self.with_session(|session| session.set_paused(false));
                             None
@@ -326,7 +332,7 @@ impl Engine {
 
     fn load(&mut self, track: TrackId, start: Duration, paused: bool) -> Result<(), PlaybackError> {
         self.session = None;
-        self.released_at = None;
+        self.released = None;
         self.paused_since = paused.then(Instant::now);
         let (path, container) = (self.resolve)(track).ok_or(PlaybackError::FileMissing)?;
         if self.output.is_none() {
@@ -359,6 +365,11 @@ impl Engine {
             return;
         }
         self.output = None;
+        if self.session.is_none() {
+            // Nothing is playing (stopped, or released after a long pause): the output is
+            // opened again when playback continues.
+            return;
+        }
         let snapshot = self.controller.snapshot();
         let (Some(current), Some(position)) = (snapshot.current, self.position()) else {
             return;
@@ -406,9 +417,11 @@ impl Engine {
         if !idle || self.controller.snapshot().status != PlaybackStatus::Paused {
             return;
         }
-        if let Some(position) = self.position() {
-            self.released_at = Some(position);
-            self.session = None;
+        if let Some(session) = self.session.take() {
+            self.released = Some(Released {
+                position: session.position(),
+                duration: session.duration(),
+            });
             self.release_output();
         }
     }
@@ -438,8 +451,19 @@ impl Engine {
         }
     }
 
+    /// The playing position, or where a released track continues.
     fn position(&self) -> Option<Duration> {
-        self.session.as_ref().map(Session::position)
+        self.session
+            .as_ref()
+            .map(Session::position)
+            .or(self.released.map(|released| released.position))
+    }
+
+    fn duration(&self) -> Option<Duration> {
+        match &self.session {
+            Some(session) => session.duration(),
+            None => self.released.and_then(|released| released.duration),
+        }
     }
 
     fn emit_state(&mut self) {
@@ -454,7 +478,7 @@ impl Engine {
         let state = PlayerState {
             status,
             current,
-            duration: self.session.as_ref().and_then(Session::duration),
+            duration: self.duration(),
             volume,
             repeat,
             shuffle,
@@ -483,7 +507,7 @@ impl Engine {
         }
         self.last_position = position;
         if let Some(position) = position {
-            let duration = self.session.as_ref().and_then(Session::duration);
+            let duration = self.duration();
             (self.on_event)(Event::Position { position, duration });
         }
     }
@@ -523,6 +547,7 @@ mod tests {
     use std::time::Instant;
 
     use super::*;
+    use crate::control::RESTART_THRESHOLD;
     use crate::fixtures::write_wav;
     use crate::source::PlaybackSource;
 
@@ -762,6 +787,44 @@ mod tests {
         harness.play(&[id], 0);
         harness.wait_for_state(playing(id));
         assert_eq!(harness.opened.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn a_released_track_keeps_its_position_and_duration() {
+        let ids = [TrackId::generate(), TrackId::generate()];
+        let harness = Harness::new(&[(ids[0], Some(5_000)), (ids[1], Some(10_000))], true);
+        harness.play(&ids, 1);
+        harness.wait_for_state(playing(ids[1]));
+        let past_threshold = RESTART_THRESHOLD + Duration::from_millis(200);
+        harness.wait_for(
+            "a position past the restart threshold",
+            |event| matches!(event, Event::Position { position, .. } if *position > past_threshold),
+        );
+        harness.player.send(Command::Pause);
+        harness.wait_for_state(|state| state.status == PlaybackStatus::Paused);
+        thread::sleep(IDLE_RELEASE * 3);
+        for event in harness.events.try_iter() {
+            if let Event::State(state) = event {
+                assert_eq!(state.duration, Some(Duration::from_secs(10)), "{state:?}");
+            }
+        }
+        harness.player.send(Command::Previous);
+        harness.wait_for("the paused track restarted", |event| {
+            matches!(event, Event::Position { position, .. } if *position < Duration::from_secs(1))
+        });
+        thread::sleep(POSITION_INTERVAL * 2);
+        for event in harness.events.try_iter() {
+            let current = match event {
+                Event::State(state) => state.current,
+                Event::Queue(view) => view.current,
+                Event::Position { .. } => continue,
+            };
+            assert_eq!(
+                current.map(|entry| entry.track),
+                Some(ids[1]),
+                "went back a track"
+            );
+        }
     }
 
     #[test]
