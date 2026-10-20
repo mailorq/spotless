@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import { useEffect } from "react";
+import { player } from "../ipc/player";
+
+/** Elements that handle the keys themselves, such as sliders, buttons and text fields. */
+function handlesKeys(target: EventTarget | null): boolean {
+  return (
+    target instanceof HTMLElement &&
+    (target.isContentEditable || ["INPUT", "SELECT", "TEXTAREA", "BUTTON"].includes(target.tagName))
+  );
+}
+
+/** Space plays or pauses; Ctrl (Cmd on macOS) with the arrow keys skips tracks. */
+export function shortcutFor(event: KeyboardEvent): (() => Promise<void>) | null {
+  if (event.repeat || event.altKey || handlesKeys(event.target)) {
+    return null;
+  }
+  const command = event.ctrlKey || event.metaKey;
+  if (event.key === " " && !command && !event.shiftKey) {
+    return player.toggle;
+  }
+  if (command && !event.shiftKey && event.key === "ArrowRight") {
+    return player.next;
+  }
+  if (command && !event.shiftKey && event.key === "ArrowLeft") {
+    return player.previous;
+  }
+  return null;
+}
+
+export function useShortcuts() {
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const action = shortcutFor(event);
+      if (action) {
+        event.preventDefault();
+        action().catch(() => {});
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+}

@@ -3,6 +3,12 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { screen } from "@testing-library/react";
 
+vi.mock("./ipc/player", () => ({
+  listenToPlayer: vi.fn(async () => () => {}),
+  player: { snapshot: vi.fn(async () => ({ state: null, queue: null, position: null })) },
+  library: { tracks: vi.fn(async () => []) },
+}));
+
 const indexHtml = readFileSync(resolve(process.cwd(), "index.html"), "utf8");
 const bodyMarkup = indexHtml.match(/<body>([\s\S]*)<\/body>/)?.[1] ?? "";
 
