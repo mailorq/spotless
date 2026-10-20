@@ -22,7 +22,7 @@ const MAX_BAD_PACKETS: u32 = 64;
 
 /// Formats outside these limits are refused. The resampler's buffers grow with the ratio to the
 /// output rate and with the channel count, so a forged header must not size them; real music
-/// stays well inside, and rodio downmixes more than two channels.
+/// stays well inside.
 const SAMPLE_RATES: std::ops::RangeInclusive<u32> = 8_000..=768_000;
 const MAX_CHANNELS: usize = 8;
 

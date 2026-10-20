@@ -28,6 +28,7 @@ Date verified: 2026-10-20 (crates.io index through `cargo info`, crates.io API, 
 - The rodio mixer drops a finished source on the audio callback thread; when the decode thread has already ended, this frees the ring buffer there. Revisit with gapless playback in stage S10, where sources become long-lived.
 - Overs and intersample peaks raised by resampling can take the output slightly above the chosen gain (measured about 1.27 times for a full-scale square wave, at most twice the gain for damaged input); the output never exceeds full scale. Gain staging is part of ReplayGain in stage S10.
 - The declared container is only a hint to the probe, and the duration comes from the file header. Stage S4 admits files to the pool only after ffprobe and a full decode confirm the container and the duration.
+- rodio 0.23 does not downmix: channels beyond the output device's count are dropped (`conversions/channels.rs`), so the centre and surround channels of a 5.1 file are lost on a stereo device. A downmix in the decode thread is a later improvement.
 - Choosing an output device other than the system default is not offered yet; it belongs to the settings stage.
 
 ## Sources
