@@ -1,0 +1,606 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+use std::collections::{HashMap, HashSet};
+use std::fs::{self, File};
+use std::io::{ErrorKind, Read};
+use std::path::{Path, PathBuf};
+use std::sync::{PoisonError, RwLock};
+
+use spotless_core::{
+    AudioContainer, ContentHash, DomainError, NewTrack, Playlist, PlaylistId, PlaylistItem,
+    PlaylistItemId, Track, TrackId, normalize_playlist_name,
+};
+
+use crate::db;
+use crate::error::{Result, StorageError, io_error};
+use crate::lock::LibraryLock;
+use crate::pool::{CommitOutcome, Existing, FileState, Pool};
+use crate::store::{self, PooledFile, Store};
+
+const DATABASE_FILE: &str = "library.db";
+const LOCK_FILE: &str = "library.lock";
+const BACKUPS_DIR: &str = "backups";
+/// Directories the library creates itself; `create` accepts them while they are empty.
+const OWN_DIRECTORIES: [&str; 4] = ["tracks", "staging", "pending", BACKUPS_DIR];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ImportOutcome {
+    pub track_id: TrackId,
+    /// `false` when a track with identical content was already in the library.
+    pub created: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DeleteOutcome {
+    /// `false` when the file was not removed: another program holds it open, in which case it
+    /// is left for garbage collection, or another track still uses it. The track is deleted
+    /// either way.
+    pub file_removed: bool,
+}
+
+/// What happened while opening the library.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OpenReport {
+    /// Copy of the database written before a schema migration.
+    pub migration_backup: Option<PathBuf>,
+    /// Interrupted imports whose verified copy replaced a missing or damaged pool file.
+    pub restored_files: usize,
+    /// Interrupted imports that were discarded.
+    pub discarded_staging_files: usize,
+    /// Verified copies that could not be moved into place yet; they are retried on next open.
+    pub kept_staging_files: usize,
+}
+
+/// Comparison of the database with the file pool. Building it never changes anything.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GcReport {
+    /// Unreferenced files that this library recorded as its own (interrupted imports, deleted
+    /// tracks whose file could not be removed). Only these are ever deleted.
+    pub removable_files: Vec<PathBuf>,
+    /// Unreferenced files with a pool name that the library has no valid record of, for example
+    /// after restoring an older database. They are kept; importing the same content again
+    /// recovers the track.
+    pub unindexed_files: Vec<PathBuf>,
+    pub missing_files: Vec<TrackId>,
+    /// Tracks whose file size differs from the recorded size.
+    pub damaged_files: Vec<TrackId>,
+    /// Entries in the pool directory that do not have a pool name. They are never removed.
+    pub unknown_entries: Vec<PathBuf>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GcOutcome {
+    pub removed: Vec<PathBuf>,
+    /// Files that could not be removed now; they stay recorded and are retried next time.
+    pub failed: Vec<PathBuf>,
+}
+
+/// A local music library: a SQLite database plus a content-addressed file pool in one
+/// directory, guarded by an exclusive lock.
+pub struct Library {
+    root: PathBuf,
+    store: Store,
+    pool: Pool,
+    /// Imports take it shared from recording a pending file until its row is committed;
+    /// deletions and garbage collection take it exclusively.
+    maintenance: RwLock<()>,
+    report: OpenReport,
+    _lock: LibraryLock,
+}
+
+impl Library {
+    /// Creates a new library in `root`, which must not exist yet or be an empty directory.
+    /// Leftovers of an earlier failed attempt (the lock file, empty library directories) are
+    /// accepted.
+    pub fn create(root: impl AsRef<Path>) -> Result<Self> {
+        let root = absolute(root.as_ref())?;
+        match fs::metadata(&root) {
+            Ok(_) => ensure_creatable(&root)?,
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                fs::create_dir_all(&root).map_err(io_error(&root))?;
+            }
+            Err(source) => return Err(io_error(&root)(source)),
+        }
+        let lock = LibraryLock::acquire(&root)?;
+        ensure_creatable(&root)?;
+        let database = root.join(DATABASE_FILE);
+        let created = (|| {
+            let pool = Pool::open(&root)?;
+            let mut writer = db::create_writer(&database)?;
+            db::migrate(&mut writer, db::MIGRATIONS, &root.join(BACKUPS_DIR))?;
+            db::verify_schema(&writer, db::MIGRATIONS)?;
+            db::ensure_writable(&mut writer)?;
+            Ok((pool, writer))
+        })();
+        match created {
+            Ok((pool, writer)) => Self::assemble(root, lock, pool, writer, None),
+            Err(error) => {
+                for suffix in ["", "-wal", "-shm", "-journal"] {
+                    let _ = fs::remove_file(root.join(format!("{DATABASE_FILE}{suffix}")));
+                }
+                Err(error)
+            }
+        }
+    }
+
+    /// Opens an existing library. Nothing is created when the database is missing, so a
+    /// library whose database was lost is reported instead of being replaced by an empty one.
+    pub fn open(root: impl AsRef<Path>) -> Result<Self> {
+        let root = absolute(root.as_ref())?;
+        match fs::metadata(&root) {
+            Ok(metadata) if metadata.is_dir() => {}
+            Ok(_) => return Err(StorageError::NotALibrary),
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                return Err(StorageError::NotALibrary);
+            }
+            Err(source) => return Err(io_error(&root)(source)),
+        }
+        // Checked before taking the lock, so opening a folder that is not a library leaves no
+        // lock file in it; checked again under the lock.
+        let database = root.join(DATABASE_FILE);
+        library_database_state(&root, &database)?;
+        let lock_file = root.join(LOCK_FILE);
+        let had_lock_file = fs::symlink_metadata(&lock_file).is_ok();
+        let lock = LibraryLock::acquire(&root)?;
+        // The database is validated before the pool directories are created, so a folder with
+        // another program's `library.db` keeps only what it had.
+        let opened = (|| -> Result<_> {
+            library_database_state(&root, &database)?;
+            let mut writer = db::open_writer(&database, db::MIGRATIONS)?;
+            let backup = db::migrate(&mut writer, db::MIGRATIONS, &root.join(BACKUPS_DIR))?;
+            db::verify_schema(&writer, db::MIGRATIONS)?;
+            let check: String = writer.query_row("PRAGMA quick_check", [], |row| row.get(0))?;
+            if check != "ok" {
+                return Err(StorageError::DatabaseCorrupt);
+            }
+            db::ensure_writable(&mut writer)?;
+            let pool = Pool::open(&root)?;
+            Ok((pool, writer, backup))
+        })();
+        match opened {
+            Ok((pool, writer, backup)) => Self::assemble(root, lock, pool, writer, backup),
+            Err(error) => {
+                drop(lock);
+                if !had_lock_file {
+                    let _ = fs::remove_file(&lock_file);
+                }
+                Err(error)
+            }
+        }
+    }
+
+    fn assemble(
+        root: PathBuf,
+        lock: LibraryLock,
+        pool: Pool,
+        writer: rusqlite::Connection,
+        migration_backup: Option<PathBuf>,
+    ) -> Result<Self> {
+        let database = root.join(DATABASE_FILE);
+        let mut library = Self {
+            root,
+            store: Store::new(writer, database),
+            pool,
+            maintenance: RwLock::new(()),
+            report: OpenReport {
+                migration_backup,
+                ..OpenReport::default()
+            },
+            _lock: lock,
+        };
+        library.remove_stale_markers()?;
+        library.recover_staging()?;
+        Ok(library)
+    }
+
+    /// A marker without a database record belongs to an operation that finished, or to a
+    /// database that was replaced; either way it no longer authorizes a deletion. Removing it is
+    /// cleanup only, so a marker that cannot be removed now is retried on the next open.
+    fn remove_stale_markers(&self) -> Result<()> {
+        let pending: HashSet<(ContentHash, AudioContainer)> =
+            self.store.read(store::pending_files)?.into_iter().collect();
+        for (hash, container) in self.pool.markers()? {
+            if !pending.contains(&(hash, container)) {
+                let _ = self.pool.unmark_pending(&hash, container);
+            }
+        }
+        Ok(())
+    }
+
+    /// Staging files left by an interrupted import are inspected while the lock is held and no
+    /// import can run. A verified copy replaces a missing or damaged pool file of an existing
+    /// track; anything else is discarded. A copy that cannot be moved now is kept for later.
+    fn recover_staging(&mut self) -> Result<()> {
+        for path in self.pool.staging_leftovers()? {
+            let Ok(mut staged) = self.pool.adopt_staging(path) else {
+                continue;
+            };
+            let existing = self
+                .store
+                .read(|connection| store::find_track_by_hash(connection, &staged.hash))?;
+            let Some((_, container)) = existing else {
+                drop(staged);
+                self.report.discarded_staging_files += 1;
+                continue;
+            };
+            match self.pool.commit(&mut staged, container) {
+                Ok(CommitOutcome::AlreadyPresent) => self.report.discarded_staging_files += 1,
+                Ok(_) => self.report.restored_files += 1,
+                Err(_) => {
+                    staged.keep();
+                    self.report.kept_staging_files += 1;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    pub fn open_report(&self) -> &OpenReport {
+        &self.report
+    }
+
+    /// Copies the stream into the pool and records the track. The metadata is validated before
+    /// any byte is written. A track with identical content is reused, and a missing or damaged
+    /// file of that track is repaired from the new copy.
+    pub fn import(&self, reader: &mut dyn Read, track: &NewTrack) -> Result<ImportOutcome> {
+        let track = track.normalized()?;
+        let container = track.audio.container;
+        let mut staged = self.pool.stage(reader)?;
+        let _shared = self
+            .maintenance
+            .read()
+            .unwrap_or_else(PoisonError::into_inner);
+
+        let existing = self
+            .store
+            .read(|connection| store::find_track_by_hash(connection, &staged.hash))?;
+        if let Some((track_id, existing_container)) = existing {
+            self.pool.commit(&mut staged, existing_container)?;
+            return Ok(ImportOutcome {
+                track_id,
+                created: false,
+            });
+        }
+
+        let file = PooledFile {
+            hash: staged.hash,
+            container,
+            size_bytes: staged.size_bytes,
+        };
+        // Only a file this import creates is recorded as pending. A file already in the pool,
+        // for example one kept as unindexed after an older database was restored, was not
+        // written here: matching content is reused and different content is replaced before
+        // anything is recorded, so a failed or interrupted import never makes it collectable.
+        match self.pool.existing(&file.hash, container, file.size_bytes)? {
+            Existing::Matching => {}
+            Existing::Different => {
+                self.pool.commit(&mut staged, container)?;
+            }
+            Existing::Missing => {
+                self.pool.mark_pending(&file.hash, container)?;
+                let recorded = self
+                    .store
+                    .write(|transaction| store::record_pending(transaction, &file.hash, container));
+                if let Err(error) = recorded {
+                    let _ = self.pool.unmark_pending(&file.hash, container);
+                    return Err(error);
+                }
+                self.pool.commit(&mut staged, container)?;
+            }
+        }
+        drop(staged);
+        // The marker goes before the record does, so it never outlives it: a database restored
+        // from a backup taken while the record existed would otherwise find both and let garbage
+        // collection delete a file that a newer database used. A failure from here on leaves at
+        // most a record without a marker, which keeps the file.
+        self.pool.unmark_pending(&file.hash, container)?;
+        let (track_id, created) = self
+            .store
+            .write(|transaction| store::insert_track(transaction, &file, &track))?;
+        Ok(ImportOutcome { track_id, created })
+    }
+
+    pub fn import_file(&self, path: &Path, track: &NewTrack) -> Result<ImportOutcome> {
+        let mut file = File::open(path).map_err(io_error(path))?;
+        self.import(&mut file, track)
+    }
+
+    pub fn track(&self, id: TrackId) -> Result<Option<Track>> {
+        self.store
+            .read(|connection| store::get_track(connection, id))
+    }
+
+    pub fn tracks(&self, limit: u32, offset: u32) -> Result<Vec<Track>> {
+        self.store
+            .read(|connection| store::list_tracks(connection, limit, offset))
+    }
+
+    pub fn track_path(&self, id: TrackId) -> Result<Option<PathBuf>> {
+        Ok(self.track(id)?.map(|track| {
+            self.pool
+                .path_for(&track.content_hash, track.audio.container)
+        }))
+    }
+
+    /// Removes the track from the library and from every playlist, then its file.
+    pub fn delete_track(&self, id: TrackId) -> Result<DeleteOutcome> {
+        let _exclusive = self
+            .maintenance
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        self.pool.check_directories()?;
+        let Some((hash, container)) = self
+            .store
+            .read(|connection| store::find_track_file(connection, id))?
+        else {
+            return Err(StorageError::NotFound("track"));
+        };
+        self.pool.mark_pending(&hash, container)?;
+        let deleted = match self
+            .store
+            .write(|transaction| store::delete_track(transaction, id))
+        {
+            Ok(Some(deleted)) => deleted,
+            Ok(None) => {
+                let _ = self.pool.unmark_pending(&hash, container);
+                return Err(StorageError::NotFound("track"));
+            }
+            Err(error) => {
+                let _ = self.pool.unmark_pending(&hash, container);
+                return Err(error);
+            }
+        };
+        if deleted == store::DeletedFile::InUse {
+            let _ = self.pool.unmark_pending(&hash, container);
+            return Ok(DeleteOutcome {
+                file_removed: false,
+            });
+        }
+        if self.pool.remove(&hash, container).is_err() {
+            return Ok(DeleteOutcome {
+                file_removed: false,
+            });
+        }
+        // Marker first, as in `import`; if it stays, so does the record, and garbage collection
+        // finishes the cleanup later.
+        if self.pool.unmark_pending(&hash, container).is_ok() {
+            self.store
+                .write(|transaction| store::clear_pending(transaction, &hash, container))?;
+        }
+        Ok(DeleteOutcome { file_removed: true })
+    }
+
+    pub fn create_playlist(&self, name: &str) -> Result<Playlist> {
+        let name = normalize_playlist_name(name)?;
+        self.store
+            .write(|transaction| store::create_playlist(transaction, &name))
+    }
+
+    pub fn rename_playlist(&self, id: PlaylistId, name: &str) -> Result<()> {
+        let name = normalize_playlist_name(name)?;
+        self.store
+            .write(|transaction| store::rename_playlist(transaction, id, &name))
+    }
+
+    /// Deletes the playlist. Its tracks stay in the library.
+    pub fn delete_playlist(&self, id: PlaylistId) -> Result<()> {
+        self.store
+            .write(|transaction| store::delete_playlist(transaction, id))
+    }
+
+    pub fn playlist(&self, id: PlaylistId) -> Result<Option<Playlist>> {
+        self.store
+            .read(|connection| store::get_playlist(connection, id))
+    }
+
+    pub fn playlists(&self) -> Result<Vec<Playlist>> {
+        self.store.read(store::list_playlists)
+    }
+
+    pub fn playlist_items(&self, id: PlaylistId) -> Result<Vec<PlaylistItem>> {
+        self.store
+            .read(|connection| store::playlist_items(connection, id))
+    }
+
+    /// Inserts the tracks at `at` (appends when `None`). The same track may appear more than
+    /// once in a playlist.
+    pub fn add_to_playlist(
+        &self,
+        playlist: PlaylistId,
+        tracks: &[TrackId],
+        at: Option<usize>,
+    ) -> Result<Vec<PlaylistItemId>> {
+        self.store
+            .write(|transaction| store::add_to_playlist(transaction, playlist, tracks, at))
+    }
+
+    pub fn remove_from_playlist(
+        &self,
+        playlist: PlaylistId,
+        items: &[PlaylistItemId],
+    ) -> Result<()> {
+        self.store
+            .write(|transaction| store::remove_from_playlist(transaction, playlist, items))
+    }
+
+    pub fn move_in_playlist(
+        &self,
+        playlist: PlaylistId,
+        item: PlaylistItemId,
+        to: usize,
+    ) -> Result<()> {
+        self.store
+            .write(|transaction| store::move_in_playlist(transaction, playlist, item, to))
+    }
+
+    pub fn gc_report(&self) -> Result<GcReport> {
+        let _exclusive = self
+            .maintenance
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        self.pool.check_directories()?;
+        let tracks = self.store.read(store::track_files)?;
+        let pending: HashSet<(ContentHash, AudioContainer)> =
+            self.store.read(store::pending_files)?.into_iter().collect();
+        let markers: HashSet<(ContentHash, AudioContainer)> =
+            self.pool.markers()?.into_iter().collect();
+        let referenced: HashMap<(ContentHash, AudioContainer), (TrackId, u64)> = tracks
+            .iter()
+            .map(|file| ((file.hash, file.container), (file.id, file.size_bytes)))
+            .collect();
+        let entries = self.pool.entries()?;
+        let mut report = GcReport {
+            unknown_entries: entries.unknown,
+            ..GcReport::default()
+        };
+        for (hash, container, path) in entries.files {
+            let key = (hash, container);
+            if let Some(&(id, size_bytes)) = referenced.get(&key) {
+                let actual = fs::metadata(&path).map_err(io_error(&path))?.len();
+                if actual != size_bytes {
+                    report.damaged_files.push(id);
+                }
+            } else if pending.contains(&key) && markers.contains(&key) {
+                report.removable_files.push(path);
+            } else {
+                report.unindexed_files.push(path);
+            }
+        }
+        for file in &tracks {
+            if !matches!(
+                self.pool.file_state(&file.hash, file.container)?,
+                FileState::File { .. }
+            ) {
+                report.missing_files.push(file.id);
+            }
+        }
+        Ok(report)
+    }
+
+    /// Deletes files that no track references and that are recorded as the library's own both
+    /// in the database and by a marker in the pool. Files without both records are never
+    /// deleted. Refuses to run on a database that fails its integrity check or when a pool
+    /// directory was replaced by a link.
+    pub fn remove_orphans(&self) -> Result<GcOutcome> {
+        let _exclusive = self
+            .maintenance
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        if !self.quick_check()? {
+            return Err(StorageError::DatabaseCorrupt);
+        }
+        self.pool.check_directories()?;
+        let referenced: HashSet<(ContentHash, AudioContainer)> = self
+            .store
+            .read(store::track_files)?
+            .into_iter()
+            .map(|file| (file.hash, file.container))
+            .collect();
+        let mut outcome = GcOutcome::default();
+        for (hash, container) in self.store.read(store::pending_files)? {
+            let deletable = !referenced.contains(&(hash, container))
+                && self.pool.has_marker(&hash, container)?;
+            if deletable {
+                let path = self.pool.path_for(&hash, container);
+                let present = matches!(
+                    self.pool.file_state(&hash, container)?,
+                    FileState::File { .. }
+                );
+                if self.pool.remove(&hash, container).is_err() {
+                    outcome.failed.push(path);
+                    continue;
+                }
+                if present {
+                    outcome.removed.push(path);
+                }
+            }
+            // The marker goes first so that it never outlives the record; one that cannot be
+            // removed keeps its record, and the entry is retried next time.
+            if self.pool.unmark_pending(&hash, container).is_ok() {
+                self.store
+                    .write(|transaction| store::clear_pending(transaction, &hash, container))?;
+            }
+        }
+        Ok(outcome)
+    }
+
+    /// Writes a consistent copy of the database to `destination`, which must be an absolute
+    /// path to a file that does not exist yet.
+    pub fn backup_database(&self, destination: &Path) -> Result<()> {
+        if !destination.is_absolute() {
+            return Err(StorageError::Invalid(DomainError::InvalidField {
+                field: "backup path",
+                reason: "must be absolute",
+            }));
+        }
+        self.store
+            .read_without_transaction(|connection| db::backup_to(connection, destination))
+    }
+
+    /// Runs `PRAGMA quick_check`; `true` means the database file is structurally sound.
+    pub fn quick_check(&self) -> Result<bool> {
+        self.store.read(|connection| {
+            let result: String =
+                connection.query_row("PRAGMA quick_check", [], |row| row.get(0))?;
+            Ok(result == "ok")
+        })
+    }
+}
+
+/// Refuses to open a directory without a usable database. Pool files next to a missing or empty
+/// database are reported, so the database is never silently replaced by an empty one.
+fn library_database_state(root: &Path, database: &Path) -> Result<()> {
+    let has_database = fs::metadata(database)
+        .map(|metadata| metadata.is_file() && metadata.len() > 0)
+        .unwrap_or(false);
+    if has_database {
+        return Ok(());
+    }
+    let pool_files = fs::read_dir(root.join("tracks"))
+        .map(|entries| entries.count())
+        .unwrap_or(0);
+    Err(if pool_files > 0 {
+        StorageError::DatabaseMissing { pool_files }
+    } else {
+        StorageError::NotALibrary
+    })
+}
+
+/// Makes the root absolute, so SQLite can never take it for a `file:` URI. A root that is not
+/// valid Unicode is refused before anything is created: SQLite on Windows and `VACUUM INTO`
+/// backups need the path as text.
+fn absolute(root: &Path) -> Result<PathBuf> {
+    let root = std::path::absolute(root).map_err(io_error(root))?;
+    if root.to_str().is_none() {
+        return Err(StorageError::NonUtf8Path(root));
+    }
+    Ok(root)
+}
+
+/// Accepts an empty directory, or one that only holds what an earlier failed attempt of this
+/// library left behind: the lock file, empty library directories, and an empty database file
+/// without a journal (a crash right after SQLite created it).
+fn ensure_creatable(root: &Path) -> Result<()> {
+    for entry in fs::read_dir(root).map_err(io_error(root))? {
+        let entry = entry.map_err(io_error(root))?;
+        let name = entry.file_name();
+        let kind = entry.file_type().map_err(io_error(&entry.path()))?;
+        let own_lock = name == LOCK_FILE && kind.is_file();
+        let own_empty_dir = kind.is_dir()
+            && OWN_DIRECTORIES.iter().any(|own| name == *own)
+            && fs::read_dir(entry.path())
+                .map_err(io_error(&entry.path()))?
+                .next()
+                .is_none();
+        let own_empty_database = name == DATABASE_FILE
+            && kind.is_file()
+            && entry.metadata().map_err(io_error(&entry.path()))?.len() == 0;
+        if !own_lock && !own_empty_dir && !own_empty_database {
+            return Err(StorageError::DirectoryNotEmpty);
+        }
+    }
+    Ok(())
+}

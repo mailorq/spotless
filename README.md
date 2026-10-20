@@ -2,13 +2,13 @@
 
 Lightweight open-source desktop audio player and importer for a local, offline-first music library.
 
-Status: early development. The repository currently contains only the project foundation (workspace, window shell, CI). Nothing under "Design goals" is implemented yet.
+Status: early development. Implemented: the project foundation (workspace, window shell, CI) and the library storage layer (database, file pool, playlists) without a user interface. Everything else under "Design goals" is not implemented yet.
 
-## Design goals (not implemented yet)
+## Design goals (mostly not implemented yet)
 
 - Offline-first: playback, search and library management work without a network. The network is meant to be used only for import, metadata lookup and updates.
 - No telemetry, no accounts, no server component. This describes the application's own code; the operating system's web component (WebView2 on Windows, WebKit elsewhere) is outside the project's control.
-- Local library: a SQLite database plus a content-addressed file pool. Playlists are references to tracks, so a track added to many playlists is stored once.
+- Local library: a SQLite database plus a content-addressed file pool (implemented). Playlists are references to tracks, so a track added to many playlists is stored once. A library must be kept on a local disk: network shares and cloud-synchronized folders are not supported.
 - Spotify and Apple Music links are meant to be used only to read track lists. The project's own code does not download or record audio from them and does not decrypt DRM-protected content. See [DISCLAIMER.md](DISCLAIMER.md).
 
 ## Stack
@@ -19,11 +19,11 @@ Tauri v2, Rust workspace, React and TypeScript frontend. `ffmpeg`, `ffprobe` and
 
 | Path | Purpose |
 |---|---|
-| `crates/core` | Domain types and trait boundaries, no I/O (empty) |
+| `crates/core` | Domain types and validation, no I/O |
 | `crates/audio` | Playback engine, queue, decoding (empty) |
 | `crates/ingest` | Download, quarantine, validation, normalization (empty) |
 | `crates/metadata` | Source resolving, track matching, tags, cover art (empty) |
-| `crates/storage` | SQLite database and file pool (empty) |
+| `crates/storage` | SQLite library database, content-addressed file pool, playlists, library lock |
 | `src-tauri` | Tauri adapter: window, navigation guard |
 | `src` | React frontend |
 | `docs/decisions` | Decision records with sources |
