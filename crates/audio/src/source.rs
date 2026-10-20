@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::time::Duration;
 
 use rodio::source::SeekError;
 use rodio::{ChannelCount, Sample, SampleRate, Source};
+
+use crate::control::PlaybackError;
 
 /// Gain changes, pauses, starts and stops are faded over this long, which is short enough to
 /// feel immediate and long enough to avoid clicks.
@@ -26,6 +28,8 @@ pub(crate) struct Shared {
     finished: AtomicBool,
     /// Times the buffer ran empty before the track ended.
     underruns: AtomicU64,
+    /// Why the decode side gave up, as `failure_code`; 0 while it has not.
+    failure: AtomicU8,
 }
 
 impl Shared {
@@ -49,6 +53,26 @@ impl Shared {
         self.stopped.store(true, Ordering::Release);
     }
 
+    pub(crate) fn is_stopped(&self) -> bool {
+        self.stopped.load(Ordering::Acquire)
+    }
+
+    /// Records why the track cannot be played and fades it out.
+    pub(crate) fn fail(&self, error: PlaybackError) {
+        self.failure.store(failure_code(error), Ordering::Release);
+        self.stop();
+    }
+
+    pub(crate) fn failure(&self) -> Option<PlaybackError> {
+        match self.failure.load(Ordering::Acquire) {
+            1 => Some(PlaybackError::FileMissing),
+            2 => Some(PlaybackError::UnsupportedFormat),
+            3 => Some(PlaybackError::DecodeFailed),
+            4 => Some(PlaybackError::DeviceUnavailable),
+            _ => None,
+        }
+    }
+
     pub(crate) fn complete_input(&self) {
         self.input_complete.store(true, Ordering::Release);
     }
@@ -63,6 +87,15 @@ impl Shared {
 
     pub(crate) fn underruns(&self) -> u64 {
         self.underruns.load(Ordering::Relaxed)
+    }
+}
+
+fn failure_code(error: PlaybackError) -> u8 {
+    match error {
+        PlaybackError::FileMissing => 1,
+        PlaybackError::UnsupportedFormat => 2,
+        PlaybackError::DecodeFailed => 3,
+        PlaybackError::DeviceUnavailable => 4,
     }
 }
 
@@ -313,5 +346,21 @@ mod tests {
         shared.complete_input();
         let output: Vec<f32> = source.collect();
         assert_eq!(output, vec![0.0, 0.0, 1.0, -1.0, 0.0]);
+    }
+
+    #[test]
+    fn a_failure_is_recorded_and_stops_playback() {
+        let shared = Shared::new(1.0, false);
+        assert_eq!(shared.failure(), None);
+        for error in [
+            PlaybackError::FileMissing,
+            PlaybackError::UnsupportedFormat,
+            PlaybackError::DecodeFailed,
+            PlaybackError::DeviceUnavailable,
+        ] {
+            shared.fail(error);
+            assert_eq!(shared.failure(), Some(error));
+        }
+        assert!(shared.is_stopped());
     }
 }
