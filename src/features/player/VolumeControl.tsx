@@ -24,10 +24,10 @@ function useThrottledVolume() {
     latest.current = level;
     const flush = () => {
       timer.current = null;
-      lastSent.current = Date.now();
+      lastSent.current = performance.now();
       player.setVolume(latest.current).catch(() => {});
     };
-    const wait = lastSent.current + VOLUME_SEND_INTERVAL_MS - Date.now();
+    const wait = lastSent.current + VOLUME_SEND_INTERVAL_MS - performance.now();
     if (wait <= 0) {
       flush();
     } else if (timer.current === null) {
@@ -61,7 +61,6 @@ export function VolumeControl() {
           setPending(level);
           sendVolume(level);
         }}
-        onPointerUp={() => setPending(null)}
         onBlur={() => setPending(null)}
       />
     </label>

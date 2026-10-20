@@ -152,6 +152,21 @@ describe("PlayerBar", () => {
     }
   });
 
+  it("keeps sending volume changes when the wall clock moves back", () => {
+    vi.useFakeTimers();
+    try {
+      renderBar();
+      const slider = screen.getByRole("slider", { name: "Volume" });
+      fireEvent.change(slider, { target: { value: "30" } });
+      vi.setSystemTime(Date.now() - 3_600_000);
+      act(() => vi.advanceTimersByTime(VOLUME_SEND_INTERVAL_MS * 2));
+      fireEvent.change(slider, { target: { value: "70" } });
+      expect(player.setVolume).toHaveBeenLastCalledWith(0.7);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("describes the volume with the right Russian plural form", () => {
     useLocaleStore.setState({ locale: "ru" });
     for (const [volume, text] of [
