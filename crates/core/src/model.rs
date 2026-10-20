@@ -1,0 +1,342 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+use std::collections::HashSet;
+
+use crate::{
+    AlbumId, AudioProperties, ContentHash, DomainError, PlaylistId, PlaylistItemId, TrackId,
+};
+
+const MAX_TITLE_CHARS: usize = 1000;
+const MAX_NAME_CHARS: usize = 500;
+const MAX_ARTISTS: usize = 64;
+const MAX_CODEC_CHARS: usize = 32;
+const MAX_PLAYLIST_NAME_CHARS: usize = 200;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewAlbum {
+    pub title: String,
+    pub artist: Option<String>,
+    pub year: Option<i32>,
+}
+
+/// Metadata of a track that is about to enter the library. The content hash and the size
+/// are taken from the file pool, not from the caller.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewTrack {
+    pub title: String,
+    pub artists: Vec<String>,
+    pub album: Option<NewAlbum>,
+    pub track_number: Option<u32>,
+    pub disc_number: Option<u32>,
+    pub duration_ms: Option<u64>,
+    pub audio: AudioProperties,
+}
+
+impl NewTrack {
+    /// Returns a trimmed copy with duplicate and empty artist names removed, or an error
+    /// for values that cannot be stored.
+    pub fn normalized(&self) -> Result<Self, DomainError> {
+        let title = clean_text(&self.title, "title", MAX_TITLE_CHARS)?;
+
+        let mut artists: Vec<String> = Vec::new();
+        let mut seen: HashSet<&str> = HashSet::new();
+        for artist in &self.artists {
+            let trimmed = artist.trim();
+            if trimmed.is_empty() || !seen.insert(trimmed) {
+                continue;
+            }
+            if artists.len() == MAX_ARTISTS {
+                return Err(DomainError::field("artists", "too many artists"));
+            }
+            artists.push(clean_text(trimmed, "artist", MAX_NAME_CHARS)?);
+        }
+
+        let album = match &self.album {
+            Some(album) if !album.title.trim().is_empty() => Some(NewAlbum {
+                title: clean_text(&album.title, "album", MAX_TITLE_CHARS)?,
+                artist: match album.artist.as_deref().map(str::trim) {
+                    Some(name) if !name.is_empty() => {
+                        Some(clean_text(name, "album artist", MAX_NAME_CHARS)?)
+                    }
+                    _ => None,
+                },
+                year: match album.year {
+                    Some(year) if !(0..=9999).contains(&year) => {
+                        return Err(DomainError::field("year", "out of range"));
+                    }
+                    year => year,
+                },
+            }),
+            _ => None,
+        };
+
+        if self.track_number == Some(0) {
+            return Err(DomainError::field("track number", "must be positive"));
+        }
+        if self.disc_number == Some(0) {
+            return Err(DomainError::field("disc number", "must be positive"));
+        }
+        if self
+            .duration_ms
+            .is_some_and(|duration| i64::try_from(duration).is_err())
+        {
+            return Err(DomainError::field("duration", "out of range"));
+        }
+
+        let codec = self.audio.codec.trim();
+        if codec.is_empty()
+            || codec.chars().count() > MAX_CODEC_CHARS
+            || !codec
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        {
+            return Err(DomainError::field(
+                "codec",
+                "must be a short ASCII identifier",
+            ));
+        }
+
+        Ok(Self {
+            title,
+            artists,
+            album,
+            track_number: self.track_number,
+            disc_number: self.disc_number,
+            duration_ms: self.duration_ms,
+            audio: AudioProperties {
+                codec: codec.to_owned(),
+                ..self.audio.clone()
+            },
+        })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AlbumRef {
+    pub id: AlbumId,
+    pub title: String,
+    pub artist: Option<String>,
+    pub year: Option<i32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Track {
+    pub id: TrackId,
+    pub title: String,
+    pub artists: Vec<String>,
+    pub album: Option<AlbumRef>,
+    pub track_number: Option<u32>,
+    pub disc_number: Option<u32>,
+    pub duration_ms: Option<u64>,
+    pub audio: AudioProperties,
+    pub content_hash: ContentHash,
+    pub size_bytes: u64,
+    pub added_at_ms: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Playlist {
+    pub id: PlaylistId,
+    pub name: String,
+    pub created_at_ms: i64,
+    pub updated_at_ms: i64,
+    pub item_count: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlaylistItem {
+    pub id: PlaylistItemId,
+    pub track_id: TrackId,
+    pub position: u32,
+    pub added_at_ms: i64,
+}
+
+pub fn normalize_playlist_name(name: &str) -> Result<String, DomainError> {
+    clean_text(name, "playlist name", MAX_PLAYLIST_NAME_CHARS)
+}
+
+/// Characters that are never part of a name: direction overrides and isolates (they can make a
+/// name display as something else), line and paragraph separators, annotation and object
+/// replacement characters, private use and noncharacters.
+fn is_disallowed_format_char(c: char) -> bool {
+    let code = u32::from(c);
+    matches!(
+        c,
+        '\u{061C}'
+            | '\u{200E}'
+            | '\u{200F}'
+            | '\u{2028}'..='\u{202E}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{FFF9}'..='\u{FFFC}'
+            | '\u{E000}'..='\u{F8FF}'
+            | '\u{F0000}'..='\u{FFFFD}'
+            | '\u{100000}'..='\u{10FFFD}'
+            | '\u{FDD0}'..='\u{FDEF}'
+    ) || code & 0xFFFE == 0xFFFE
+}
+
+/// Characters that render as nothing on their own: joiners and selectors needed by emoji and
+/// several scripts, fillers, format characters and combining marks. They are allowed inside a
+/// name, but a name made only of them would look empty.
+fn is_invisible(c: char) -> bool {
+    c.is_whitespace()
+        || matches!(
+            c,
+            '\u{00AD}'
+                | '\u{034F}'
+                | '\u{0300}'..='\u{036F}'
+                | '\u{0600}'..='\u{0605}'
+                | '\u{115F}'
+                | '\u{1160}'
+                | '\u{17B4}'
+                | '\u{17B5}'
+                | '\u{180B}'..='\u{180F}'
+                | '\u{1AB0}'..='\u{1AFF}'
+                | '\u{1DC0}'..='\u{1DFF}'
+                | '\u{200B}'..='\u{200D}'
+                | '\u{2060}'..='\u{2064}'
+                | '\u{206A}'..='\u{206F}'
+                | '\u{20D0}'..='\u{20FF}'
+                | '\u{2800}'
+                | '\u{3164}'
+                | '\u{FE00}'..='\u{FE0F}'
+                | '\u{FE20}'..='\u{FE2F}'
+                | '\u{FEFF}'
+                | '\u{FFA0}'
+                | '\u{110BD}'
+                | '\u{13430}'..='\u{1343F}'
+                | '\u{1BCA0}'..='\u{1BCA3}'
+                | '\u{1D173}'..='\u{1D17A}'
+                | '\u{E0000}'..='\u{E007F}'
+                | '\u{E0100}'..='\u{E01EF}'
+        )
+}
+
+fn clean_text(value: &str, field: &'static str, max_chars: usize) -> Result<String, DomainError> {
+    let trimmed = value.trim();
+    if trimmed.chars().count() > max_chars {
+        return Err(DomainError::field(field, "too long"));
+    }
+    if trimmed
+        .chars()
+        .any(|c| c.is_control() || is_disallowed_format_char(c))
+    {
+        return Err(DomainError::field(
+            field,
+            "contains control or invisible formatting characters",
+        ));
+    }
+    if trimmed.chars().all(is_invisible) {
+        return Err(DomainError::field(field, "must not be empty"));
+    }
+    Ok(trimmed.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::AudioContainer;
+
+    fn track() -> NewTrack {
+        NewTrack {
+            title: "  Song  ".into(),
+            artists: vec![" A ".into(), "".into(), "A".into(), "B".into()],
+            album: Some(NewAlbum {
+                title: "Album".into(),
+                artist: Some("  ".into()),
+                year: Some(2020),
+            }),
+            track_number: Some(1),
+            disc_number: None,
+            duration_ms: Some(1000),
+            audio: AudioProperties {
+                container: AudioContainer::Flac,
+                codec: " flac ".into(),
+                bitrate_kbps: None,
+                sample_rate_hz: Some(44_100),
+                channels: Some(2),
+                lossless: true,
+            },
+        }
+    }
+
+    #[test]
+    fn normalization_trims_and_deduplicates() {
+        let normalized = track().normalized().unwrap();
+        assert_eq!(normalized.title, "Song");
+        assert_eq!(normalized.artists, vec!["A", "B"]);
+        assert_eq!(normalized.album.unwrap().artist, None);
+        assert_eq!(normalized.audio.codec, "flac");
+    }
+
+    #[test]
+    fn normalization_rejects_invalid_values() {
+        let cases: Vec<fn(&mut NewTrack)> = vec![
+            |t| t.title = "   ".into(),
+            |t| t.title = "a\u{0}b".into(),
+            |t| t.title = "x".repeat(MAX_TITLE_CHARS + 1),
+            |t| t.track_number = Some(0),
+            |t| t.disc_number = Some(0),
+            |t| t.duration_ms = Some(u64::MAX),
+            |t| t.audio.codec = "fl ac".into(),
+            |t| t.audio.codec = "".into(),
+            |t| t.album.as_mut().unwrap().year = Some(10_000),
+            |t| t.artists = (0..=MAX_ARTISTS).map(|i| i.to_string()).collect(),
+        ];
+        for (index, mutate) in cases.into_iter().enumerate() {
+            let mut value = track();
+            mutate(&mut value);
+            assert!(value.normalized().is_err(), "case {index}");
+        }
+    }
+
+    #[test]
+    fn invisible_and_direction_changing_characters_are_rejected() {
+        for bad in [
+            "\u{200B}",
+            "Mix\u{202E}3pm.exe",
+            "a\u{2028}b",
+            "x\u{2066}y",
+            "\u{3164}",
+            "\u{200D}",
+            "\u{034F}",
+            "\u{2800}",
+            "\u{0301}",
+            "\u{E000}",
+            "a\u{FDD0}",
+            "a\u{FFFE}",
+            "\u{FFFC}",
+        ] {
+            assert!(normalize_playlist_name(bad).is_err(), "{bad:?}");
+        }
+        for good in [
+            "Café",
+            "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467} family",
+            "\u{2764}\u{FE0F}",
+            "Ünïcödé 音楽",
+            "\u{0645}\u{06CC}\u{200C}\u{062E}\u{0648}\u{0627}\u{0647}\u{0645}",
+            "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}",
+            "\u{182A}\u{1822}\u{180E}\u{1820}",
+            "mu\u{00AD}sic",
+            "\u{1F1FA}\u{1F1E6}",
+        ] {
+            assert!(normalize_playlist_name(good).is_ok(), "{good:?}");
+        }
+    }
+
+    #[test]
+    fn a_huge_artist_list_is_rejected_without_quadratic_work() {
+        let mut value = track();
+        value.artists = (0..200_000).map(|i| i.to_string()).collect();
+        let started = std::time::Instant::now();
+        assert!(value.normalized().is_err());
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
+    }
+
+    #[test]
+    fn playlist_names_are_validated() {
+        assert_eq!(normalize_playlist_name("  Mix  ").unwrap(), "Mix");
+        assert!(normalize_playlist_name("").is_err());
+        assert!(normalize_playlist_name("a\nb").is_err());
+        assert!(normalize_playlist_name(&"x".repeat(201)).is_err());
+    }
+}
