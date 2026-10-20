@@ -60,6 +60,17 @@ fn resolver(library: Option<Arc<Library>>) -> ResolveTrack {
     })
 }
 
+/// The position to show for `state` in the system overlay. The last reported position belongs
+/// to the previous entry until the engine reports one for the new entry.
+fn overlay_position(latest: &Snapshot, state: &ipc::State) -> u64 {
+    let same_entry =
+        latest.state.as_ref().map(|previous| &previous.current) == Some(&state.current);
+    match latest.position {
+        Some(position) if same_entry => position.position_ms,
+        _ => 0,
+    }
+}
+
 /// Forwards engine events to the webview and the system media overlay, and keeps the latest
 /// of each for `player_snapshot`.
 fn event_forwarder(
@@ -73,15 +84,7 @@ fn event_forwarder(
         let _ = match event {
             Event::State(state) => {
                 let state = ipc::state(&state);
-                // The last position belongs to the previous entry until the engine reports one
-                // for the new entry.
-                let same_entry =
-                    latest.state.as_ref().map(|previous| &previous.current) == Some(&state.current);
-                let position = if same_entry {
-                    latest.position.map_or(0, |position| position.position_ms)
-                } else {
-                    0
-                };
+                let position = overlay_position(&latest, &state);
                 latest.state = Some(state.clone());
                 // The media key handler reads the snapshot too; never call into the system
                 // media controls while holding it.
@@ -204,6 +207,38 @@ mod tests {
             assert!(!allowed("blob:http://tauri.localhost/1", dev));
             assert!(!allowed("javascript:alert(1)", dev));
         }
+    }
+
+    #[test]
+    fn the_overlay_position_restarts_with_a_new_entry() {
+        let entry = |id: u64| ipc::Entry {
+            entry_id: id,
+            track_id: format!("t{id}"),
+        };
+        let state = |current: Option<ipc::Entry>| ipc::State {
+            status: ipc::Status::Playing,
+            current,
+            duration_ms: Some(1_000),
+            volume: 0.5,
+            repeat: ipc::Repeat::Off,
+            shuffle: false,
+            error: None,
+        };
+        let latest = Snapshot {
+            state: Some(state(Some(entry(1)))),
+            queue: None,
+            position: Some(ipc::Position {
+                position_ms: 700,
+                duration_ms: Some(1_000),
+            }),
+        };
+        assert_eq!(overlay_position(&latest, &state(Some(entry(1)))), 700);
+        assert_eq!(overlay_position(&latest, &state(Some(entry(2)))), 0);
+        assert_eq!(overlay_position(&latest, &state(None)), 0);
+        assert_eq!(
+            overlay_position(&Snapshot::default(), &state(Some(entry(1)))),
+            0
+        );
     }
 
     #[test]
