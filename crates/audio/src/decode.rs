@@ -235,7 +235,7 @@ fn time_to_duration(time: Time) -> Option<Duration> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fixtures::{sine, write_wav};
+    use crate::fixtures::{encode_sine, sine, write_wav};
 
     const RATE: u32 = 44_100;
 
@@ -320,6 +320,77 @@ mod tests {
         let empty = dir.path().join("empty.wav");
         fs::write(&empty, b"").unwrap();
         assert!(Decoder::open(&empty, AudioContainer::Wav).is_err());
+    }
+
+    fn crossings_per_second(samples: &[f32], channels: usize, rate: u32) -> f64 {
+        let left: Vec<f32> = samples.iter().step_by(channels).copied().collect();
+        let middle = &left[left.len() / 4..left.len() * 3 / 4];
+        let crossings = middle
+            .windows(2)
+            .filter(|pair| pair[0] < 0.0 && pair[1] >= 0.0)
+            .count();
+        crossings as f64 * f64::from(rate) / middle.len() as f64
+    }
+
+    /// The acceptance formats of the player decode to the expected signal and seek correctly.
+    #[test]
+    fn supported_codecs_decode_and_seek() {
+        let dir = tempfile::tempdir().unwrap();
+        let cases: [(&str, &[&str], AudioContainer); 5] = [
+            ("tone.flac", &["-c:a", "flac"], AudioContainer::Flac),
+            (
+                "tone.mp3",
+                &["-c:a", "libmp3lame", "-b:a", "192k"],
+                AudioContainer::Mp3,
+            ),
+            (
+                "tone.m4a",
+                &["-c:a", "aac", "-b:a", "192k"],
+                AudioContainer::M4a,
+            ),
+            (
+                "tone.ogg",
+                &["-c:a", "libvorbis", "-q:a", "6"],
+                AudioContainer::Ogg,
+            ),
+            ("alac.m4a", &["-c:a", "alac"], AudioContainer::M4a),
+        ];
+        for (name, args, container) in cases {
+            let Some(path) = encode_sine(dir.path(), name, args) else {
+                return;
+            };
+            let mut decoder = Decoder::open(&path, container).unwrap_or_else(|error| {
+                panic!("{name}: {error:?}");
+            });
+            assert_eq!(
+                (decoder.sample_rate(), decoder.channels()),
+                (RATE, 2),
+                "{name}"
+            );
+            let samples = decode_all(&mut decoder);
+            let seconds = samples.len() as f64 / 2.0 / f64::from(RATE);
+            assert!((seconds - 2.0).abs() < 0.05, "{name}: {seconds} s");
+            let frequency = crossings_per_second(&samples, 2, RATE);
+            assert!((frequency - 440.0).abs() < 5.0, "{name}: {frequency} Hz");
+
+            let mut decoder = Decoder::open(&path, container).unwrap();
+            decoder.seek(Duration::from_millis(1_500)).unwrap();
+            let rest = decode_all(&mut decoder).len() as f64 / 2.0 / f64::from(RATE);
+            assert!((rest - 0.5).abs() < 0.05, "{name}: {rest} s after the seek");
+        }
+    }
+
+    /// Opus is not decoded by symphonia 0.6.1 (decision 0001); the file is refused cleanly.
+    #[test]
+    fn opus_is_refused_as_unsupported() {
+        let dir = tempfile::tempdir().unwrap();
+        let Some(path) = encode_sine(dir.path(), "tone.opus", &["-c:a", "libopus"]) else {
+            return;
+        };
+        assert_eq!(
+            Decoder::open(&path, AudioContainer::Opus).err(),
+            Some(PlaybackError::UnsupportedFormat)
+        );
     }
 
     #[test]

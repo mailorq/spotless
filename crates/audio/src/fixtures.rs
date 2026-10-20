@@ -35,3 +35,41 @@ pub(crate) fn write_wav(path: &Path, rate: u32, channels: u16, frames: u64, freq
     }
     fs::write(path, bytes).unwrap();
 }
+
+/// Encodes a two-second stereo 440 Hz sine with ffmpeg, which is a test tool here and not part
+/// of the product. Returns `None` when ffmpeg is not installed, unless the environment variable
+/// `SPOTLESS_REQUIRE_FFMPEG` is `1`, as on CI, where a missing ffmpeg fails the test.
+pub(crate) fn encode_sine(
+    dir: &Path,
+    file_name: &str,
+    codec_args: &[&str],
+) -> Option<std::path::PathBuf> {
+    let output = dir.join(file_name);
+    let result = std::process::Command::new("ffmpeg")
+        .args(["-nostdin", "-hide_banner", "-loglevel", "error", "-n"])
+        .args([
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=44100:duration=2",
+        ])
+        .args(["-ac", "2"])
+        .args(codec_args)
+        .arg(&output)
+        .output();
+    match result {
+        Ok(result) if result.status.success() => Some(output),
+        Ok(result) => panic!(
+            "ffmpeg failed for {file_name}: {}",
+            String::from_utf8_lossy(&result.stderr)
+        ),
+        Err(error) => {
+            assert!(
+                std::env::var("SPOTLESS_REQUIRE_FFMPEG").as_deref() != Ok("1"),
+                "ffmpeg is required but could not be started: {error}"
+            );
+            eprintln!("skipped: ffmpeg is not installed");
+            None
+        }
+    }
+}
