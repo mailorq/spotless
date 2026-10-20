@@ -366,3 +366,34 @@ input[type="range"] {
   color: var(--color-text-muted);
   font-size: 0.8125rem;
 }
+
+.tracks {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9375rem;
+}
+
+.tracks th {
+  padding: var(--space-2);
+  border-bottom: 1px solid var(--color-border);
+  color: var(--color-text-muted);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  text-align: left;
+}
+
+.tracks td {
+  padding: var(--space-1) var(--space-2);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.tracks tbody tr:hover {
+  background: var(--color-surface-raised);
+}
+
+.tracks__quality,
+.tracks__duration {
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
