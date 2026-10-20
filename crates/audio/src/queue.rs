@@ -8,6 +8,18 @@ pub const MAX_QUEUE_LEN: usize = 100_000;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct EntryId(u64);
 
+impl EntryId {
+    /// The number that identifies the entry across the interface boundary. An unknown number
+    /// matches no entry, so a stale or forged value is harmless.
+    pub const fn get(self) -> u64 {
+        self.0
+    }
+
+    pub const fn from_raw(value: u64) -> Self {
+        Self(value)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct QueueEntry {
     pub id: EntryId,
