@@ -3467,6 +3467,8 @@ dependencies = [
 name = "spotless-app"
 version = "0.1.0"
 dependencies = [
+ "serde",
+ "serde_json",
  "spotless-audio",
  "spotless-core",
  "spotless-ingest",

@@ -1,6 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-use tauri::Url;
+mod commands;
+mod ipc;
+
+use std::path::Path;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use spotless_audio::{Event, OnEvent, Player, ResolveTrack};
+use spotless_storage::{Library, StorageError};
 use tauri::plugin::{Builder as PluginBuilder, TauriPlugin};
+use tauri::{AppHandle, Emitter, Manager, Url};
+
+use crate::commands::AppState;
+use crate::ipc::Snapshot;
 
 const DEV_SERVER_PORT: u16 = 1420;
 
@@ -29,9 +40,100 @@ fn navigation_guard<R: tauri::Runtime>() -> TauriPlugin<R> {
         .build()
 }
 
+/// Opens the library in the application data folder, creating it on first start.
+fn open_library(root: &Path) -> Result<Library, StorageError> {
+    match Library::open(root) {
+        Err(StorageError::NotALibrary) => Library::create(root),
+        result => result,
+    }
+}
+
+fn resolver(library: Option<Arc<Library>>) -> ResolveTrack {
+    Box::new(move |id| {
+        let library = library.as_ref()?;
+        let track = library.track(id).ok()??;
+        let path = library.track_path(id).ok()??;
+        Some((path, track.audio.container))
+    })
+}
+
+/// Forwards engine events to the webview and keeps the latest of each for `player_snapshot`.
+fn event_forwarder(app: AppHandle, snapshot: Arc<Mutex<Snapshot>>) -> OnEvent {
+    Box::new(move |event| {
+        let mut latest = snapshot.lock().unwrap_or_else(PoisonError::into_inner);
+        let _ = match event {
+            Event::State(state) => {
+                let state = ipc::state(&state);
+                latest.state = Some(state.clone());
+                app.emit("player://state", state)
+            }
+            Event::Queue(view) => {
+                let queue = ipc::queue(&view);
+                latest.queue = Some(queue.clone());
+                app.emit("player://queue", queue)
+            }
+            Event::Position { position, duration } => {
+                let position = ipc::Position {
+                    position_ms: ipc::millis(position),
+                    duration_ms: duration.map(ipc::millis),
+                };
+                latest.position = Some(position);
+                app.emit("player://position", position)
+            }
+        };
+    })
+}
+
+fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    let library = match app.path().app_data_dir() {
+        Ok(dir) => open_library(&dir.join("library"))
+            .inspect_err(|error| eprintln!("the library could not be opened: {error}"))
+            .ok()
+            .map(Arc::new),
+        Err(error) => {
+            eprintln!("the application data folder is unknown: {error}");
+            None
+        }
+    };
+    let snapshot = Arc::new(Mutex::new(Snapshot::default()));
+    let player = Player::start(
+        resolver(library.clone()),
+        event_forwarder(app.handle().clone(), Arc::clone(&snapshot)),
+    )
+    .inspect_err(|error| eprintln!("the player could not be started: {error}"))
+    .ok();
+    app.manage(AppState {
+        player,
+        library,
+        snapshot,
+    });
+    Ok(())
+}
+
 pub fn run() {
     tauri::Builder::default()
         .plugin(navigation_guard())
+        .setup(setup)
+        .invoke_handler(tauri::generate_handler![
+            commands::player_snapshot,
+            commands::player_play_tracks,
+            commands::player_pause,
+            commands::player_resume,
+            commands::player_toggle,
+            commands::player_stop,
+            commands::player_next,
+            commands::player_previous,
+            commands::player_seek,
+            commands::player_set_volume,
+            commands::player_set_repeat,
+            commands::player_set_shuffle,
+            commands::player_enqueue,
+            commands::player_play_next,
+            commands::player_remove,
+            commands::player_move,
+            commands::player_clear,
+            commands::library_tracks,
+        ])
         .run(tauri::generate_context!())
         .expect("failed to start the application");
 }

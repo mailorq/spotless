@@ -16,11 +16,15 @@ tauri-build = { version = "2.7.3", features = [] }
 
 [dependencies]
 tauri = { version = "2.12.4", features = [] }
+serde.workspace = true
 spotless-core.workspace = true
 spotless-audio.workspace = true
 spotless-ingest.workspace = true
 spotless-metadata.workspace = true
 spotless-storage.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]

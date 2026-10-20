@@ -1,4 +1,29 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+/// Commands of the application. Listing them makes Tauri check every call against the
+/// capabilities, so a command that is not granted there cannot be called at all.
+const COMMANDS: &[&str] = &[
+    "player_snapshot",
+    "player_play_tracks",
+    "player_pause",
+    "player_resume",
+    "player_toggle",
+    "player_stop",
+    "player_next",
+    "player_previous",
+    "player_seek",
+    "player_set_volume",
+    "player_set_repeat",
+    "player_set_shuffle",
+    "player_enqueue",
+    "player_play_next",
+    "player_remove",
+    "player_move",
+    "player_clear",
+    "library_tracks",
+];
+
 fn main() {
-    tauri_build::build();
+    let attributes = tauri_build::Attributes::new()
+        .app_manifest(tauri_build::AppManifest::new().commands(COMMANDS));
+    tauri_build::try_build(attributes).expect("failed to run tauri-build");
 }
