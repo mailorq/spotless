@@ -274,7 +274,12 @@ mod tests {
         assert!(source.by_ref().take(2_000).all(|sample| sample == 0.0));
         session.set_gain(1.0);
         let deadline = Instant::now() + Duration::from_secs(20);
-        while session.position().is_zero() || source.next() == Some(0.0) {
+        // Pull on every pass: the position only moves while samples are taken.
+        loop {
+            let sample = source.next();
+            if !session.position().is_zero() && sample.is_some_and(|sample| sample != 0.0) {
+                break;
+            }
             assert!(Instant::now() < deadline, "playback did not resume");
         }
         assert_eq!(session.status(), SessionStatus::Running);
