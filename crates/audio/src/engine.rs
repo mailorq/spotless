@@ -6,7 +6,7 @@ use std::io;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use spotless_core::{AudioContainer, PlaybackStatus, RepeatMode, TrackId, Volume};
 
@@ -172,8 +172,12 @@ impl Engine {
     fn run(mut self, receiver: &Receiver<Message>) {
         self.emit_state();
         self.emit_queue();
+        // Position updates follow a clock, not the stream of commands, so a burst of commands
+        // (dragging the volume slider) does not multiply them.
+        let mut next_tick = Instant::now() + POSITION_INTERVAL;
         loop {
-            match receiver.recv_timeout(POSITION_INTERVAL) {
+            let wait = next_tick.saturating_duration_since(Instant::now());
+            match receiver.recv_timeout(wait) {
                 Ok(Message::Command(command)) => self.handle(command),
                 Ok(Message::DeviceFault(fault)) => self.device_fault(fault),
                 Ok(Message::Shutdown) | Err(RecvTimeoutError::Disconnected) => break,
@@ -181,7 +185,10 @@ impl Engine {
             }
             self.poll_session();
             self.emit_state();
-            self.emit_position();
+            if Instant::now() >= next_tick {
+                self.emit_position();
+                next_tick = Instant::now() + POSITION_INTERVAL;
+            }
         }
         self.session = None;
     }
@@ -670,6 +677,33 @@ mod tests {
             unreachable!()
         };
         assert_eq!(duration, Some(Duration::from_secs(5)));
+    }
+
+    #[test]
+    fn position_updates_keep_their_pace_during_a_burst_of_commands() {
+        let id = TrackId::generate();
+        let harness = Harness::new(&[(id, Some(5_000))], true);
+        harness.play(&[id], 0);
+        harness.wait_for_state(playing(id));
+        while harness.events.try_recv().is_ok() {}
+        let started = Instant::now();
+        let mut level = 0.0f32;
+        while started.elapsed() < Duration::from_secs(1) {
+            level = if level > 0.5 { 0.2 } else { 0.6 };
+            harness
+                .player
+                .send(Command::SetVolume(Volume::new(level).unwrap()));
+            thread::sleep(Duration::from_millis(4));
+        }
+        let positions = harness
+            .events
+            .try_iter()
+            .filter(|event| matches!(event, Event::Position { .. }))
+            .count();
+        assert!(
+            positions <= 12,
+            "{positions} position updates in one second"
+        );
     }
 
     #[test]
