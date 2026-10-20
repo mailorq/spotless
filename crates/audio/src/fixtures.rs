@@ -36,6 +36,28 @@ pub(crate) fn write_wav(path: &Path, rate: u32, channels: u16, frames: u64, freq
     fs::write(path, bytes).unwrap();
 }
 
+/// Writes interleaved 32-bit float samples as they are, including values outside full scale.
+pub(crate) fn write_float_wav(path: &Path, rate: u32, channels: u16, samples: &[f32]) {
+    let data_len = u32::try_from(samples.len() * 4).unwrap();
+    let mut bytes = Vec::with_capacity(44 + data_len as usize);
+    bytes.extend_from_slice(b"RIFF");
+    bytes.extend_from_slice(&(36 + data_len).to_le_bytes());
+    bytes.extend_from_slice(b"WAVEfmt ");
+    bytes.extend_from_slice(&16u32.to_le_bytes());
+    bytes.extend_from_slice(&3u16.to_le_bytes());
+    bytes.extend_from_slice(&channels.to_le_bytes());
+    bytes.extend_from_slice(&rate.to_le_bytes());
+    bytes.extend_from_slice(&(rate * u32::from(channels) * 4).to_le_bytes());
+    bytes.extend_from_slice(&(channels * 4).to_le_bytes());
+    bytes.extend_from_slice(&32u16.to_le_bytes());
+    bytes.extend_from_slice(b"data");
+    bytes.extend_from_slice(&data_len.to_le_bytes());
+    for sample in samples {
+        bytes.extend_from_slice(&sample.to_le_bytes());
+    }
+    fs::write(path, bytes).unwrap();
+}
+
 /// Encodes a two-second stereo 440 Hz sine with ffmpeg, which is a test tool here and not part
 /// of the product. Returns `None` when ffmpeg is not installed, unless the environment variable
 /// `SPOTLESS_REQUIRE_FFMPEG` is `1`, as on CI, where a missing ffmpeg fails the test.

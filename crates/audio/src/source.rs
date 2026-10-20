@@ -91,6 +91,15 @@ impl Shared {
     }
 }
 
+/// Limits a sample to full scale; values that are not numbers become silence.
+pub(crate) fn sanitize(sample: f32) -> f32 {
+    if sample.is_finite() {
+        sample.clamp(-1.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
 fn failure_code(error: PlaybackError) -> u8 {
     match error {
         PlaybackError::FileMissing => 1,
@@ -192,9 +201,9 @@ impl Iterator for PlaybackSource {
             return Some(0.0);
         }
         let sample = self.consumer.pop().unwrap_or(0.0);
-        // A broken decoder must never reach the speakers as noise or full-scale clipping.
-        let sample = if sample.is_finite() { sample } else { 0.0 };
-        Some((sample * self.gain).clamp(-1.0, 1.0))
+        // A broken decoder must never reach the speakers louder than the chosen volume: the
+        // sample is limited to full scale before the gain is applied.
+        Some(sanitize(sample) * self.gain)
     }
 }
 
@@ -347,6 +356,22 @@ mod tests {
         shared.complete_input();
         let output: Vec<f32> = source.collect();
         assert_eq!(output, vec![0.0, 0.0, 1.0, -1.0, 0.0]);
+    }
+
+    #[test]
+    fn out_of_range_samples_never_exceed_the_chosen_volume() {
+        let samples = [1_000.0, -1_000.0, 8.0, f32::MAX];
+        let (mut source, shared, _producer) = source(1, &samples, 0.1);
+        source.gain = 0.1;
+        shared.complete_input();
+        let output: Vec<f32> = source.collect();
+        assert_eq!(output.len(), 4);
+        assert!(
+            output
+                .iter()
+                .all(|sample| sample.abs() <= 0.1 + f32::EPSILON),
+            "{output:?}"
+        );
     }
 
     #[test]

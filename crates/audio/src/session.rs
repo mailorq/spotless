@@ -10,7 +10,7 @@ use spotless_core::AudioContainer;
 use crate::control::PlaybackError;
 use crate::decode::Decoder;
 use crate::resample::Resampler;
-use crate::source::{PlaybackSource, Shared};
+use crate::source::{PlaybackSource, Shared, sanitize};
 
 /// Decoded audio kept ahead of the output, enough to ride out a slow disk.
 const BUFFER: Duration = Duration::from_secs(1);
@@ -132,7 +132,13 @@ fn decode_loop(
         }
         converted.clear();
         let more = match decoder.decode_next(&mut decoded) {
-            Ok(true) => resampler.process(&decoded, &mut converted).map(|()| true),
+            Ok(true) => {
+                // Out-of-range values would also spread through the resampler's filter.
+                decoded
+                    .iter_mut()
+                    .for_each(|sample| *sample = sanitize(*sample));
+                resampler.process(&decoded, &mut converted).map(|()| true)
+            }
             Ok(false) => resampler.finish(&mut converted).map(|()| false),
             Err(error) => Err(error),
         };
@@ -173,7 +179,7 @@ mod tests {
     use std::time::Instant;
 
     use super::*;
-    use crate::fixtures::write_wav;
+    use crate::fixtures::{write_float_wav, write_wav};
 
     fn rate(value: u32) -> NonZero<u32> {
         NonZero::new(value).unwrap()
@@ -272,6 +278,34 @@ mod tests {
             assert!(Instant::now() < deadline, "playback did not resume");
         }
         assert_eq!(session.status(), SessionStatus::Running);
+    }
+
+    #[test]
+    fn a_file_with_out_of_range_values_plays_no_louder_than_the_volume() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("broken.wav");
+        let samples: Vec<f32> = (0..44_100 * 2)
+            .map(|index| if index % 3 == 0 { 1_000.0 } else { -1_000.0 })
+            .collect();
+        write_float_wav(&path, 44_100, 2, &samples);
+        let gain = 0.001;
+        let (_session, mut source) = Session::start(
+            &path,
+            AudioContainer::Wav,
+            Duration::ZERO,
+            rate(48_000),
+            gain,
+            false,
+        )
+        .unwrap();
+        let output = drain(&mut source);
+        let peak = output
+            .iter()
+            .fold(0.0f32, |peak, sample| peak.max(sample.abs()));
+        assert!(
+            peak > 0.0 && peak <= gain * 1.5,
+            "peak {peak} at gain {gain}"
+        );
     }
 
     #[test]
