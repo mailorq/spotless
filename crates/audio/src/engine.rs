@@ -697,6 +697,43 @@ mod tests {
         assert_eq!(view.upcoming_total, 0);
     }
 
+    /// Manual check on a real sound device: `cargo test -p spotless-audio -- --ignored`.
+    #[test]
+    #[ignore = "plays a quiet one-second tone on the default output device"]
+    fn a_tone_plays_on_the_default_output_device() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("tone.wav");
+        write_wav(&path, 44_100, 2, 44_100, 440.0);
+        let track = TrackId::generate();
+        let resolve: ResolveTrack = Box::new(move |_| Some((path.clone(), AudioContainer::Wav)));
+        let (event_sender, events) = mpsc::channel();
+        let on_event: OnEvent = Box::new(move |event| {
+            let _ = event_sender.send(event);
+        });
+        let player = Player::start(resolve, on_event).unwrap();
+        player.send(Command::SetVolume(Volume::new(0.25).unwrap()));
+        player.send(Command::PlayTracks {
+            tracks: vec![track],
+            start: 0,
+        });
+        let deadline = Instant::now() + TIMEOUT;
+        let mut played = false;
+        while let Some(left) = deadline.checked_duration_since(Instant::now()) {
+            match events.recv_timeout(left) {
+                Ok(Event::State(state)) => {
+                    assert_eq!(state.error, None);
+                    played |= state.status == PlaybackStatus::Playing;
+                    if played && state.status == PlaybackStatus::Stopped {
+                        return;
+                    }
+                }
+                Ok(_) => {}
+                Err(_) => break,
+            }
+        }
+        panic!("the tone did not play to its end");
+    }
+
     #[test]
     fn the_shuffle_generator_stays_below_its_bound() {
         let mut random = SplitMix64(42);
