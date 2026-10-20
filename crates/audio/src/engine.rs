@@ -81,12 +81,17 @@ pub enum Event {
 pub type ResolveTrack = Box<dyn Fn(TrackId) -> Option<(PathBuf, AudioContainer)> + Send>;
 /// Receives events on the engine thread; it must return quickly.
 pub type OnEvent = Box<dyn FnMut(Event) + Send>;
+/// Opens an output whose faults are reported with the given output number.
 pub(crate) type OpenOutput =
-    Box<dyn FnMut(Sender<Message>) -> Result<Box<dyn Output>, PlaybackError> + Send>;
+    Box<dyn FnMut(Sender<Message>, u64) -> Result<Box<dyn Output>, PlaybackError> + Send>;
 
 pub(crate) enum Message {
     Command(Command),
-    DeviceFault(DeviceFault),
+    /// `output` numbers the output that reported it; a replaced output may still report late.
+    DeviceFault {
+        fault: DeviceFault,
+        output: u64,
+    },
     Shutdown,
 }
 
@@ -136,9 +141,12 @@ impl Drop for Player {
     }
 }
 
-fn open_default_device(sender: Sender<Message>) -> Result<Box<dyn Output>, PlaybackError> {
+fn open_default_device(
+    sender: Sender<Message>,
+    output: u64,
+) -> Result<Box<dyn Output>, PlaybackError> {
     let output = DeviceOutput::open_default(move |fault| {
-        let _ = sender.send(Message::DeviceFault(fault));
+        let _ = sender.send(Message::DeviceFault { fault, output });
     })?;
     Ok(Box::new(output))
 }
@@ -159,6 +167,8 @@ struct Engine {
     paused_since: Option<Instant>,
     /// A paused track whose session and output were released after a long pause.
     released: Option<Released>,
+    /// Number of the current output; faults from earlier outputs are ignored.
+    outputs_opened: u64,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -188,6 +198,7 @@ impl Engine {
             reopened_at: None,
             paused_since: None,
             released: None,
+            outputs_opened: 0,
         }
     }
 
@@ -201,7 +212,11 @@ impl Engine {
             let wait = next_tick.saturating_duration_since(Instant::now());
             match receiver.recv_timeout(wait) {
                 Ok(Message::Command(command)) => self.handle(command),
-                Ok(Message::DeviceFault(fault)) => self.device_fault(fault),
+                Ok(Message::DeviceFault { fault, output }) => {
+                    if output == self.outputs_opened {
+                        self.device_fault(fault);
+                    }
+                }
                 Ok(Message::Shutdown) | Err(RecvTimeoutError::Disconnected) => break,
                 Err(RecvTimeoutError::Timeout) => {}
             }
@@ -336,7 +351,11 @@ impl Engine {
         self.paused_since = paused.then(Instant::now);
         let (path, container) = (self.resolve)(track).ok_or(PlaybackError::FileMissing)?;
         if self.output.is_none() {
-            self.output = Some((self.open_output)(self.sender.clone())?);
+            self.outputs_opened += 1;
+            self.output = Some((self.open_output)(
+                self.sender.clone(),
+                self.outputs_opened,
+            )?);
         }
         let output = self
             .output
@@ -575,11 +594,14 @@ mod tests {
         }
     }
 
+    /// The engine's channel and the number of the most recently opened output.
+    type FaultChannel = (Sender<Message>, u64);
+
     struct Harness {
         player: Player,
         events: Receiver<Event>,
         opened: Arc<AtomicUsize>,
-        engine_sender: Arc<Mutex<Option<Sender<Message>>>>,
+        engine_sender: Arc<Mutex<Option<FaultChannel>>>,
         _dir: tempfile::TempDir,
     }
 
@@ -608,9 +630,9 @@ mod tests {
             let opened = Arc::new(AtomicUsize::new(0));
             let engine_sender = Arc::new(Mutex::new(None));
             let (counter, slot) = (Arc::clone(&opened), Arc::clone(&engine_sender));
-            let open_output: OpenOutput = Box::new(move |sender| {
+            let open_output: OpenOutput = Box::new(move |sender, output| {
                 counter.fetch_add(1, Ordering::SeqCst);
-                *slot.lock().unwrap() = Some(sender);
+                *slot.lock().unwrap() = Some((sender, output));
                 if output_works {
                     Ok(Box::new(FakeOutput))
                 } else {
@@ -667,9 +689,15 @@ mod tests {
             panic!("timed out waiting for {what}");
         }
 
+        /// Reports a fault from the most recently opened output.
         fn fault(&self, fault: DeviceFault) {
-            let sender = self.engine_sender.lock().unwrap().clone().unwrap();
-            sender.send(Message::DeviceFault(fault)).unwrap();
+            let (_, output) = self.engine_sender.lock().unwrap().clone().unwrap();
+            self.fault_from(output, fault);
+        }
+
+        fn fault_from(&self, output: u64, fault: DeviceFault) {
+            let (sender, _) = self.engine_sender.lock().unwrap().clone().unwrap();
+            sender.send(Message::DeviceFault { fault, output }).unwrap();
         }
     }
 
@@ -764,8 +792,15 @@ mod tests {
         let harness = Harness::new(&[(id, Some(5_000))], true);
         harness.play(&[id], 0);
         harness.wait_for_state(playing(id));
+        harness.fault_from(1, DeviceFault::Unavailable);
+        let deadline = Instant::now() + TIMEOUT;
+        while harness.opened.load(Ordering::SeqCst) < 2 {
+            assert!(Instant::now() < deadline, "the output was not reopened");
+            thread::sleep(Duration::from_millis(10));
+        }
+        // The reopened output fails at once, repeatedly.
         for _ in 0..50 {
-            harness.fault(DeviceFault::Unavailable);
+            harness.fault_from(2, DeviceFault::Unavailable);
         }
         let states = harness.wait_for_state(|state| state.status == PlaybackStatus::Stopped);
         assert_eq!(
@@ -850,6 +885,28 @@ mod tests {
             unreachable!()
         };
         assert!(position >= Duration::from_millis(500), "{position:?}");
+    }
+
+    #[test]
+    fn a_late_fault_from_a_replaced_output_is_ignored() {
+        let id = TrackId::generate();
+        let harness = Harness::new(&[(id, Some(5_000))], true);
+        harness.play(&[id], 0);
+        harness.wait_for_state(playing(id));
+        harness.fault_from(1, DeviceFault::Unavailable);
+        let deadline = Instant::now() + TIMEOUT;
+        while harness.opened.load(Ordering::SeqCst) < 2 {
+            assert!(Instant::now() < deadline, "the output was not reopened");
+            thread::sleep(Duration::from_millis(10));
+        }
+        harness.fault_from(1, DeviceFault::Unavailable);
+        thread::sleep(POSITION_INTERVAL * 3);
+        for event in harness.events.try_iter() {
+            if let Event::State(state) = event {
+                assert_eq!(state.status, PlaybackStatus::Playing, "{state:?}");
+            }
+        }
+        assert_eq!(harness.opened.load(Ordering::SeqCst), 2);
     }
 
     #[test]
