@@ -1,0 +1,317 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::time::Duration;
+
+use rodio::source::SeekError;
+use rodio::{ChannelCount, Sample, SampleRate, Source};
+
+/// Gain changes, pauses, starts and stops are faded over this long, which is short enough to
+/// feel immediate and long enough to avoid clicks.
+pub(crate) const RAMP: Duration = Duration::from_millis(10);
+
+/// State shared between the playback source on the audio thread and the session that controls
+/// it. Only atomics: the audio thread never waits for another thread.
+#[derive(Debug, Default)]
+pub(crate) struct Shared {
+    paused: AtomicBool,
+    stopped: AtomicBool,
+    /// Target linear gain as `f32` bits.
+    gain: AtomicU32,
+    /// Frames of the track that reached the output.
+    frames_played: AtomicU64,
+    /// The decode side has written every sample of the track.
+    input_complete: AtomicBool,
+    /// The source has ended: drained after the last sample, or faded out after a stop.
+    finished: AtomicBool,
+    /// Times the buffer ran empty before the track ended.
+    underruns: AtomicU64,
+}
+
+impl Shared {
+    pub(crate) fn new(gain: f32, paused: bool) -> Arc<Self> {
+        let shared = Self::default();
+        shared.gain.store(gain.to_bits(), Ordering::Relaxed);
+        shared.paused.store(paused, Ordering::Relaxed);
+        Arc::new(shared)
+    }
+
+    pub(crate) fn set_paused(&self, paused: bool) {
+        self.paused.store(paused, Ordering::Relaxed);
+    }
+
+    pub(crate) fn set_gain(&self, gain: f32) {
+        self.gain.store(gain.to_bits(), Ordering::Relaxed);
+    }
+
+    /// Fades out and ends the source.
+    pub(crate) fn stop(&self) {
+        self.stopped.store(true, Ordering::Release);
+    }
+
+    pub(crate) fn complete_input(&self) {
+        self.input_complete.store(true, Ordering::Release);
+    }
+
+    pub(crate) fn frames_played(&self) -> u64 {
+        self.frames_played.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn is_finished(&self) -> bool {
+        self.finished.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn underruns(&self) -> u64 {
+        self.underruns.load(Ordering::Relaxed)
+    }
+}
+
+/// Plays interleaved samples from a ring buffer filled by the decode thread. Runs on the audio
+/// callback: it neither blocks nor allocates, and an empty buffer plays silence instead of
+/// ending the track.
+pub(crate) struct PlaybackSource {
+    consumer: rtrb::Consumer<f32>,
+    shared: Arc<Shared>,
+    channels: ChannelCount,
+    sample_rate: SampleRate,
+    gain: f32,
+    gain_step: f32,
+    /// Index of the next sample within the current frame.
+    channel: u16,
+    /// Whether the current frame comes from the buffer or is silence.
+    frame_from_buffer: bool,
+}
+
+impl PlaybackSource {
+    pub(crate) fn new(
+        consumer: rtrb::Consumer<f32>,
+        shared: Arc<Shared>,
+        channels: ChannelCount,
+        sample_rate: SampleRate,
+    ) -> Self {
+        let ramp_frames = (RAMP.as_secs_f64() * f64::from(sample_rate.get())).max(1.0);
+        Self {
+            consumer,
+            shared,
+            channels,
+            sample_rate,
+            gain: 0.0,
+            gain_step: (1.0 / ramp_frames) as f32,
+            channel: 0,
+            frame_from_buffer: false,
+        }
+    }
+
+    /// Decides at a frame boundary what the next frame is. Returns `false` when the source ends.
+    fn start_frame(&mut self) -> bool {
+        let stopped = self.shared.stopped.load(Ordering::Acquire);
+        let paused = self.shared.paused.load(Ordering::Relaxed);
+        let target = if stopped || paused {
+            0.0
+        } else {
+            f32::from_bits(self.shared.gain.load(Ordering::Relaxed)).clamp(0.0, 1.0)
+        };
+        self.gain = if self.gain < target {
+            (self.gain + self.gain_step).min(target)
+        } else {
+            (self.gain - self.gain_step).max(target)
+        };
+        if stopped && self.gain == 0.0 {
+            self.shared.finished.store(true, Ordering::Release);
+            return false;
+        }
+        if paused && self.gain == 0.0 {
+            // Fully faded out: hold the position until resumed.
+            self.frame_from_buffer = false;
+            return true;
+        }
+        let channels = usize::from(self.channels.get());
+        // Read before the fill level: once the input is complete, every sample is visible.
+        let input_complete = self.shared.input_complete.load(Ordering::Acquire);
+        if self.consumer.slots() >= channels {
+            self.frame_from_buffer = true;
+            self.shared.frames_played.fetch_add(1, Ordering::Relaxed);
+            return true;
+        }
+        if input_complete {
+            self.shared.finished.store(true, Ordering::Release);
+            return false;
+        }
+        self.shared.underruns.fetch_add(1, Ordering::Relaxed);
+        self.frame_from_buffer = false;
+        true
+    }
+}
+
+impl Iterator for PlaybackSource {
+    type Item = Sample;
+
+    fn next(&mut self) -> Option<Sample> {
+        if self.shared.finished.load(Ordering::Acquire) {
+            return None;
+        }
+        if self.channel == 0 && !self.start_frame() {
+            return None;
+        }
+        self.channel = (self.channel + 1) % self.channels.get();
+        if !self.frame_from_buffer {
+            return Some(0.0);
+        }
+        let sample = self.consumer.pop().unwrap_or(0.0);
+        // A broken decoder must never reach the speakers as noise or full-scale clipping.
+        let sample = if sample.is_finite() { sample } else { 0.0 };
+        Some((sample * self.gain).clamp(-1.0, 1.0))
+    }
+}
+
+impl Source for PlaybackSource {
+    fn current_span_len(&self) -> Option<usize> {
+        None
+    }
+
+    fn channels(&self) -> ChannelCount {
+        self.channels
+    }
+
+    fn sample_rate(&self) -> SampleRate {
+        self.sample_rate
+    }
+
+    fn total_duration(&self) -> Option<Duration> {
+        None
+    }
+
+    /// Seeking starts a new playback session instead.
+    fn try_seek(&mut self, _: Duration) -> Result<(), SeekError> {
+        Err(SeekError::NotSupported {
+            underlying_source: std::any::type_name::<Self>(),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::num::NonZero;
+
+    use super::*;
+
+    const RATE: u32 = 1_000;
+
+    fn source(
+        channels: u16,
+        samples: &[f32],
+        gain: f32,
+    ) -> (PlaybackSource, Arc<Shared>, rtrb::Producer<f32>) {
+        let (mut producer, consumer) = rtrb::RingBuffer::new(4_096);
+        for sample in samples {
+            producer.push(*sample).unwrap();
+        }
+        let shared = Shared::new(gain, false);
+        let source = PlaybackSource::new(
+            consumer,
+            Arc::clone(&shared),
+            NonZero::new(channels).unwrap(),
+            NonZero::new(RATE).unwrap(),
+        );
+        (source, shared, producer)
+    }
+
+    fn ramp_frames() -> usize {
+        (RAMP.as_secs_f64() * f64::from(RATE)) as usize
+    }
+
+    #[test]
+    fn playback_fades_in_to_the_target_gain() {
+        let (mut source, _shared, _producer) = source(1, &[1.0; 100], 0.5);
+        let output: Vec<f32> = source.by_ref().take(40).collect();
+        assert!(output[0] > 0.0 && output[0] < 0.2, "{}", output[0]);
+        assert!(output.windows(2).all(|pair| pair[1] >= pair[0]));
+        assert_eq!(output[ramp_frames() + 1], 0.5);
+    }
+
+    #[test]
+    fn the_end_of_the_input_ends_the_source_after_the_last_sample() {
+        let (mut source, shared, _producer) = source(2, &[0.25; 40], 1.0);
+        shared.complete_input();
+        let output: Vec<f32> = source.by_ref().collect();
+        assert_eq!(output.len(), 40);
+        assert!(shared.is_finished());
+        assert_eq!(shared.frames_played(), 20);
+        assert_eq!(source.next(), None);
+    }
+
+    #[test]
+    fn an_empty_buffer_plays_silence_until_the_input_is_complete() {
+        let (mut source, shared, mut producer) = source(2, &[], 1.0);
+        assert_eq!(source.by_ref().take(10).collect::<Vec<_>>(), vec![0.0; 10]);
+        assert_eq!(shared.underruns(), 5);
+        assert_eq!(shared.frames_played(), 0);
+        producer.push(0.5).unwrap();
+        producer.push(0.5).unwrap();
+        shared.complete_input();
+        assert_eq!(source.by_ref().count(), 2);
+    }
+
+    #[test]
+    fn a_half_written_frame_is_not_played() {
+        let (mut source, shared, _producer) = source(2, &[0.5], 1.0);
+        assert_eq!(source.by_ref().take(4).collect::<Vec<_>>(), vec![0.0; 4]);
+        shared.complete_input();
+        assert_eq!(source.next(), None);
+    }
+
+    #[test]
+    fn pausing_fades_out_and_holds_the_position() {
+        let (mut source, shared, _producer) = source(1, &[1.0; 400], 1.0);
+        source.by_ref().take(50).for_each(drop);
+        shared.set_paused(true);
+        let fading: Vec<f32> = source.by_ref().take(ramp_frames() + 1).collect();
+        assert!(fading.windows(2).all(|pair| pair[1] <= pair[0]));
+        assert_eq!(*fading.last().unwrap(), 0.0);
+        let held = shared.frames_played();
+        assert_eq!(
+            source.by_ref().take(100).collect::<Vec<_>>(),
+            vec![0.0; 100]
+        );
+        assert_eq!(shared.frames_played(), held);
+        shared.set_paused(false);
+        let resumed: Vec<f32> = source.by_ref().take(ramp_frames() + 2).collect();
+        assert_eq!(*resumed.last().unwrap(), 1.0);
+        assert_eq!(shared.frames_played(), held + ramp_frames() as u64 + 2);
+    }
+
+    #[test]
+    fn stopping_fades_out_and_ends() {
+        let (mut source, shared, _producer) = source(1, &[1.0; 400], 1.0);
+        source.by_ref().take(50).for_each(drop);
+        shared.stop();
+        let rest: Vec<f32> = source.by_ref().collect();
+        assert!(rest.len() <= ramp_frames() + 1, "{}", rest.len());
+        assert!(rest.windows(2).all(|pair| pair[1] <= pair[0]));
+        assert!(shared.is_finished());
+    }
+
+    #[test]
+    fn gain_changes_are_gradual() {
+        let (mut source, shared, _producer) = source(1, &[1.0; 400], 1.0);
+        source.by_ref().take(50).for_each(drop);
+        shared.set_gain(0.0);
+        let step = 1.0 / ramp_frames() as f32 + 1e-6;
+        let mut previous = 1.0;
+        for sample in source.by_ref().take(ramp_frames() + 5) {
+            assert!(previous - sample <= step, "{previous} -> {sample}");
+            previous = sample;
+        }
+        assert_eq!(previous, 0.0);
+    }
+
+    #[test]
+    fn invalid_or_overloud_samples_never_reach_the_output() {
+        let samples = [f32::NAN, f32::INFINITY, 8.0, -8.0, f32::NEG_INFINITY];
+        let (mut source, shared, _producer) = source(1, &samples, 1.0);
+        source.gain = 1.0;
+        shared.complete_input();
+        let output: Vec<f32> = source.collect();
+        assert_eq!(output, vec![0.0, 0.0, 1.0, -1.0, 0.0]);
+    }
+}
