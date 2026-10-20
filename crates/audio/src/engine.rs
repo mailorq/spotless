@@ -21,6 +21,12 @@ pub const POSITION_INTERVAL: Duration = Duration::from_millis(100);
 pub const QUEUE_VIEW_LIMIT: usize = 1_000;
 /// A device lost again sooner than this after reopening is given up on.
 const REOPEN_INTERVAL: Duration = Duration::from_secs(1);
+/// A pause longer than this releases the output device, since an open output stream can keep
+/// the system awake; resuming reopens it at the same position.
+#[cfg(not(test))]
+const IDLE_RELEASE: Duration = Duration::from_secs(60);
+#[cfg(test)]
+const IDLE_RELEASE: Duration = Duration::from_millis(300);
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
@@ -150,6 +156,9 @@ struct Engine {
     last_position: Option<Duration>,
     /// When the output was last reopened after a device loss.
     reopened_at: Option<Instant>,
+    paused_since: Option<Instant>,
+    /// Where a paused track continues after its session and the output were released.
+    released_at: Option<Duration>,
 }
 
 impl Engine {
@@ -171,6 +180,8 @@ impl Engine {
             last_state: None,
             last_position: None,
             reopened_at: None,
+            paused_since: None,
+            released_at: None,
         }
     }
 
@@ -191,6 +202,7 @@ impl Engine {
             self.poll_session();
             self.emit_state();
             if Instant::now() >= next_tick {
+                self.release_if_idle();
                 self.emit_position();
                 next_tick = Instant::now() + POSITION_INTERVAL;
             }
@@ -280,11 +292,18 @@ impl Engine {
                 Effect::Seek(position) => self.seek(position).err(),
                 Effect::Pause => {
                     self.with_session(|session| session.set_paused(true));
+                    self.paused_since = Some(Instant::now());
                     None
                 }
                 Effect::Resume => {
-                    self.with_session(|session| session.set_paused(false));
-                    None
+                    self.paused_since = None;
+                    match self.released_at.take() {
+                        Some(position) => self.resume_released(position).err(),
+                        None => {
+                            self.with_session(|session| session.set_paused(false));
+                            None
+                        }
+                    }
                 }
                 Effect::SetVolume(volume) => {
                     self.with_session(|session| session.set_gain(volume.gain()));
@@ -292,6 +311,7 @@ impl Engine {
                 }
                 Effect::Unload => {
                     self.session = None;
+                    self.release_output();
                     None
                 }
             };
@@ -306,6 +326,8 @@ impl Engine {
 
     fn load(&mut self, track: TrackId, start: Duration, paused: bool) -> Result<(), PlaybackError> {
         self.session = None;
+        self.released_at = None;
+        self.paused_since = paused.then(Instant::now);
         let (path, container) = (self.resolve)(track).ok_or(PlaybackError::FileMissing)?;
         if self.output.is_none() {
             self.output = Some((self.open_output)(self.sender.clone())?);
@@ -361,6 +383,33 @@ impl Engine {
             let effects = self.controller.track_failed(error);
             self.apply(effects);
             self.emit_queue();
+        }
+    }
+
+    fn resume_released(&mut self, position: Duration) -> Result<(), PlaybackError> {
+        match self.controller.snapshot().current {
+            Some(current) => self.load(current.track, position, false),
+            None => Ok(()),
+        }
+    }
+
+    fn release_output(&mut self) {
+        self.output = None;
+        self.paused_since = None;
+    }
+
+    /// Releases the session and the output after a long pause.
+    fn release_if_idle(&mut self) {
+        let idle = self
+            .paused_since
+            .is_some_and(|since| since.elapsed() >= IDLE_RELEASE);
+        if !idle || self.controller.snapshot().status != PlaybackStatus::Paused {
+            return;
+        }
+        if let Some(position) = self.position() {
+            self.released_at = Some(position);
+            self.session = None;
+            self.release_output();
         }
     }
 
@@ -700,6 +749,44 @@ mod tests {
         );
         thread::sleep(Duration::from_millis(200));
         assert_eq!(harness.opened.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn stopping_releases_the_output_until_the_next_track() {
+        let id = TrackId::generate();
+        let harness = Harness::new(&[(id, Some(5_000))], true);
+        harness.play(&[id], 0);
+        harness.wait_for_state(playing(id));
+        harness.player.send(Command::Stop);
+        harness.wait_for_state(|state| state.status == PlaybackStatus::Stopped);
+        harness.play(&[id], 0);
+        harness.wait_for_state(playing(id));
+        assert_eq!(harness.opened.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn a_long_pause_releases_the_output_and_resumes_at_the_same_position() {
+        let id = TrackId::generate();
+        let harness = Harness::new(&[(id, Some(5_000))], true);
+        harness.play(&[id], 0);
+        harness.wait_for_state(playing(id));
+        harness.wait_for("some progress", |event| {
+            matches!(event, Event::Position { position, .. } if *position >= Duration::from_millis(500))
+        });
+        harness.player.send(Command::Pause);
+        harness.wait_for_state(|state| state.status == PlaybackStatus::Paused);
+        thread::sleep(IDLE_RELEASE * 3);
+        while harness.events.try_recv().is_ok() {}
+        harness.player.send(Command::Resume);
+        harness.wait_for_state(playing(id));
+        assert_eq!(harness.opened.load(Ordering::SeqCst), 2);
+        let event = harness.wait_for("a position after resuming", |event| {
+            matches!(event, Event::Position { .. })
+        });
+        let Event::Position { position, .. } = event else {
+            unreachable!()
+        };
+        assert!(position >= Duration::from_millis(500), "{position:?}");
     }
 
     #[test]
