@@ -8,7 +8,7 @@ Date verified: 2026-10-20 (crates.io index through `cargo info`, crates.io API, 
 - rodio 0.23.0 decodes through symphonia 0.5.5 (`symphonia-*` features, all optional). With `default-features = false` and only the `playback` feature it depends on cpal 0.18.2, `dasp_sample`, `num-rational` and `thiserror`, and pulls no symphonia.
 - rodio `Player` wraps every source in a `periodic_access` closure that locks several `Mutex`es inside the audio callback every 5 ms. `MixerDeviceSink` alone feeds a `Mixer` from the cpal callback; `Mixer::add` passes sources through a `std::sync::mpsc` channel that the callback drains with `try_iter`, and an empty mixer outputs silence.
 - rodio converts sample rates with linear interpolation (`conversions/sample_rate.rs`), which aliases audibly when converting 44.1 kHz material to a 48 kHz device.
-- `DeviceSinkBuilder::with_error_callback` receives `cpal::Error`; its kinds include `DeviceNotAvailable` (device disconnected), `DeviceChanged` (stream rerouted, no rebuild needed) and `DeviceBusy`.
+- `DeviceSinkBuilder::with_error_callback` receives `cpal::Error`; its kinds include `DeviceNotAvailable` (device disconnected), `StreamInvalidated` (the stream must be rebuilt), `DeviceChanged` (stream rerouted, no rebuild needed), `Xrun` and `DeviceBusy`. The WASAPI backend of cpal 0.18.2 never reports `DeviceChanged`: when the device in use disappears it reports `DeviceNotAvailable` if no other device exists and `StreamInvalidated` if one can replace it (`src/host/wasapi/stream.rs`).
 - cpal on Linux depends on the `alsa` crate, which links ALSA through `alsa-sys`; building needs the ALSA development package (`libasound2-dev` on Ubuntu).
 
 ## Decision
@@ -17,7 +17,7 @@ Date verified: 2026-10-20 (crates.io index through `cargo info`, crates.io API, 
 - The decode thread resamples to the output device rate with rubato 5.0.1 and writes interleaved `f32` samples into an rtrb 0.4.0 ring buffer. The playback source added to the mixer only pops from that buffer and reads atomics: pause, volume with a short ramp, position as a frame counter, and stop. It never blocks or allocates; an empty buffer yields silence, not the end of the track.
 - Seeking and changing tracks start a new session (new decode thread and source) and stop the previous one; gapless playback and crossfade are revisited in stage S10.
 - A decoder error mutes output (ramp to zero) and reports an error state instead of emitting noise.
-- The device error callback forwards `DeviceNotAvailable` to the engine, which reopens the default device and resumes the session from the current position; other kinds are reported.
+- The device error callback forwards `DeviceNotAvailable`, `HostUnavailable` and `StreamInvalidated` to the engine, which reopens the default device and resumes the session from the current position. A device lost again within one second of reopening stops playback with an error instead of being reopened in a loop. `DeviceChanged` and `Xrun` need no reaction.
 - The CI Linux jobs install `libasound2-dev`.
 
 ## Sources

@@ -22,12 +22,16 @@ pub(crate) enum DeviceFault {
 }
 
 impl DeviceFault {
-    /// `None` for errors that need no reaction, such as an automatic switch to a new default
-    /// device.
+    /// `None` for errors that need no reaction: a stream that followed a new default device by
+    /// itself, and short underruns, which some backends report on every glitch.
     fn classify(kind: ErrorKind) -> Option<Self> {
         match kind {
-            ErrorKind::DeviceChanged => None,
-            ErrorKind::DeviceNotAvailable | ErrorKind::HostUnavailable => Some(Self::Unavailable),
+            ErrorKind::DeviceChanged | ErrorKind::Xrun => None,
+            // WASAPI reports a removed device as `StreamInvalidated` when another device can
+            // replace it; the stream never follows by itself and has to be rebuilt.
+            ErrorKind::DeviceNotAvailable
+            | ErrorKind::HostUnavailable
+            | ErrorKind::StreamInvalidated => Some(Self::Unavailable),
             _ => Some(Self::Other),
         }
     }
@@ -76,6 +80,11 @@ mod tests {
     #[test]
     fn device_errors_are_classified() {
         assert_eq!(DeviceFault::classify(ErrorKind::DeviceChanged), None);
+        assert_eq!(DeviceFault::classify(ErrorKind::Xrun), None);
+        assert_eq!(
+            DeviceFault::classify(ErrorKind::StreamInvalidated),
+            Some(DeviceFault::Unavailable)
+        );
         assert_eq!(
             DeviceFault::classify(ErrorKind::DeviceNotAvailable),
             Some(DeviceFault::Unavailable)

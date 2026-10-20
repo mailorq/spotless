@@ -19,6 +19,8 @@ use crate::session::{Session, SessionStatus};
 pub const POSITION_INTERVAL: Duration = Duration::from_millis(100);
 /// At most this many upcoming entries are sent with a queue update.
 pub const QUEUE_VIEW_LIMIT: usize = 1_000;
+/// A device lost again sooner than this after reopening is given up on.
+const REOPEN_INTERVAL: Duration = Duration::from_secs(1);
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
@@ -146,6 +148,8 @@ struct Engine {
     random: SplitMix64,
     last_state: Option<PlayerState>,
     last_position: Option<Duration>,
+    /// When the output was last reopened after a device loss.
+    reopened_at: Option<Instant>,
 }
 
 impl Engine {
@@ -166,6 +170,7 @@ impl Engine {
             random: SplitMix64::from_os(),
             last_state: None,
             last_position: None,
+            reopened_at: None,
         }
     }
 
@@ -335,7 +340,18 @@ impl Engine {
             return;
         }
         let paused = snapshot.status == PlaybackStatus::Paused;
-        if let Err(error) = self.load(current.track, position, paused) {
+        // A device that fails again right after reopening would otherwise be reopened in a
+        // tight loop; playback stops instead and the user can start it again.
+        let failed_again = self
+            .reopened_at
+            .is_some_and(|at| at.elapsed() < REOPEN_INTERVAL);
+        self.reopened_at = Some(Instant::now());
+        let reopened = if failed_again {
+            Err(PlaybackError::DeviceUnavailable)
+        } else {
+            self.load(current.track, position, paused)
+        };
+        if let Err(error) = reopened {
             self.session = None;
             let effects = self.controller.track_failed(error);
             self.apply(effects);
@@ -660,6 +676,24 @@ mod tests {
             positions.windows(2).all(|pair| pair[1] >= pair[0]),
             "{positions:?}"
         );
+        assert_eq!(harness.opened.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn a_device_that_fails_again_at_once_is_not_reopened_in_a_loop() {
+        let id = TrackId::generate();
+        let harness = Harness::new(&[(id, Some(5_000))], true);
+        harness.play(&[id], 0);
+        harness.wait_for_state(playing(id));
+        for _ in 0..50 {
+            harness.fault(DeviceFault::Unavailable);
+        }
+        let states = harness.wait_for_state(|state| state.status == PlaybackStatus::Stopped);
+        assert_eq!(
+            states.last().unwrap().error,
+            Some(PlaybackError::DeviceUnavailable)
+        );
+        thread::sleep(Duration::from_millis(200));
         assert_eq!(harness.opened.load(Ordering::SeqCst), 2);
     }
 
