@@ -5,6 +5,7 @@ import { player, type PlayerState } from "../../ipc/player";
 import { useLibraryStore } from "../../state/library";
 import { usePlayerStore, usePositionStore } from "../../state/player";
 import { PlayerBar } from "./PlayerBar";
+import { VOLUME_SEND_INTERVAL_MS } from "./VolumeControl";
 
 vi.mock("../../ipc/player", () => ({
   player: {
@@ -131,6 +132,24 @@ describe("PlayerBar", () => {
     renderBar();
     expect(screen.getByText("Playback is unavailable")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Shuffle" })).toBeDisabled();
+  });
+
+  it("limits how often a volume drag reaches the player and always sends the last value", () => {
+    vi.useFakeTimers();
+    try {
+      renderBar();
+      const slider = screen.getByRole("slider", { name: "Volume" });
+      for (const value of [10, 20, 30, 40, 55]) {
+        fireEvent.change(slider, { target: { value: String(value) } });
+      }
+      expect(player.setVolume).toHaveBeenCalledTimes(1);
+      expect(player.setVolume).toHaveBeenLastCalledWith(0.1);
+      act(() => vi.advanceTimersByTime(VOLUME_SEND_INTERVAL_MS));
+      expect(player.setVolume).toHaveBeenCalledTimes(2);
+      expect(player.setVolume).toHaveBeenLastCalledWith(0.55);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("describes the volume with the right Russian plural form", () => {
