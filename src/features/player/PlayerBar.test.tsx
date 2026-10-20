@@ -133,6 +133,20 @@ describe("PlayerBar", () => {
     expect(screen.getByRole("button", { name: "Shuffle" })).toBeDisabled();
   });
 
+  it("describes the volume with the right Russian plural form", () => {
+    useLocaleStore.setState({ locale: "ru" });
+    for (const [volume, text] of [
+      [0.21, "21 процент"],
+      [0.22, "22 процента"],
+      [0.25, "25 процентов"],
+    ] as const) {
+      usePlayerStore.setState({ state: { ...playing, volume } });
+      const { unmount } = renderBar();
+      expect(screen.getByRole("slider", { name: "Громкость" })).toHaveAttribute("aria-valuetext", text);
+      unmount();
+    }
+  });
+
   it("translates the controls", () => {
     useLocaleStore.setState({ locale: "ru" });
     renderBar();

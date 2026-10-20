@@ -6,7 +6,7 @@ import { usePlayerStore } from "../../state/player";
 import { Icon } from "../../ui/Icon";
 
 export function VolumeControl() {
-  const { t } = useT();
+  const { t, tn } = useT();
   const volume = usePlayerStore((store) => store.state?.volume ?? null);
   // Shown while the engine has not confirmed the new level yet, so the slider does not jump.
   const [pending, setPending] = useState<number | null>(null);
@@ -23,7 +23,7 @@ export function VolumeControl() {
         step={1}
         value={percent}
         disabled={volume === null}
-        aria-valuetext={t("player.volumeValue", { percent })}
+        aria-valuetext={tn("player.volumeValue", percent)}
         onChange={(event) => {
           const level = Number(event.currentTarget.value) / 100;
           setPending(level);

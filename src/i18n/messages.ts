@@ -32,7 +32,8 @@ const en = {
   "player.position": "Position",
   "player.positionValue": "{position} of {duration}",
   "player.volume": "Volume",
-  "player.volumeValue": "{percent} percent",
+  "format.kbps": "{value} kbps",
+  "format.khz": "{value} kHz",
   "player.unavailable": "Playback is unavailable",
   "player.error.fileMissing": "The file of this track is missing",
   "player.error.unsupportedFormat": "This format cannot be played",
@@ -57,6 +58,7 @@ export type Messages = Record<MessageKey, string>;
 
 export interface PluralMessages {
   "queue.more": Plural;
+  "player.volumeValue": Plural;
 }
 
 const ru: Messages = {
@@ -88,7 +90,8 @@ const ru: Messages = {
   "player.position": "Позиция",
   "player.positionValue": "{position} из {duration}",
   "player.volume": "Громкость",
-  "player.volumeValue": "{percent} процентов",
+  "format.kbps": "{value} кбит/с",
+  "format.khz": "{value} кГц",
   "player.unavailable": "Воспроизведение недоступно",
   "player.error.fileMissing": "Файл этого трека не найден",
   "player.error.unsupportedFormat": "Этот формат не воспроизводится",
@@ -110,6 +113,7 @@ const ru: Messages = {
 
 const enPlurals: PluralMessages = {
   "queue.more": { one: "and {count} more track", other: "and {count} more tracks" },
+  "player.volumeValue": { one: "{count} percent", other: "{count} percent" },
 };
 
 const ruPlurals: PluralMessages = {
@@ -118,6 +122,12 @@ const ruPlurals: PluralMessages = {
     few: "и еще {count} трека",
     many: "и еще {count} треков",
     other: "и еще {count} трека",
+  },
+  "player.volumeValue": {
+    one: "{count} процент",
+    few: "{count} процента",
+    many: "{count} процентов",
+    other: "{count} процента",
   },
 };
 

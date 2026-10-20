@@ -1,24 +1,26 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { useT } from "../../i18n";
+import { translate, useT } from "../../i18n";
+import type { Locale } from "../../i18n/messages";
 import { player, type TrackSummary } from "../../ipc/player";
 import { useLibraryStore } from "../../state/library";
 import { Icon } from "../../ui/Icon";
 import { formatTime } from "../player/time";
 
 /** The real codec and quality of the stored file, never a label derived from the source. */
-export function formatQuality(track: TrackSummary): string {
+export function formatQuality(track: TrackSummary, locale: Locale): string {
+  const number = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
   const parts = [track.codec.toUpperCase()];
   if (track.bitrateKbps !== null && !track.lossless) {
-    parts.push(`${track.bitrateKbps} kbps`);
+    parts.push(translate(locale, "format.kbps", { value: number.format(track.bitrateKbps) }));
   }
   if (track.sampleRateHz !== null) {
-    parts.push(`${(track.sampleRateHz / 1000).toLocaleString("en-US", { maximumFractionDigits: 1 })} kHz`);
+    parts.push(translate(locale, "format.khz", { value: number.format(track.sampleRateHz / 1000) }));
   }
   return parts.join(" ");
 }
 
 export function TrackList() {
-  const { t } = useT();
+  const { t, locale } = useT();
   const status = useLibraryStore((store) => store.status);
   const tracks = useLibraryStore((store) => store.tracks);
 
@@ -80,7 +82,7 @@ export function TrackList() {
             <td>{track.title}</td>
             <td>{track.artists.length > 0 ? track.artists.join(", ") : t("track.unknownArtist")}</td>
             <td>{track.album ?? ""}</td>
-            <td className="tracks__quality">{formatQuality(track)}</td>
+            <td className="tracks__quality">{formatQuality(track, locale)}</td>
             <td className="tracks__duration">{formatTime(track.durationMs)}</td>
           </tr>
         ))}
