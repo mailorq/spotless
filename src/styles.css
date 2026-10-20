@@ -306,3 +306,63 @@ select {
 input[type="range"] {
   accent-color: var(--color-accent);
 }
+
+.queue {
+  grid-area: queue;
+  width: 20rem;
+  overflow: auto;
+  padding: var(--space-4);
+  border-left: 1px solid var(--color-border);
+  background: var(--color-surface);
+}
+
+.queue__title {
+  margin: 0 0 var(--space-3);
+  font-size: 1rem;
+}
+
+.queue__heading {
+  margin: var(--space-4) 0 var(--space-2);
+  color: var(--color-text-muted);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  text-transform: uppercase;
+}
+
+.queue__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.queue__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius);
+}
+
+.queue__row--current .queue__track {
+  color: var(--color-accent);
+}
+
+.queue__text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.queue__track,
+.queue__artist {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.queue__artist,
+.queue__more {
+  color: var(--color-text-muted);
+  font-size: 0.8125rem;
+}
