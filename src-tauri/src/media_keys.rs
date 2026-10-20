@@ -152,14 +152,21 @@ mod platform {
                     .as_ref()
                     .and_then(|entry| entry.track_id.parse().ok())
                     .and_then(|id| library?.track(id).ok().flatten());
-                let artists = track.as_ref().map(|track| track.artists.join(", "));
+                let artists = track
+                    .as_ref()
+                    .map(|track| track.artists.join(", "))
+                    .unwrap_or_default();
+                // souvlaki only writes the fields that are set, so empty values clear what the
+                // previous track left.
                 let metadata = MediaMetadata {
-                    title: track.as_ref().map(|track| track.title.as_str()),
-                    artist: artists.as_deref(),
-                    album: track
-                        .as_ref()
-                        .and_then(|track| track.album.as_ref())
-                        .map(|album| album.title.as_str()),
+                    title: Some(track.as_ref().map_or("", |track| track.title.as_str())),
+                    artist: Some(artists.as_str()),
+                    album: Some(
+                        track
+                            .as_ref()
+                            .and_then(|track| track.album.as_ref())
+                            .map_or("", |album| album.title.as_str()),
+                    ),
                     cover_url: None,
                     duration: state.duration_ms.map(Duration::from_millis),
                 };

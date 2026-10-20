@@ -73,8 +73,16 @@ fn event_forwarder(
         let _ = match event {
             Event::State(state) => {
                 let state = ipc::state(&state);
+                // The last position belongs to the previous entry until the engine reports one
+                // for the new entry.
+                let same_entry =
+                    latest.state.as_ref().map(|previous| &previous.current) == Some(&state.current);
+                let position = if same_entry {
+                    latest.position.map_or(0, |position| position.position_ms)
+                } else {
+                    0
+                };
                 latest.state = Some(state.clone());
-                let position = latest.position.map_or(0, |position| position.position_ms);
                 // The media key handler reads the snapshot too; never call into the system
                 // media controls while holding it.
                 drop(latest);
