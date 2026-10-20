@@ -394,7 +394,7 @@ impl Engine {
         let view = QueueView {
             current: queue.current(),
             upcoming: queue.upcoming().take(QUEUE_VIEW_LIMIT).collect(),
-            upcoming_total: queue.upcoming().count(),
+            upcoming_total: queue.upcoming_len(),
         };
         (self.on_event)(Event::Queue(view));
     }

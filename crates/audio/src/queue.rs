@@ -31,8 +31,9 @@ pub struct QueueEntry {
 #[derive(Debug, Default)]
 pub struct Queue {
     entries: Vec<QueueEntry>,
-    /// Entry ids in play order. Kept equal to `entries` while shuffle is off.
-    order: Vec<EntryId>,
+    /// The same entries in play order, equal to `entries` while shuffle is off. Holding the
+    /// entries rather than their ids keeps reading the upcoming entries linear.
+    order: Vec<QueueEntry>,
     /// Index into `order` of the current entry.
     cursor: Option<usize>,
     shuffle: bool,
@@ -54,16 +55,22 @@ impl Queue {
     }
 
     pub fn current(&self) -> Option<QueueEntry> {
-        let id = *self.order.get(self.cursor?)?;
-        self.entry(id)
+        self.order.get(self.cursor?).copied()
     }
 
     /// Entries in the order they will be played, starting after the current one.
     pub fn upcoming(&self) -> impl Iterator<Item = QueueEntry> + '_ {
-        let start = self.cursor.map_or(0, |cursor| cursor + 1);
-        self.order[start.min(self.order.len())..]
-            .iter()
-            .filter_map(|id| self.entry(*id))
+        self.order[self.upcoming_start()..].iter().copied()
+    }
+
+    pub fn upcoming_len(&self) -> usize {
+        self.order.len() - self.upcoming_start()
+    }
+
+    fn upcoming_start(&self) -> usize {
+        self.cursor
+            .map_or(0, |cursor| cursor + 1)
+            .min(self.order.len())
     }
 
     pub fn repeat(&self) -> RepeatMode {
@@ -88,7 +95,7 @@ impl Queue {
             });
         }
         self.entries = tracks.iter().map(|track| self.new_entry(*track)).collect();
-        self.order = self.entries.iter().map(|entry| entry.id).collect();
+        self.order = self.entries.clone();
         self.cursor = (!tracks.is_empty()).then_some(start);
         self.shuffle = false;
         Ok(())
@@ -99,7 +106,7 @@ impl Queue {
         check_len(self.entries.len() + tracks.len())?;
         let added: Vec<QueueEntry> = tracks.iter().map(|track| self.new_entry(*track)).collect();
         self.entries.extend(&added);
-        self.order.extend(added.iter().map(|entry| entry.id));
+        self.order.extend(&added);
         if self.cursor.is_none() && !added.is_empty() {
             self.cursor = Some(self.order.len() - added.len());
         }
@@ -119,7 +126,7 @@ impl Queue {
         self.entries.splice(at..at, added.iter().copied());
         let cursor = self.cursor.unwrap_or(0);
         self.order
-            .splice(cursor + 1..cursor + 1, added.iter().map(|entry| entry.id));
+            .splice(cursor + 1..cursor + 1, added.iter().copied());
         Ok(added.iter().map(|entry| entry.id).collect())
     }
 
@@ -130,7 +137,7 @@ impl Queue {
             return false;
         };
         self.entries.remove(at);
-        let Some(removed_at) = self.order.iter().position(|entry| *entry == id) else {
+        let Some(removed_at) = self.order.iter().position(|entry| entry.id == id) else {
             return false;
         };
         self.order.remove(removed_at);
@@ -180,12 +187,12 @@ impl Queue {
             self.rebuild_order();
             return;
         }
-        let current = self.current().map(|entry| entry.id);
-        let mut rest: Vec<EntryId> = self
+        let current = self.current();
+        let mut rest: Vec<QueueEntry> = self
             .entries
             .iter()
-            .map(|entry| entry.id)
-            .filter(|id| Some(*id) != current)
+            .copied()
+            .filter(|entry| Some(entry.id) != current.map(|current| current.id))
             .collect();
         // Fisher-Yates.
         for index in (1..rest.len()).rev() {
@@ -239,8 +246,8 @@ impl Queue {
 
     fn rebuild_order(&mut self) {
         let current = self.current().map(|entry| entry.id);
-        self.order = self.entries.iter().map(|entry| entry.id).collect();
-        self.cursor = current.and_then(|id| self.order.iter().position(|entry| *entry == id));
+        self.order = self.entries.clone();
+        self.cursor = current.and_then(|id| self.order.iter().position(|entry| entry.id == id));
     }
 
     fn new_entry(&mut self, track: TrackId) -> QueueEntry {
@@ -253,10 +260,6 @@ impl Queue {
 
     fn position(&self, id: EntryId) -> Option<usize> {
         self.entries.iter().position(|entry| entry.id == id)
-    }
-
-    fn entry(&self, id: EntryId) -> Option<QueueEntry> {
-        self.entries.iter().find(|entry| entry.id == id).copied()
     }
 }
 
@@ -422,6 +425,28 @@ mod tests {
         queue.set_shuffle(false, &mut random);
         assert_eq!(queue.current().map(|e| e.track), Some(ids[5]));
         assert_eq!(played(&queue), ids[5..].to_vec());
+    }
+
+    #[test]
+    fn reading_the_upcoming_entries_of_a_full_queue_is_fast() {
+        let mut queue = Queue::default();
+        queue
+            .replace(&vec![TrackId::generate(); MAX_QUEUE_LEN], 0)
+            .unwrap();
+        let started = std::time::Instant::now();
+        for _ in 0..20 {
+            assert_eq!(queue.upcoming().take(1_000).count(), 1_000);
+            assert_eq!(queue.upcoming_len(), queue.upcoming().count());
+            queue.skip_forward();
+        }
+        // Linear work takes milliseconds even in a debug build; the earlier lookup by id took
+        // minutes.
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(2),
+            "{:?}",
+            started.elapsed()
+        );
+        assert_eq!(queue.upcoming_len(), MAX_QUEUE_LEN - 21);
     }
 
     #[test]
