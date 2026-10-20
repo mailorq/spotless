@@ -17,11 +17,17 @@ pub struct AppState {
 }
 
 impl AppState {
-    fn send(&self, command: Command) -> Result<(), CommandError> {
+    pub(crate) fn send(&self, command: Command) -> Result<(), CommandError> {
         match &self.player {
             Some(player) if player.send(command) => Ok(()),
             _ => Err(CommandError::PlayerUnavailable),
         }
+    }
+
+    /// The last position the engine reported.
+    pub(crate) fn position(&self) -> Duration {
+        let snapshot = self.snapshot.lock().unwrap_or_else(PoisonError::into_inner);
+        Duration::from_millis(snapshot.position.map_or(0, |position| position.position_ms))
     }
 }
 

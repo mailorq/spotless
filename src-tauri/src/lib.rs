@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 mod commands;
 mod ipc;
+mod media_keys;
 
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use spotless_audio::{Event, OnEvent, Player, ResolveTrack};
 use spotless_storage::{Library, StorageError};
@@ -12,6 +14,7 @@ use tauri::{AppHandle, Emitter, Manager, Url};
 
 use crate::commands::AppState;
 use crate::ipc::Snapshot;
+use crate::media_keys::MediaKeys;
 
 const DEV_SERVER_PORT: u16 = 1420;
 
@@ -57,14 +60,27 @@ fn resolver(library: Option<Arc<Library>>) -> ResolveTrack {
     })
 }
 
-/// Forwards engine events to the webview and keeps the latest of each for `player_snapshot`.
-fn event_forwarder(app: AppHandle, snapshot: Arc<Mutex<Snapshot>>) -> OnEvent {
+/// Forwards engine events to the webview and the system media overlay, and keeps the latest
+/// of each for `player_snapshot`.
+fn event_forwarder(
+    app: AppHandle,
+    snapshot: Arc<Mutex<Snapshot>>,
+    media_keys: Option<MediaKeys>,
+    library: Option<Arc<Library>>,
+) -> OnEvent {
     Box::new(move |event| {
         let mut latest = snapshot.lock().unwrap_or_else(PoisonError::into_inner);
         let _ = match event {
             Event::State(state) => {
                 let state = ipc::state(&state);
                 latest.state = Some(state.clone());
+                let position = latest.position.map_or(0, |position| position.position_ms);
+                // The media key handler reads the snapshot too; never call into the system
+                // media controls while holding it.
+                drop(latest);
+                if let Some(media_keys) = &media_keys {
+                    media_keys.update(&state, Duration::from_millis(position), library.as_deref());
+                }
                 app.emit("player://state", state)
             }
             Event::Queue(view) => {
@@ -96,9 +112,15 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         }
     };
     let snapshot = Arc::new(Mutex::new(Snapshot::default()));
+    let media_keys = MediaKeys::create(app.handle());
     let player = Player::start(
         resolver(library.clone()),
-        event_forwarder(app.handle().clone(), Arc::clone(&snapshot)),
+        event_forwarder(
+            app.handle().clone(),
+            Arc::clone(&snapshot),
+            media_keys,
+            library.clone(),
+        ),
     )
     .inspect_err(|error| eprintln!("the player could not be started: {error}"))
     .ok();

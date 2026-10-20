@@ -23,6 +23,9 @@ spotless-ingest.workspace = true
 spotless-metadata.workspace = true
 spotless-storage.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+souvlaki = { version = "0.8.3", default-features = false }
+
 [dev-dependencies]
 serde_json.workspace = true
 
