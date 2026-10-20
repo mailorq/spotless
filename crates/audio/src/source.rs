@@ -184,6 +184,12 @@ impl PlaybackSource {
             self.shared.finished.store(true, Ordering::Release);
             return false;
         }
+        if self.consumer.is_abandoned() {
+            // The decode side ended without completing the input, so no more samples come.
+            self.shared.fail(PlaybackError::DecodeFailed);
+            self.shared.finished.store(true, Ordering::Release);
+            return false;
+        }
         self.shared.underruns.fetch_add(1, Ordering::Relaxed);
         self.frame_from_buffer = false;
         true
@@ -360,6 +366,16 @@ mod tests {
         shared.complete_input();
         let output: Vec<f32> = source.collect();
         assert_eq!(output, vec![0.0, 0.0, 1.0, -1.0, 0.0]);
+    }
+
+    #[test]
+    fn a_decode_side_that_disappears_fails_the_track() {
+        let (mut source, shared, producer) = source(1, &[0.5; 10], 1.0);
+        drop(producer);
+        let played = source.by_ref().take(1_000).count();
+        assert_eq!(played, 10, "plays what is buffered, then ends");
+        assert!(shared.is_finished());
+        assert_eq!(shared.failure(), Some(PlaybackError::DecodeFailed));
     }
 
     #[test]

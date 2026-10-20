@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use std::num::NonZero;
+use std::panic::{self, AssertUnwindSafe};
 use std::path::Path;
 use std::sync::Arc;
 use std::thread;
@@ -45,14 +46,7 @@ impl Session {
         gain: f32,
         paused: bool,
     ) -> Result<(Self, PlaybackSource), PlaybackError> {
-        let mut decoder = Decoder::open(path, container)?;
-        let start = match decoder.duration() {
-            Some(duration) => start.min(duration),
-            None => start,
-        };
-        if !start.is_zero() {
-            decoder.seek(start)?;
-        }
+        let (decoder, start) = guarded(|| open_at(path, container, start))?;
         let channels = decoder.channels();
         let channel_count = u16::try_from(channels)
             .ok()
@@ -66,7 +60,16 @@ impl Session {
         let decode_shared = Arc::clone(&shared);
         thread::Builder::new()
             .name("spotless-decode".into())
-            .spawn(move || decode_loop(decoder, resampler, producer, &decode_shared))
+            .spawn(move || {
+                if guarded(|| {
+                    decode_loop(decoder, resampler, producer, &decode_shared);
+                    Ok(())
+                })
+                .is_err()
+                {
+                    decode_shared.fail(PlaybackError::DecodeFailed);
+                }
+            })
             .map_err(|_| PlaybackError::DecodeFailed)?;
         let source = PlaybackSource::new(consumer, Arc::clone(&shared), channel_count, output_rate);
         Ok((
@@ -117,6 +120,28 @@ impl Drop for Session {
     fn drop(&mut self) {
         self.shared.stop();
     }
+}
+
+fn open_at(
+    path: &Path,
+    container: AudioContainer,
+    start: Duration,
+) -> Result<(Decoder, Duration), PlaybackError> {
+    let mut decoder = Decoder::open(path, container)?;
+    let start = match decoder.duration() {
+        Some(duration) => start.min(duration),
+        None => start,
+    };
+    if !start.is_zero() {
+        decoder.seek(start)?;
+    }
+    Ok((decoder, start))
+}
+
+/// Runs decoding work and turns a panic in it, for example in a decoder library meeting a
+/// hostile file, into a failed track instead of a stuck or dead player.
+fn guarded<T>(work: impl FnOnce() -> Result<T, PlaybackError>) -> Result<T, PlaybackError> {
+    panic::catch_unwind(AssertUnwindSafe(work)).unwrap_or(Err(PlaybackError::DecodeFailed))
 }
 
 fn decode_loop(
@@ -331,6 +356,17 @@ mod tests {
         drop(session);
         let rest = drain(&mut source);
         assert!(rest.len() < 2_000, "{}", rest.len());
+    }
+
+    #[test]
+    fn a_panic_while_decoding_becomes_a_failure() {
+        let result: Result<(), PlaybackError> = guarded(|| panic!("decoder bug"));
+        assert_eq!(result, Err(PlaybackError::DecodeFailed));
+        assert_eq!(guarded(|| Ok(7)), Ok(7));
+        assert_eq!(
+            guarded::<()>(|| Err(PlaybackError::FileMissing)),
+            Err(PlaybackError::FileMissing)
+        );
     }
 
     #[test]
