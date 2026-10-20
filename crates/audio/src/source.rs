@@ -154,11 +154,12 @@ impl PlaybackSource {
         } else {
             f32::from_bits(self.shared.gain.load(Ordering::Relaxed)).clamp(0.0, 1.0)
         };
-        self.gain = if self.gain < target {
-            (self.gain + self.gain_step).min(target)
-        } else {
-            (self.gain - self.gain_step).max(target)
-        };
+        // Fading out always progresses. Fading in only advances on frames that reach the output,
+        // so silence while the buffer fills does not use up the ramp and the first audible
+        // sample still starts quietly.
+        if self.gain > target {
+            self.gain = (self.gain - self.gain_step).max(target);
+        }
         if stopped && self.gain == 0.0 {
             self.shared.finished.store(true, Ordering::Release);
             return false;
@@ -172,6 +173,9 @@ impl PlaybackSource {
         // Read before the fill level: once the input is complete, every sample is visible.
         let input_complete = self.shared.input_complete.load(Ordering::Acquire);
         if self.consumer.slots() >= channels {
+            if self.gain < target {
+                self.gain = (self.gain + self.gain_step).min(target);
+            }
             self.frame_from_buffer = true;
             self.shared.frames_played.fetch_add(1, Ordering::Relaxed);
             return true;
@@ -356,6 +360,23 @@ mod tests {
         shared.complete_input();
         let output: Vec<f32> = source.collect();
         assert_eq!(output, vec![0.0, 0.0, 1.0, -1.0, 0.0]);
+    }
+
+    #[test]
+    fn the_fade_in_waits_for_the_first_samples() {
+        let (mut source, _shared, mut producer) = source(1, &[], 0.8);
+        // Silence while the decode side has not filled the buffer yet, longer than the ramp.
+        assert!(
+            source
+                .by_ref()
+                .take(ramp_frames() * 3)
+                .all(|sample| sample == 0.0)
+        );
+        for _ in 0..100 {
+            producer.push(1.0).unwrap();
+        }
+        let first = source.next().unwrap();
+        assert!(first > 0.0 && first < 0.2, "{first}");
     }
 
     #[test]
