@@ -204,8 +204,9 @@ impl Engine {
         let effects = match command {
             Command::PlayTracks { tracks, start } => {
                 queue_changed = true;
+                let random = &mut self.random;
                 self.controller
-                    .play_tracks(&tracks, start)
+                    .play_tracks(&tracks, start, &mut |below| random.below(below))
                     .unwrap_or_default()
             }
             Command::Pause => self.controller.pause(),

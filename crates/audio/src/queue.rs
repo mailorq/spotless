@@ -85,7 +85,8 @@ impl Queue {
         self.shuffle
     }
 
-    /// Replaces the queue and makes the entry at `start` current.
+    /// Replaces the queue and makes the entry at `start` current. Shuffle stays on if it was
+    /// on; the new entries keep their order until `set_shuffle` reshuffles them.
     pub fn replace(&mut self, tracks: &[TrackId], start: usize) -> Result<(), DomainError> {
         check_len(tracks.len())?;
         if !tracks.is_empty() && start >= tracks.len() {
@@ -97,7 +98,6 @@ impl Queue {
         self.entries = tracks.iter().map(|track| self.new_entry(*track)).collect();
         self.order = self.entries.clone();
         self.cursor = (!tracks.is_empty()).then_some(start);
-        self.shuffle = false;
         Ok(())
     }
 
