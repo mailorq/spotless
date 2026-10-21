@@ -8,6 +8,14 @@ const tauriConfig = JSON.parse(read("src-tauri/tauri.conf.json"));
 const capability = JSON.parse(read("src-tauri/capabilities/default.json"));
 const packageJson = JSON.parse(read("package.json"));
 
+// The command list in build.rs puts every application command under the capability check.
+const manifestCommands = [...(read("src-tauri/build.rs").match(/const COMMANDS[^=]*=\s*&\[([\s\S]*?)\];/)?.[1] ?? "").matchAll(/"([a-z_]+)"/g)].map(
+  (match) => match[1],
+);
+const registeredCommands = [
+  ...(read("src-tauri/src/lib.rs").match(/generate_handler!\[([\s\S]*?)\]/)?.[1] ?? "").matchAll(/commands::([a-z_]+)/g),
+].map((match) => match[1]);
+
 // Any change to these values is a security decision and must update this test together with the review.
 const PRODUCTION_CSP = [
   "default-src 'self'",
@@ -56,7 +64,16 @@ describe("Tauri security configuration", () => {
     expect(capability.windows).toEqual(["main"]);
     expect(capability.webviews).toBeUndefined();
     expect(capability.remote).toBeUndefined();
-    expect(capability.permissions).toEqual(["core:event:allow-listen", "core:event:allow-unlisten"]);
+    expect(capability.permissions).toEqual([
+      "core:event:allow-listen",
+      "core:event:allow-unlisten",
+      ...manifestCommands.map((command) => `allow-${command.replaceAll("_", "-")}`),
+    ]);
+  });
+
+  it("checks every registered command against the capability", () => {
+    expect(manifestCommands.length).toBeGreaterThan(0);
+    expect([...registeredCommands].sort()).toEqual([...manifestCommands].sort());
   });
 
   it("points the development server at the loopback address", () => {

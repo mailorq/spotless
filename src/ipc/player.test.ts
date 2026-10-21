@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { commandError, listenToPlayer, player } from "./player";
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
+
+const invokeMock = vi.mocked(invoke);
+const listenMock = vi.mocked(listen);
+
+describe("player commands", () => {
+  beforeEach(() => {
+    invokeMock.mockReset();
+    invokeMock.mockResolvedValue(undefined);
+  });
+
+  it("calls the Rust commands with camelCase arguments", async () => {
+    await player.playTracks(["a", "b"], 1);
+    await player.move(7, 2);
+    expect(invokeMock).toHaveBeenCalledWith("player_play_tracks", { trackIds: ["a", "b"], start: 1 });
+    expect(invokeMock).toHaveBeenCalledWith("player_move", { entryId: 7, to: 2 });
+  });
+
+  it("clamps volume and seek values before sending them", async () => {
+    await player.setVolume(3);
+    await player.setVolume(-1);
+    await player.seek(-50);
+    await player.seek(1234.6);
+    expect(invokeMock.mock.calls).toEqual([
+      ["player_set_volume", { level: 1 }],
+      ["player_set_volume", { level: 0 }],
+      ["player_seek", { positionMs: 0 }],
+      ["player_seek", { positionMs: 1235 }],
+    ]);
+  });
+
+  it("turns rejections into stable error codes", async () => {
+    invokeMock.mockRejectedValueOnce("libraryUnavailable");
+    await expect(player.next()).rejects.toBe("libraryUnavailable");
+    invokeMock.mockRejectedValueOnce(new Error("Command player_next not allowed by ACL"));
+    await expect(player.next()).rejects.toBe("playerUnavailable");
+  });
+
+  it("only accepts known error codes", () => {
+    expect(commandError("invalidInput")).toBe("invalidInput");
+    expect(commandError("<script>")).toBe("playerUnavailable");
+    expect(commandError(undefined)).toBe("playerUnavailable");
+  });
+});
+
+describe("player events", () => {
+  it("routes each event to its listener and removes all listeners at once", async () => {
+    const handlers = new Map<string, (event: { payload: unknown }) => void>();
+    const stops: Array<ReturnType<typeof vi.fn>> = [];
+    listenMock.mockImplementation(async (name, handler) => {
+      handlers.set(name, handler as (event: { payload: unknown }) => void);
+      const stop = vi.fn();
+      stops.push(stop);
+      return stop;
+    });
+    const onState = vi.fn();
+    const onQueue = vi.fn();
+    const onPosition = vi.fn();
+    const unlisten = await listenToPlayer({ onState, onQueue, onPosition });
+
+    handlers.get("player://position")?.({ payload: { positionMs: 5, durationMs: 10 } });
+    handlers.get("player://state")?.({ payload: { status: "paused" } });
+    expect(onPosition).toHaveBeenCalledWith({ positionMs: 5, durationMs: 10 });
+    expect(onState).toHaveBeenCalledWith({ status: "paused" });
+    expect(onQueue).not.toHaveBeenCalled();
+
+    unlisten();
+    expect(stops).toHaveLength(3);
+    stops.forEach((stop) => expect(stop).toHaveBeenCalledOnce());
+  });
+});

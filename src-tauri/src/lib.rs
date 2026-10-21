@@ -1,6 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-use tauri::Url;
+mod commands;
+mod ipc;
+mod media_keys;
+
+use std::path::Path;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use spotless_audio::{Event, OnEvent, Player, ResolveTrack};
+use spotless_storage::{Library, StorageError};
 use tauri::plugin::{Builder as PluginBuilder, TauriPlugin};
+use tauri::{AppHandle, Emitter, Manager, Url};
+
+use crate::commands::AppState;
+use crate::ipc::Snapshot;
+use crate::media_keys::MediaKeys;
 
 const DEV_SERVER_PORT: u16 = 1420;
 
@@ -29,9 +43,130 @@ fn navigation_guard<R: tauri::Runtime>() -> TauriPlugin<R> {
         .build()
 }
 
+/// Opens the library in the application data folder, creating it on first start.
+fn open_library(root: &Path) -> Result<Library, StorageError> {
+    match Library::open(root) {
+        Err(StorageError::NotALibrary) => Library::create(root),
+        result => result,
+    }
+}
+
+fn resolver(library: Option<Arc<Library>>) -> ResolveTrack {
+    Box::new(move |id| {
+        let library = library.as_ref()?;
+        let track = library.track(id).ok()??;
+        let path = library.track_path(id).ok()??;
+        Some((path, track.audio.container))
+    })
+}
+
+/// The position to show for `state` in the system overlay. The last reported position belongs
+/// to the previous entry until the engine reports one for the new entry.
+fn overlay_position(latest: &Snapshot, state: &ipc::State) -> u64 {
+    let same_entry =
+        latest.state.as_ref().map(|previous| &previous.current) == Some(&state.current);
+    match latest.position {
+        Some(position) if same_entry => position.position_ms,
+        _ => 0,
+    }
+}
+
+/// Forwards engine events to the webview and the system media overlay, and keeps the latest
+/// of each for `player_snapshot`.
+fn event_forwarder(
+    app: AppHandle,
+    snapshot: Arc<Mutex<Snapshot>>,
+    media_keys: Option<MediaKeys>,
+    library: Option<Arc<Library>>,
+) -> OnEvent {
+    Box::new(move |event| {
+        let mut latest = snapshot.lock().unwrap_or_else(PoisonError::into_inner);
+        let _ = match event {
+            Event::State(state) => {
+                let state = ipc::state(&state);
+                let position = overlay_position(&latest, &state);
+                latest.state = Some(state.clone());
+                // The media key handler reads the snapshot too; never call into the system
+                // media controls while holding it.
+                drop(latest);
+                if let Some(media_keys) = &media_keys {
+                    media_keys.update(&state, Duration::from_millis(position), library.as_deref());
+                }
+                app.emit("player://state", state)
+            }
+            Event::Queue(view) => {
+                let queue = ipc::queue(&view);
+                latest.queue = Some(queue.clone());
+                app.emit("player://queue", queue)
+            }
+            Event::Position { position, duration } => {
+                let position = ipc::Position {
+                    position_ms: ipc::millis(position),
+                    duration_ms: duration.map(ipc::millis),
+                };
+                latest.position = Some(position);
+                app.emit("player://position", position)
+            }
+        };
+    })
+}
+
+fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    let library = match app.path().app_data_dir() {
+        Ok(dir) => open_library(&dir.join("library"))
+            .inspect_err(|error| eprintln!("the library could not be opened: {error}"))
+            .ok()
+            .map(Arc::new),
+        Err(error) => {
+            eprintln!("the application data folder is unknown: {error}");
+            None
+        }
+    };
+    let snapshot = Arc::new(Mutex::new(Snapshot::default()));
+    let media_keys = MediaKeys::create(app.handle());
+    let player = Player::start(
+        resolver(library.clone()),
+        event_forwarder(
+            app.handle().clone(),
+            Arc::clone(&snapshot),
+            media_keys,
+            library.clone(),
+        ),
+    )
+    .inspect_err(|error| eprintln!("the player could not be started: {error}"))
+    .ok();
+    app.manage(AppState {
+        player,
+        library,
+        snapshot,
+    });
+    Ok(())
+}
+
 pub fn run() {
     tauri::Builder::default()
         .plugin(navigation_guard())
+        .setup(setup)
+        .invoke_handler(tauri::generate_handler![
+            commands::player_snapshot,
+            commands::player_play_tracks,
+            commands::player_pause,
+            commands::player_resume,
+            commands::player_toggle,
+            commands::player_stop,
+            commands::player_next,
+            commands::player_previous,
+            commands::player_seek,
+            commands::player_set_volume,
+            commands::player_set_repeat,
+            commands::player_set_shuffle,
+            commands::player_enqueue,
+            commands::player_play_next,
+            commands::player_remove,
+            commands::player_move,
+            commands::player_clear,
+            commands::library_tracks,
+        ])
         .run(tauri::generate_context!())
         .expect("failed to start the application");
 }
@@ -72,6 +207,38 @@ mod tests {
             assert!(!allowed("blob:http://tauri.localhost/1", dev));
             assert!(!allowed("javascript:alert(1)", dev));
         }
+    }
+
+    #[test]
+    fn the_overlay_position_restarts_with_a_new_entry() {
+        let entry = |id: u64| ipc::Entry {
+            entry_id: id,
+            track_id: format!("t{id}"),
+        };
+        let state = |current: Option<ipc::Entry>| ipc::State {
+            status: ipc::Status::Playing,
+            current,
+            duration_ms: Some(1_000),
+            volume: 0.5,
+            repeat: ipc::Repeat::Off,
+            shuffle: false,
+            error: None,
+        };
+        let latest = Snapshot {
+            state: Some(state(Some(entry(1)))),
+            queue: None,
+            position: Some(ipc::Position {
+                position_ms: 700,
+                duration_ms: Some(1_000),
+            }),
+        };
+        assert_eq!(overlay_position(&latest, &state(Some(entry(1)))), 700);
+        assert_eq!(overlay_position(&latest, &state(Some(entry(2)))), 0);
+        assert_eq!(overlay_position(&latest, &state(None)), 0);
+        assert_eq!(
+            overlay_position(&Snapshot::default(), &state(Some(entry(1)))),
+            0
+        );
     }
 
     #[test]

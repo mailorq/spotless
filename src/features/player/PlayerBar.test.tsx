@@ -1,0 +1,190 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { useLocaleStore } from "../../i18n";
+import { player, type PlayerState } from "../../ipc/player";
+import { useLibraryStore } from "../../state/library";
+import { usePlayerStore, usePositionStore } from "../../state/player";
+import { PlayerBar } from "./PlayerBar";
+import { VOLUME_SEND_INTERVAL_MS } from "./VolumeControl";
+
+vi.mock("../../ipc/player", () => ({
+  player: {
+    toggle: vi.fn(),
+    next: vi.fn(),
+    previous: vi.fn(),
+    seek: vi.fn(),
+    setVolume: vi.fn(),
+    setRepeat: vi.fn(),
+    setShuffle: vi.fn(),
+  },
+}));
+
+const playing: PlayerState = {
+  status: "playing",
+  current: { entryId: 1, trackId: "t1" },
+  durationMs: 200_000,
+  volume: 0.5,
+  repeat: "off",
+  shuffle: false,
+  error: null,
+};
+
+function renderBar() {
+  return render(<PlayerBar queueOpen={false} onToggleQueue={() => {}} />);
+}
+
+describe("PlayerBar", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    for (const command of [
+      player.toggle,
+      player.next,
+      player.previous,
+      player.seek,
+      player.setVolume,
+      player.setRepeat,
+      player.setShuffle,
+    ]) {
+      vi.mocked(command).mockResolvedValue(undefined);
+    }
+    useLocaleStore.setState({ locale: "en" });
+    usePlayerStore.setState({ state: playing, queue: null });
+    usePositionStore.setState({ positionMs: 61_000, durationMs: 200_000 });
+    useLibraryStore.setState({
+      status: "ready",
+      tracks: [],
+      byId: new Map([
+        [
+          "t1",
+          {
+            id: "t1",
+            title: "Morning",
+            artists: ["A", "B"],
+            album: null,
+            durationMs: 200_000,
+            container: "flac",
+            codec: "flac",
+            bitrateKbps: null,
+            sampleRateHz: 44100,
+            lossless: true,
+          },
+        ],
+      ]),
+    });
+  });
+
+  it("shows the current track and sends the transport commands", () => {
+    renderBar();
+    expect(screen.getByText("Morning")).toBeInTheDocument();
+    expect(screen.getByText("A, B")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+    fireEvent.click(screen.getByRole("button", { name: "Next track" }));
+    fireEvent.click(screen.getByRole("button", { name: "Previous track" }));
+    expect(player.toggle).toHaveBeenCalledOnce();
+    expect(player.next).toHaveBeenCalledOnce();
+    expect(player.previous).toHaveBeenCalledOnce();
+  });
+
+  it("cycles the repeat mode and toggles shuffle", () => {
+    renderBar();
+    fireEvent.click(screen.getByRole("button", { name: "Repeat is off" }));
+    expect(player.setRepeat).toHaveBeenCalledWith("all");
+    const shuffle = screen.getByRole("button", { name: "Shuffle" });
+    expect(shuffle).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(shuffle);
+    expect(player.setShuffle).toHaveBeenCalledWith(true);
+  });
+
+  it("seeks when the slider is released and describes the position", () => {
+    renderBar();
+    const slider = screen.getByRole("slider", { name: "Position" });
+    expect(slider).toHaveAttribute("aria-valuetext", "1:01 of 3:20");
+    fireEvent.change(slider, { target: { value: "120000" } });
+    expect(player.seek).not.toHaveBeenCalled();
+    fireEvent.pointerUp(slider);
+    expect(player.seek).toHaveBeenCalledWith(120_000);
+  });
+
+  it("follows position updates", () => {
+    renderBar();
+    act(() => usePositionStore.setState({ positionMs: 125_000, durationMs: 200_000 }));
+    expect(screen.getByRole("slider", { name: "Position" })).toHaveAttribute("aria-valuetext", "2:05 of 3:20");
+  });
+
+  it("sets the volume", () => {
+    renderBar();
+    const slider = screen.getByRole("slider", { name: "Volume" });
+    expect(slider).toHaveValue("50");
+    fireEvent.change(slider, { target: { value: "20" } });
+    expect(player.setVolume).toHaveBeenCalledWith(0.2);
+  });
+
+  it("announces playback errors and disables transport without a track", () => {
+    usePlayerStore.setState({ state: { ...playing, current: null, status: "stopped", error: "deviceUnavailable" } });
+    renderBar();
+    expect(screen.getByRole("status")).toHaveTextContent("No audio output device is available");
+    expect(screen.getByRole("button", { name: "Play" })).toBeDisabled();
+    expect(screen.getByText("Nothing is playing")).toBeInTheDocument();
+  });
+
+  it("explains when the player is unavailable", () => {
+    usePlayerStore.setState({ state: null });
+    renderBar();
+    expect(screen.getByText("Playback is unavailable")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Shuffle" })).toBeDisabled();
+  });
+
+  it("limits how often a volume drag reaches the player and always sends the last value", () => {
+    vi.useFakeTimers();
+    try {
+      renderBar();
+      const slider = screen.getByRole("slider", { name: "Volume" });
+      for (const value of [10, 20, 30, 40, 55]) {
+        fireEvent.change(slider, { target: { value: String(value) } });
+      }
+      expect(player.setVolume).toHaveBeenCalledTimes(1);
+      expect(player.setVolume).toHaveBeenLastCalledWith(0.1);
+      act(() => vi.advanceTimersByTime(VOLUME_SEND_INTERVAL_MS));
+      expect(player.setVolume).toHaveBeenCalledTimes(2);
+      expect(player.setVolume).toHaveBeenLastCalledWith(0.55);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps sending volume changes when the wall clock moves back", () => {
+    vi.useFakeTimers();
+    try {
+      renderBar();
+      const slider = screen.getByRole("slider", { name: "Volume" });
+      fireEvent.change(slider, { target: { value: "30" } });
+      vi.setSystemTime(Date.now() - 3_600_000);
+      act(() => vi.advanceTimersByTime(VOLUME_SEND_INTERVAL_MS * 2));
+      fireEvent.change(slider, { target: { value: "70" } });
+      expect(player.setVolume).toHaveBeenLastCalledWith(0.7);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("describes the volume with the right Russian plural form", () => {
+    useLocaleStore.setState({ locale: "ru" });
+    for (const [volume, text] of [
+      [0.21, "21 процент"],
+      [0.22, "22 процента"],
+      [0.25, "25 процентов"],
+    ] as const) {
+      usePlayerStore.setState({ state: { ...playing, volume } });
+      const { unmount } = renderBar();
+      expect(screen.getByRole("slider", { name: "Громкость" })).toHaveAttribute("aria-valuetext", text);
+      unmount();
+    }
+  });
+
+  it("translates the controls", () => {
+    useLocaleStore.setState({ locale: "ru" });
+    renderBar();
+    expect(screen.getByRole("button", { name: "Пауза" })).toBeInTheDocument();
+    expect(screen.getByRole("slider", { name: "Позиция" })).toHaveAttribute("aria-valuetext", "1:01 из 3:20");
+  });
+});
