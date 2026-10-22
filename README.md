@@ -2,7 +2,7 @@
 
 Lightweight open-source desktop audio player and importer for a local, offline-first music library.
 
-Status: early development. Implemented: the project foundation (workspace, window shell, CI) and the library storage layer (database, file pool, playlists) without a user interface. Everything else under "Design goals" is not implemented yet.
+Status: early development. Implemented: the workspace and CI, the library storage layer (database, file pool, playlists), the audio engine (decoding of FLAC, MP3, AAC, ALAC and Vorbis, queue, shuffle and repeat, seek, volume, output device handling) and a player interface (track list, queue, transport controls, light and dark themes, Russian and English). There is no import yet, so the library is filled only through the storage API. Everything else under "Design goals" is not implemented yet.
 
 ## Design goals (mostly not implemented yet)
 
@@ -20,12 +20,12 @@ Tauri v2, Rust workspace, React and TypeScript frontend. `ffmpeg`, `ffprobe` and
 | Path | Purpose |
 |---|---|
 | `crates/core` | Domain types and validation, no I/O |
-| `crates/audio` | Playback engine, queue, decoding (empty) |
+| `crates/audio` | Playback engine, queue, decoding, resampling, output device |
 | `crates/ingest` | Download, quarantine, validation, normalization (empty) |
 | `crates/metadata` | Source resolving, track matching, tags, cover art (empty) |
 | `crates/storage` | SQLite library database, content-addressed file pool, playlists, library lock |
-| `src-tauri` | Tauri adapter: window, navigation guard |
-| `src` | React frontend |
+| `src-tauri` | Tauri adapter: commands, events, window, navigation guard, media keys (Windows) |
+| `src` | React frontend: track list, queue, player bar, themes, translations |
 | `docs/decisions` | Decision records with sources |
 
 ## Development
@@ -58,6 +58,8 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 cargo deny check
 ```
+
+The codec tests encode their fixtures with `ffmpeg` from `PATH` and are skipped when it is missing; with `SPOTLESS_REQUIRE_FFMPEG=1` a missing `ffmpeg` fails them, as on the Linux CI job.
 
 The development server (`npm run tauri dev`) is served by Vite without a Content Security Policy; the strict policy applies to production builds.
 
