@@ -16,7 +16,7 @@ const registeredCommands = [
   ...(read("src-tauri/src/lib.rs").match(/generate_handler!\[([\s\S]*?)\]/)?.[1] ?? "").matchAll(/commands::([a-z_]+)/g),
 ].map((match) => match[1]);
 
-// Any change to these values is a security decision and must update this test together with the review.
+// The CSP and the permission list are security decisions: changing them must change this test.
 const PRODUCTION_CSP = [
   "default-src 'self'",
   "script-src 'self'",

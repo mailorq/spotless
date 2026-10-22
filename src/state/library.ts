@@ -2,7 +2,7 @@
 import { create } from "zustand";
 import { library, type TrackSummary } from "../ipc/player";
 
-/** The library screens of a later stage page through larger libraries. */
+/** Number of tracks loaded at start; the list is not paged yet. */
 export const FIRST_PAGE = 500;
 
 export type LibraryStatus = "loading" | "ready" | "unavailable";
