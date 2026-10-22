@@ -32,11 +32,11 @@ Date verified: 2026-10-19 (crates.io API, docs.rs, sqlite.org, the rusqlite repo
 - Paths reach SQLite in absolute form, and on Windows in the `\\?\` form, so a path is never taken for a `file:` URI and long paths work. Backup destinations must be absolute and are created with `create_new` before `VACUUM INTO`.
 - Migrations are plain SQL files applied in order, each in one `BEGIN IMMEDIATE` transaction, with the version in `PRAGMA user_version`. A newer or negative version is refused. Before migrating an existing database a copy is written with `VACUUM INTO` to `backups/library-v{version}.db`; an existing copy of the same version is reused only if it opens, reports that version and passes `quick_check`, otherwise a new timestamped copy is written.
 - Tables use `STRICT`. Entities use UUIDv7 text identifiers; times are Unix milliseconds. CHECK constraints restrict the container to the closed set and the content hash to 64 lowercase hex characters.
-- Tables are added by the stage that needs them as new migrations. The first schema creates artists, albums, tracks, track_artists, track_identities, playlists, playlist_items and pending_files.
+- New tables are added as new migrations. The first schema creates artists, albums, tracks, track_artists, track_identities, playlists, playlist_items and pending_files.
 - Playlist order is an integer `position` kept contiguous (0..n-1) by rewriting changed positions inside the same transaction. There is no unique constraint on `(playlist_id, position)` because SQLite checks it per row during a reorder. Item ids use `AUTOINCREMENT`, so a stale id can never address another entry. A property test compares randomly generated edit sequences with a vector model.
-- FTS5 is available in the bundled build (a test asserts it through `PRAGMA compile_options`); full-text tables are created by the library search stage.
-- Restoring a database by copying a file is only safe while the library is closed and with `library.db-wal` and `library.db-shm` removed; otherwise a leftover WAL can replay over the restored file. A restore operation in the library API belongs to the maintenance stage.
-- Libraries on network filesystems or in cloud-synchronized folders are not supported (WAL limitation, sync conflicts). Detection and a warning belong to the stage that lets the user choose the library location.
+- FTS5 is available in the bundled build (a test asserts it through `PRAGMA compile_options`); no full-text tables exist yet.
+- Restoring a database by copying a file is only safe while the library is closed and with `library.db-wal` and `library.db-shm` removed; otherwise a leftover WAL can replay over the restored file. The library API has no restore operation.
+- Libraries on network filesystems or in cloud-synchronized folders are not supported (WAL limitation, sync conflicts). The application does not detect such locations.
 
 ## License notes
 

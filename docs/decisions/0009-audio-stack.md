@@ -1,6 +1,6 @@
 # 0009 Audio playback stack
 
-Date verified: 2026-10-20 (crates.io index through `cargo info`, crates.io API, crate sources of the listed versions); updated 2026-10-21 after the stage review
+Date verified: 2026-10-20 (crates.io index through `cargo info`, crates.io API, crate sources of the listed versions)
 
 ## Finding
 
@@ -15,7 +15,7 @@ Date verified: 2026-10-20 (crates.io index through `cargo info`, crates.io API, 
 
 - Decoding uses symphonia 0.6.1 directly (features as in decision 0001) on a dedicated decode thread per playback session. rodio 0.23.0 is used with `default-features = false, features = ["playback"]` for device output and mixing only; rodio's own decoders and `Player` are not used.
 - The decode thread resamples to the output device rate with rubato 5.0.1 and writes interleaved `f32` samples into an rtrb 0.4.0 ring buffer. The playback source added to the mixer only pops from that buffer and reads atomics: pause, volume with a short ramp, position as a frame counter, and stop. It never blocks or allocates; an empty buffer yields silence, not the end of the track.
-- Seeking and changing tracks start a new session (new decode thread and source) and stop the previous one; gapless playback and crossfade are revisited in stage S10.
+- Seeking and changing tracks start a new session (new decode thread and source) and stop the previous one; gapless playback and crossfade are not implemented.
 - A decoder error mutes output (ramp to zero) and reports an error state instead of emitting noise.
 - The device error callback forwards `DeviceNotAvailable`, `HostUnavailable` and `StreamInvalidated` to the engine, which reopens the default device and resumes the session from the current position. A device lost again within one second of reopening stops playback with an error instead of being reopened in a loop. `DeviceChanged` and `Xrun` need no reaction.
 - Decoded formats outside 8 to 768 kHz or with more than 8 channels are refused, because the FFT resampler sizes its buffers from the ratio of the rates and from the channel count. Decoded samples are limited to a headroom of twice full scale (+6 dB) before resampling and before the gain, and the output to full scale after it: normal overs of loud lossy masters stay unclipped below full volume, and a damaged file never plays more than 6 dB above the chosen volume or above full scale.
@@ -25,11 +25,11 @@ Date verified: 2026-10-20 (crates.io index through `cargo info`, crates.io API, 
 
 ## Known limitations
 
-- The rodio mixer drops a finished source on the audio callback thread; when the decode thread has already ended, this frees the ring buffer there. Revisit with gapless playback in stage S10, where sources become long-lived.
-- Overs and intersample peaks raised by resampling can take the output slightly above the chosen gain (measured about 1.27 times for a full-scale square wave, at most twice the gain for damaged input); the output never exceeds full scale. Gain staging is part of ReplayGain in stage S10.
-- The declared container is only a hint to the probe, and the duration comes from the file header. Stage S4 admits files to the pool only after ffprobe and a full decode confirm the container and the duration.
+- The rodio mixer drops a finished source on the audio callback thread; when the decode thread has already ended, this frees the ring buffer there.
+- Overs and intersample peaks raised by resampling can take the output slightly above the chosen gain (measured about 1.27 times for a full-scale square wave, at most twice the gain for damaged input); the output never exceeds full scale. There is no ReplayGain or other gain staging.
+- The declared container is only a hint to the probe, and the duration comes from the file header; the decoder trusts the files of the pool.
 - rodio 0.23 does not downmix: channels beyond the output device's count are dropped (`conversions/channels.rs`), so the centre and surround channels of a 5.1 file are lost on a stereo device. A downmix in the decode thread is a later improvement.
-- Choosing an output device other than the system default is not offered yet; it belongs to the settings stage.
+- Only the system default output device is used.
 
 ## Sources
 

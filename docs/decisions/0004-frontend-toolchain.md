@@ -1,6 +1,6 @@
 # 0004 Frontend toolchain versions
 
-Date verified: 2026-10-18 (npm registry metadata); the toolchain was run for real on 2026-10-19 with Node.js 24.20.0 and passed typecheck, lint, test and build after the review fixes
+Date verified: 2026-10-18 (npm registry metadata); typecheck, lint, test and build were run on 2026-10-19 with Node.js 24.20.0 and passed
 
 ## Finding
 
