@@ -13,7 +13,7 @@ use spotless_core::{
 use crate::db;
 use crate::error::{Result, StorageError, io_error};
 use crate::lock::LibraryLock;
-use crate::pool::{CommitOutcome, Existing, FileState, Pool};
+use crate::pool::{CommitOutcome, Existing, FileState, Pool, StagedFile};
 use crate::store::{self, PooledFile, Store};
 
 const DATABASE_FILE: &str = "library.db";
@@ -265,6 +265,18 @@ impl Library {
             });
         }
 
+        let (file, created_file) = self.write_copy(&mut staged, container)?;
+        drop(staged);
+        self.register(&file, &track, created_file)
+    }
+
+    /// Puts the staged content under its pool name and returns the file with whether this call
+    /// created it.
+    fn write_copy(
+        &self,
+        staged: &mut StagedFile,
+        container: AudioContainer,
+    ) -> Result<(PooledFile, bool)> {
         let file = PooledFile {
             hash: staged.hash,
             container,
@@ -274,10 +286,11 @@ impl Library {
         // for example one kept as unindexed after an older database was restored, was not
         // written here: matching content is reused and different content is replaced before
         // anything is recorded, so a failed or interrupted import never makes it collectable.
-        match self.pool.existing(&file.hash, container, file.size_bytes)? {
-            Existing::Matching => {}
+        let created = match self.pool.existing(&file.hash, container, file.size_bytes)? {
+            Existing::Matching => false,
             Existing::Different => {
-                self.pool.commit(&mut staged, container)?;
+                self.pool.commit(staged, container)?;
+                false
             }
             Existing::Missing => {
                 self.pool.mark_pending(&file.hash, container)?;
@@ -288,19 +301,50 @@ impl Library {
                     let _ = self.pool.unmark_pending(&file.hash, container);
                     return Err(error);
                 }
-                self.pool.commit(&mut staged, container)?;
+                self.pool.commit(staged, container)?;
+                true
             }
-        }
-        drop(staged);
+        };
+        Ok((file, created))
+    }
+
+    /// Adds the track row for a file that is in the pool. `created_file` tells whether this
+    /// import wrote the file and holds its pending record.
+    fn register(
+        &self,
+        file: &PooledFile,
+        track: &NewTrack,
+        created_file: bool,
+    ) -> Result<ImportOutcome> {
         // The marker goes before the record does, so it never outlives it: a database restored
         // from a backup taken while the record existed would otherwise find both and let garbage
         // collection delete a file that a newer database used. A failure from here on leaves at
         // most a record without a marker, which keeps the file.
-        self.pool.unmark_pending(&file.hash, container)?;
-        let (track_id, created) = self
+        self.pool.unmark_pending(&file.hash, file.container)?;
+        let inserted = self
             .store
-            .write(|transaction| store::insert_track(transaction, &file, &track))?;
-        Ok(ImportOutcome { track_id, created })
+            .write(|transaction| store::insert_track(transaction, file, track))?;
+        if created_file && inserted.container != file.container {
+            self.discard_copy(file);
+        }
+        Ok(ImportOutcome {
+            track_id: inserted.id,
+            created: inserted.created,
+        })
+    }
+
+    /// Removes a copy this import wrote after another import stored the same content under
+    /// another container; nothing references it. The pending record stays until the file is
+    /// gone, and a copy that cannot be removed now is marked again so garbage collection
+    /// retries it.
+    fn discard_copy(&self, file: &PooledFile) {
+        if self.pool.remove(&file.hash, file.container).is_ok() {
+            let _ = self
+                .store
+                .write(|transaction| store::clear_pending(transaction, &file.hash, file.container));
+        } else {
+            let _ = self.pool.mark_pending(&file.hash, file.container);
+        }
     }
 
     pub fn import_file(&self, path: &Path, track: &NewTrack) -> Result<ImportOutcome> {
@@ -612,4 +656,106 @@ fn ensure_creatable(root: &Path) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use spotless_core::{AudioProperties, NewAlbum};
+
+    use super::*;
+
+    fn track(container: AudioContainer) -> NewTrack {
+        NewTrack {
+            title: "Song".into(),
+            artists: vec!["Artist".into()],
+            album: None::<NewAlbum>,
+            track_number: None,
+            disc_number: None,
+            duration_ms: None,
+            audio: AudioProperties {
+                container,
+                codec: "codec".into(),
+                bitrate_kbps: None,
+                sample_rate_hz: None,
+                channels: None,
+                lossless: false,
+            },
+        }
+    }
+
+    /// An import of `bytes` under one container has written its copy and is about to add the
+    /// row when an import under another container finishes first.
+    fn lose_the_race(
+        library: &Library,
+        bytes: &[u8],
+    ) -> (PooledFile, ImportOutcome, ImportOutcome) {
+        let mut staged = library.pool.stage(&mut &bytes[..]).unwrap();
+        let (file, created) = library
+            .write_copy(&mut staged, AudioContainer::Mp3)
+            .unwrap();
+        drop(staged);
+        assert!(created);
+        let winner = library
+            .import(&mut &bytes[..], &track(AudioContainer::Flac))
+            .unwrap();
+        assert!(winner.created);
+        let loser = library
+            .register(&file, &track(AudioContainer::Mp3), created)
+            .unwrap();
+        (file, winner, loser)
+    }
+
+    #[test]
+    fn an_import_that_lost_the_race_under_another_container_leaves_no_file_behind() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = Library::create(dir.path().join("library")).unwrap();
+
+        let (_, winner, loser) = lose_the_race(&library, b"one stream, two containers");
+        assert_eq!(loser.track_id, winner.track_id);
+        assert!(!loser.created);
+
+        let report = library.gc_report().unwrap();
+        assert!(report.unindexed_files.is_empty(), "{report:?}");
+        assert!(report.removable_files.is_empty(), "{report:?}");
+        assert_eq!(library.pool.entries().unwrap().files.len(), 1);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_losing_copy_that_cannot_be_removed_is_left_to_garbage_collection() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let library = Library::create(dir.path().join("library")).unwrap();
+        let bytes = b"held by a scanner";
+        let mut staged = library.pool.stage(&mut &bytes[..]).unwrap();
+        let (file, created) = library
+            .write_copy(&mut staged, AudioContainer::Mp3)
+            .unwrap();
+        drop(staged);
+        let copy = library.pool.path_for(&file.hash, file.container);
+        let holder = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0x1 | 0x2)
+            .open(&copy)
+            .unwrap();
+        library
+            .import(&mut &bytes[..], &track(AudioContainer::Flac))
+            .unwrap();
+        library
+            .register(&file, &track(AudioContainer::Mp3), created)
+            .unwrap();
+
+        assert_eq!(
+            library.gc_report().unwrap().removable_files,
+            vec![copy.clone()]
+        );
+        drop(holder);
+        assert_eq!(
+            library.remove_orphans().unwrap().removed,
+            vec![copy.clone()]
+        );
+        assert!(!copy.exists());
+        assert_eq!(library.gc_report().unwrap(), GcReport::default());
+    }
 }
