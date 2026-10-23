@@ -111,12 +111,21 @@ export interface PlayerListeners {
   onPosition: (position: Position) => void;
 }
 
-/** Subscribes to player events; the returned function removes every listener. */
+/**
+ * Subscribes to player events; the returned function removes every listener. When one
+ * subscription fails, the ones that succeeded are removed before the failure is thrown.
+ */
 export async function listenToPlayer(listeners: PlayerListeners): Promise<UnlistenFn> {
-  const unlisten = await Promise.all([
+  const results = await Promise.allSettled([
     listen<PlayerState>("player://state", (event) => listeners.onState(event.payload)),
     listen<Queue>("player://queue", (event) => listeners.onQueue(event.payload)),
     listen<Position>("player://position", (event) => listeners.onPosition(event.payload)),
   ]);
+  const unlisten = results.flatMap((result) => (result.status === "fulfilled" ? [result.value] : []));
+  const failure = results.find((result) => result.status === "rejected");
+  if (failure) {
+    unlisten.forEach((stop) => stop());
+    throw failure.reason;
+  }
   return () => unlisten.forEach((stop) => stop());
 }

@@ -76,4 +76,19 @@ describe("player events", () => {
     expect(stops).toHaveLength(3);
     stops.forEach((stop) => expect(stop).toHaveBeenCalledOnce());
   });
+
+  it("removes the listeners that were set up when another one fails", async () => {
+    const stops: Array<ReturnType<typeof vi.fn>> = [];
+    listenMock.mockImplementation(async (name) => {
+      if (name === "player://queue") {
+        throw new Error("denied");
+      }
+      const stop = vi.fn();
+      stops.push(stop);
+      return stop;
+    });
+    await expect(listenToPlayer({ onState: vi.fn(), onQueue: vi.fn(), onPosition: vi.fn() })).rejects.toThrow("denied");
+    expect(stops).toHaveLength(2);
+    stops.forEach((stop) => expect(stop).toHaveBeenCalledOnce());
+  });
 });
