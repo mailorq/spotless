@@ -439,8 +439,7 @@ mod tests {
             assert_eq!(queue.upcoming_len(), queue.upcoming().count());
             queue.skip_forward();
         }
-        // Linear work takes milliseconds even in a debug build; the earlier lookup by id took
-        // minutes.
+        // Reading a full queue is linear, so even a debug build stays far below the limit.
         assert!(
             started.elapsed() < std::time::Duration::from_secs(2),
             "{:?}",

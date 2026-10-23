@@ -127,6 +127,33 @@ describe("PlayerBar", () => {
     expect(screen.getByText("Nothing is playing")).toBeInTheDocument();
   });
 
+  it("keeps play and next available when a finished queue still holds entries", () => {
+    usePlayerStore.setState({
+      state: { ...playing, current: null, status: "stopped" },
+      queue: {
+        current: null,
+        upcoming: [
+          { entryId: 1, trackId: "t1" },
+          { entryId: 2, trackId: "t2" },
+        ],
+        upcomingTotal: 2,
+      },
+    });
+    renderBar();
+    expect(screen.getByRole("button", { name: "Play" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Next track" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Previous track" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Play" }));
+    expect(player.toggle).toHaveBeenCalledOnce();
+  });
+
+  it("disables the position slider once the engine reports no duration", () => {
+    renderBar();
+    expect(screen.getByRole("slider", { name: "Position" })).toBeEnabled();
+    act(() => usePositionStore.setState({ positionMs: 0, durationMs: null }));
+    expect(screen.getByRole("slider", { name: "Position" })).toBeDisabled();
+  });
+
   it("explains when the player is unavailable", () => {
     usePlayerStore.setState({ state: null });
     renderBar();

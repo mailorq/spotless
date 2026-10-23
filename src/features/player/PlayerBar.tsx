@@ -23,7 +23,10 @@ export function PlayerBar({ queueOpen, onToggleQueue }: { queueOpen: boolean; on
   const track = useLibraryStore((store) => (state?.current ? store.byId.get(state.current.trackId) : undefined));
   const available = state !== null;
   const playing = state?.status === "playing";
+  const queue = usePlayerStore((store) => store.queue);
   const hasTrack = Boolean(state?.current);
+  // A queue that played to its end still holds its entries, and play or next start it again.
+  const hasEntries = hasTrack || (queue?.upcomingTotal ?? 0) > 0;
   const repeat = state?.repeat ?? "off";
 
   return (
@@ -69,7 +72,7 @@ export function PlayerBar({ queueOpen, onToggleQueue }: { queueOpen: boolean; on
             type="button"
             className="icon-button icon-button--primary"
             aria-label={playing ? t("player.pause") : t("player.play")}
-            disabled={!hasTrack}
+            disabled={!hasEntries}
             onClick={() => player.toggle().catch(ignore)}
           >
             <Icon name={playing ? "pause" : "play"} />
@@ -78,7 +81,7 @@ export function PlayerBar({ queueOpen, onToggleQueue }: { queueOpen: boolean; on
             type="button"
             className="icon-button"
             aria-label={t("player.next")}
-            disabled={!hasTrack}
+            disabled={!hasEntries}
             onClick={() => player.next().catch(ignore)}
           >
             <Icon name="next" />

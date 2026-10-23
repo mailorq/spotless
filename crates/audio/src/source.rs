@@ -377,8 +377,7 @@ mod tests {
 
     /// The decode side completes the input and leaves while the callback reads; a normal end
     /// must never be reported as a failure. The window is a few nanoseconds wide, so this runs
-    /// many rounds with varying timing: about 20 s in a release build, where the earlier read
-    /// order failed about once per thousand rounds.
+    /// many rounds with varying timing (about 20 s in release):
     /// `cargo test -p spotless-audio --release -- --ignored a_normal_end`
     #[test]
     #[ignore = "stress test of a narrow race, run manually in release"]

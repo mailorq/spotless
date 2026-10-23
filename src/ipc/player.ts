@@ -6,7 +6,13 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 export type Status = "stopped" | "playing" | "paused";
 export type Repeat = "off" | "one" | "all";
 export type PlayerError = "fileMissing" | "unsupportedFormat" | "decodeFailed" | "deviceUnavailable";
-export type CommandError = "invalidInput" | "playerUnavailable" | "libraryUnavailable" | "storageFailed";
+export type CommandError =
+  | "invalidInput"
+  | "playerUnavailable"
+  | "libraryUnavailable"
+  | "libraryLocked"
+  | "libraryTooNew"
+  | "storageFailed";
 
 export interface Entry {
   entryId: number;
@@ -57,6 +63,8 @@ const COMMAND_ERRORS: readonly CommandError[] = [
   "invalidInput",
   "playerUnavailable",
   "libraryUnavailable",
+  "libraryLocked",
+  "libraryTooNew",
   "storageFailed",
 ];
 
@@ -103,12 +111,21 @@ export interface PlayerListeners {
   onPosition: (position: Position) => void;
 }
 
-/** Subscribes to player events; the returned function removes every listener. */
+/**
+ * Subscribes to player events; the returned function removes every listener. When one
+ * subscription fails, the ones that succeeded are removed before the failure is thrown.
+ */
 export async function listenToPlayer(listeners: PlayerListeners): Promise<UnlistenFn> {
-  const unlisten = await Promise.all([
+  const results = await Promise.allSettled([
     listen<PlayerState>("player://state", (event) => listeners.onState(event.payload)),
     listen<Queue>("player://queue", (event) => listeners.onQueue(event.payload)),
     listen<Position>("player://position", (event) => listeners.onPosition(event.payload)),
   ]);
+  const unlisten = results.flatMap((result) => (result.status === "fulfilled" ? [result.value] : []));
+  const failure = results.find((result) => result.status === "rejected");
+  if (failure) {
+    unlisten.forEach((stop) => stop());
+    throw failure.reason;
+  }
   return () => unlisten.forEach((stop) => stop());
 }

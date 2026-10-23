@@ -6,6 +6,19 @@ use crate::control::PlaybackError;
 
 const CHUNK_FRAMES: usize = 1024;
 
+/// The FFT resampler works on blocks of `rate / gcd(from, to)` frames, so its memory, its
+/// start-up delay and the padding needed to flush the tail grow with that number. Every
+/// standard rate against a standard device rate stays below 2 600; rates that need more are
+/// refused instead of producing a silent or truncated track.
+const MAX_RATIO_TERM: u32 = 4_096;
+
+fn gcd(mut a: u32, mut b: u32) -> u32 {
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    a
+}
+
 /// Converts interleaved `f32` audio from the file's sample rate to the output device rate. The
 /// ratio is fixed for a whole track, so the synchronous FFT resampler is used; equal rates pass
 /// through unchanged.
@@ -27,6 +40,10 @@ impl Resampler {
         let fft = if from == to {
             None
         } else {
+            let divisor = gcd(from, to);
+            if from / divisor > MAX_RATIO_TERM || to / divisor > MAX_RATIO_TERM {
+                return Err(PlaybackError::UnsupportedFormat);
+            }
             let fft = Fft::<f32>::new(
                 usize::try_from(from).map_err(|_| PlaybackError::UnsupportedFormat)?,
                 usize::try_from(to).map_err(|_| PlaybackError::UnsupportedFormat)?,
@@ -204,6 +221,47 @@ mod tests {
                 expected,
                 "{block}"
             );
+        }
+    }
+
+    #[test]
+    fn rates_with_a_huge_ratio_are_refused_instead_of_truncated() {
+        for (from, to) in [
+            (96_001, 48_000),
+            (44_056, 48_000),
+            (767_999, 48_000),
+            (8_000, 767_999),
+        ] {
+            assert_eq!(
+                Resampler::new(from, to, 2).err(),
+                Some(PlaybackError::UnsupportedFormat),
+                "{from} -> {to}"
+            );
+        }
+    }
+
+    /// Every standard rate against the common device rates keeps the exact converted length,
+    /// including the pairs with the largest ratio terms the resampler accepts.
+    #[test]
+    fn standard_rates_keep_the_converted_length_at_every_input_size() {
+        let rates = [
+            8_000, 11_025, 16_000, 22_050, 32_000, 44_100, 48_000, 88_200, 96_000, 176_400,
+            192_000, 384_000, 768_000,
+        ];
+        let devices = [44_100, 48_000, 96_000, 192_000];
+        for &from in &rates {
+            for &to in &devices {
+                if from == to {
+                    continue;
+                }
+                for frames in [1u64, 100, 4_321, u64::from(from / 20)] {
+                    let input = tone(from, 1, frames, 440.0);
+                    let output = convert(from, to, 1, &input, 1_024);
+                    let expected =
+                        (frames as f64 * f64::from(to) / f64::from(from)).round() as usize;
+                    assert_eq!(output.len(), expected, "{from} -> {to}, {frames} frames");
+                }
+            }
         }
     }
 

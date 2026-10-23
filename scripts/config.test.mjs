@@ -16,7 +16,7 @@ const registeredCommands = [
   ...(read("src-tauri/src/lib.rs").match(/generate_handler!\[([\s\S]*?)\]/)?.[1] ?? "").matchAll(/commands::([a-z_]+)/g),
 ].map((match) => match[1]);
 
-// Any change to these values is a security decision and must update this test together with the review.
+// The CSP and the permission list are security decisions: changing them must change this test.
 const PRODUCTION_CSP = [
   "default-src 'self'",
   "script-src 'self'",
@@ -59,6 +59,23 @@ describe("Tauri security configuration", () => {
     expect(tauriConfig.app.windows.some((window) => window.url !== undefined)).toBe(false);
   });
 
+  it("creates the main window in code and closes the web view capabilities outside the ACL", () => {
+    const [window] = tauriConfig.app.windows;
+    // The window is built in src-tauri/src/lib.rs, where permission prompts and downloads are denied.
+    expect(window.create).toBe(false);
+    expect(window.dragDropEnabled).toBe(false);
+    expect(window.zoomHotkeysEnabled).toBe(true);
+    const source = read("src-tauri/src/lib.rs");
+    expect(source).toMatch(/on_permission_request\(\|_, _\| PermissionResponse::Deny\)/);
+    expect(source).toMatch(/on_download\(\|_, _\| false\)/);
+  });
+
+  it("keeps the library out of the roaming profile", () => {
+    const source = read("src-tauri/src/lib.rs");
+    expect(source).toMatch(/app\.path\(\)\.app_local_data_dir\(\)/);
+    expect(source).not.toMatch(/app_data_dir\(\)/);
+  });
+
   it("grants only the reviewed permissions to the main window from one capability file", () => {
     expect(readdirSync(resolve(process.cwd(), "src-tauri/capabilities"))).toEqual(["default.json"]);
     expect(capability.windows).toEqual(["main"]);
@@ -67,6 +84,7 @@ describe("Tauri security configuration", () => {
     expect(capability.permissions).toEqual([
       "core:event:allow-listen",
       "core:event:allow-unlisten",
+      "core:webview:allow-set-webview-zoom",
       ...manifestCommands.map((command) => `allow-${command.replaceAll("_", "-")}`),
     ]);
   });
@@ -78,6 +96,75 @@ describe("Tauri security configuration", () => {
 
   it("points the development server at the loopback address", () => {
     expect(tauriConfig.build.devUrl).toBe("http://127.0.0.1:1420");
+  });
+});
+
+describe("CI workflow", () => {
+  const workflow = read(".github/workflows/ci.yml");
+  const jobsSection = workflow.slice(workflow.indexOf("\njobs:\n") + "\njobs:\n".length);
+  const jobs = Object.fromEntries(
+    jobsSection
+      .split(/^(?= {2}[a-z-]+:\n)/m)
+      .map((block) => [/^ {2}([a-z-]+):/.exec(block)?.[1] ?? "", block])
+      .filter(([name]) => name !== ""),
+  );
+
+  it("defines the expected jobs", () => {
+    expect(Object.keys(jobs).sort()).toEqual(["checks", "deny", "package", "publish", "release"]);
+  });
+
+  it("pins every action to a full commit SHA", () => {
+    const uses = [...workflow.matchAll(/^\s*- uses: (\S+)/gm)].map((match) => match[1]);
+    expect(uses.length).toBeGreaterThan(0);
+    for (const reference of uses) {
+      expect(reference, reference).toMatch(/@[0-9a-f]{40}$/);
+    }
+  });
+
+  it("gives write access to the release only to the jobs that run no build code", () => {
+    expect(workflow).toMatch(/^permissions:\n {2}contents: read$/m);
+    const writers = Object.entries(jobs)
+      .filter(([, body]) => body.includes("contents: write"))
+      .map(([name]) => name)
+      .sort();
+    expect(writers).toEqual(["publish", "release"]);
+  });
+
+  it("builds the packages without secrets and without a build action holding a token", () => {
+    expect(jobs.package).not.toMatch(/\$\{\{\s*secrets\./);
+    expect(jobs.package).not.toMatch(/tauri-action/);
+    expect(jobs.package).toMatch(/permissions:\n {6}contents: read/);
+    expect(jobs.package).toMatch(/run: npm run tauri build/);
+  });
+
+  it("writes the notice before it builds with the release configuration", () => {
+    for (const name of ["checks", "package"]) {
+      const body = jobs[name];
+      const notice = body.search(/third-party-licenses\.mjs|npm run notice/);
+      const build = body.search(/tauri build[^\n]*--config src-tauri\/tauri\.release\.conf\.json/);
+      expect(notice, name).toBeGreaterThan(-1);
+      expect(build, name).toBeGreaterThan(notice);
+    }
+  });
+
+  it("never writes to a release from a job that checks out and builds", () => {
+    for (const name of ["checks", "deny", "package"]) {
+      expect(jobs[name], name).not.toMatch(/GH_TOKEN|GITHUB_TOKEN/);
+    }
+  });
+});
+
+describe("dependency updates", () => {
+  const config = read(".github/dependabot.yml");
+  const ecosystems = [...config.matchAll(/package-ecosystem: (\S+)/g)].map((match) => match[1]);
+
+  it("covers every ecosystem the project uses", () => {
+    expect(ecosystems.sort()).toEqual(["cargo", "github-actions", "npm"]);
+  });
+
+  it("waits a week after a release before proposing it", () => {
+    // Security updates ignore the cooldown; version updates are held back so a compromised release can be pulled first.
+    expect([...config.matchAll(/cooldown:\n\s+default-days: 7\n/g)]).toHaveLength(ecosystems.length);
   });
 });
 
@@ -93,5 +180,15 @@ describe("license metadata", () => {
   it("ships the license and the disclaimer with the bundle", () => {
     expect(tauriConfig.bundle.licenseFile).toBe("../LICENSE");
     expect(tauriConfig.bundle.resources).toEqual({ "../LICENSE": "LICENSE", "../DISCLAIMER.md": "DISCLAIMER.md" });
+  });
+
+  it("adds the generated third-party notice only through the release configuration", () => {
+    // A resource that does not exist fails every cargo build, and the notice is generated, not committed.
+    expect(read(".gitignore")).toMatch(/^\/THIRD_PARTY_LICENSES$/m);
+    expect(JSON.parse(read("src-tauri/tauri.release.conf.json"))).toEqual({
+      bundle: { resources: { "../THIRD_PARTY_LICENSES": "THIRD_PARTY_LICENSES" } },
+    });
+    expect(packageJson.scripts.package).toBe("npm run notice && tauri build --config src-tauri/tauri.release.conf.json");
+    expect(packageJson.scripts.notice).toBe("node scripts/third-party-licenses.mjs");
   });
 });

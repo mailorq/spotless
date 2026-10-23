@@ -5,6 +5,31 @@ import globals from "globals";
 import tseslint from "typescript-eslint";
 
 const TEST_CONTROL = "/^(skip|only|todo|skipIf|runIf|fails)$/";
+const HTML_SINK_NAMES = "/^(innerHTML|outerHTML|insertAdjacentHTML|srcdoc|createContextualFragment|setHTMLUnsafe)$/";
+
+// Titles and other metadata come from untrusted sources and are rendered only as text.
+const HTML_SINKS = [
+  {
+    selector: "JSXAttribute[name.name=/^(dangerouslySetInnerHTML|srcDoc)$/]",
+    message: "Rendering HTML strings is not allowed",
+  },
+  {
+    selector: `MemberExpression[computed=false][property.name=${HTML_SINK_NAMES}]`,
+    message: "Writing HTML strings is not allowed",
+  },
+  {
+    selector: `MemberExpression[computed=true][property.value=${HTML_SINK_NAMES}]`,
+    message: "Writing HTML strings is not allowed",
+  },
+  {
+    selector: `Property[key.name=${HTML_SINK_NAMES}], Property[key.value=${HTML_SINK_NAMES}]`,
+    message: "Writing HTML strings is not allowed",
+  },
+  {
+    selector: "MemberExpression[object.name='document'][property.name=/^(write|writeln)$/]",
+    message: "Writing HTML strings is not allowed",
+  },
+];
 
 export default tseslint.config(
   { ignores: ["dist", "src-tauri", "crates", "target", "node_modules"] },
@@ -17,18 +42,10 @@ export default tseslint.config(
     plugins: { "react-hooks": reactHooks },
     rules: {
       ...reactHooks.configs.recommended.rules,
-      // Titles and other metadata come from untrusted sources and are rendered only as text.
-      "no-restricted-syntax": [
-        "error",
-        {
-          selector: "JSXAttribute[name.name='dangerouslySetInnerHTML']",
-          message: "Rendering HTML strings is not allowed",
-        },
-        {
-          selector: "MemberExpression[property.name=/^(innerHTML|outerHTML)$/]",
-          message: "Writing HTML strings is not allowed",
-        },
-      ],
+      "no-restricted-syntax": ["error", ...HTML_SINKS],
+      "no-eval": "error",
+      "no-implied-eval": "error",
+      "no-new-func": "error",
     },
   },
   {

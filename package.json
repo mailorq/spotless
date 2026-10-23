@@ -14,7 +14,9 @@
     "lint": "eslint --max-warnings 0 src scripts eslint.config.js vite.config.ts",
     "test": "node scripts/run-tests.mjs",
     "tauri": "tauri",
-    "licenses": "node scripts/check-licenses.mjs"
+    "licenses": "node scripts/check-licenses.mjs",
+    "notice": "node scripts/third-party-licenses.mjs",
+    "package": "npm run notice && tauri build --config src-tauri/tauri.release.conf.json"
   },
   "dependencies": {
     "@tauri-apps/api": "2.12.4",

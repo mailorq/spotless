@@ -823,3 +823,41 @@ mod windows {
         assert_eq!(library.track(id).unwrap().unwrap().title, "Deep");
     }
 }
+
+#[test]
+fn a_checkpoint_puts_every_commit_into_the_database_file() {
+    let (dir, library) = create();
+    let first = import(&library, b"first song", "First");
+    import(&library, b"second song", "Second");
+    library.create_playlist("Mix").unwrap();
+    let root = root_in(&dir);
+
+    let copy_without_log = |name: &str| {
+        let copy = dir.path().join(name);
+        fs::copy(root.join("library.db"), &copy).unwrap();
+        rusqlite::Connection::open(&copy)
+    };
+    // Without a checkpoint the commits live in the write-ahead log, which a copy of the
+    // database file alone does not carry.
+    let before = copy_without_log("before.db").unwrap();
+    let tracks_before: Result<i64, _> =
+        before.query_row("SELECT count(*) FROM tracks", [], |row| row.get(0));
+    assert!(tracks_before.is_err() || tracks_before == Ok(0));
+
+    library.checkpoint().unwrap();
+    let after = copy_without_log("after.db").unwrap();
+    let count = |table: &str| -> i64 {
+        after
+            .query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
+                row.get(0)
+            })
+            .unwrap()
+    };
+    assert_eq!((count("tracks"), count("playlists")), (2, 1));
+    assert_eq!(
+        fs::metadata(root.join("library.db-wal")).map_or(0, |m| m.len()),
+        0
+    );
+    assert!(library.track(first).unwrap().is_some());
+    import(&library, b"third song", "Third");
+}

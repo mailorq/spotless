@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { translate, useT } from "../../i18n";
-import type { Locale } from "../../i18n/messages";
+import type { Locale, MessageKey } from "../../i18n/messages";
 import { player, type TrackSummary } from "../../ipc/player";
-import { useLibraryStore } from "../../state/library";
+import { type LibraryProblem, useLibraryStore } from "../../state/library";
 import { Icon } from "../../ui/Icon";
 import { formatTime } from "../player/time";
 
@@ -19,9 +19,16 @@ export function formatQuality(track: TrackSummary, locale: Locale): string {
   return parts.join(" ");
 }
 
+const UNAVAILABLE_MESSAGE: Record<LibraryProblem, MessageKey> = {
+  locked: "library.locked",
+  tooNew: "library.tooNew",
+  other: "library.unavailable",
+};
+
 export function TrackList() {
   const { t, locale } = useT();
   const status = useLibraryStore((store) => store.status);
+  const problem = useLibraryStore((store) => store.problem);
   const tracks = useLibraryStore((store) => store.tracks);
 
   if (status === "loading") {
@@ -30,7 +37,7 @@ export function TrackList() {
   if (status === "unavailable") {
     return (
       <p className="empty-state error-text" role="alert">
-        {t("library.unavailable")}
+        {t(UNAVAILABLE_MESSAGE[problem ?? "other"])}
       </p>
     );
   }

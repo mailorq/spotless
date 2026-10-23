@@ -21,6 +21,15 @@ pub(crate) struct PooledFile {
     pub(crate) size_bytes: u64,
 }
 
+/// The row that holds the content of a file, new or already there.
+pub(crate) struct InsertedTrack {
+    pub(crate) id: TrackId,
+    pub(crate) created: bool,
+    /// The container of the stored copy; differs from the file's when the content was already
+    /// in the library under another container.
+    pub(crate) container: AudioContainer,
+}
+
 pub(crate) const MAX_PLAYLIST_ITEMS: usize = 100_000;
 const MAX_IDLE_READERS: usize = 4;
 
@@ -65,6 +74,19 @@ impl Store {
         let value = operation(&transaction)?;
         transaction.commit()?;
         Ok(value)
+    }
+
+    /// Merges the write-ahead log into the database file and truncates it. Fails when a reader
+    /// holds a snapshot that the merge cannot pass.
+    pub(crate) fn checkpoint(&self) -> Result<()> {
+        let connection = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
+        let busy: i64 =
+            connection.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))?;
+        if busy == 0 {
+            Ok(())
+        } else {
+            Err(StorageError::Pragma("wal_checkpoint"))
+        }
     }
 
     /// Runs read-only work inside a snapshot transaction, so multi-statement reads are
@@ -183,25 +205,18 @@ pub(crate) fn insert_track(
     transaction: &Transaction<'_>,
     file: &PooledFile,
     track: &NewTrack,
-) -> Result<(TrackId, bool)> {
+) -> Result<InsertedTrack> {
     let hash = file.hash.to_hex();
-    let existing: Option<(String, String)> = transaction
-        .query_row(
-            "SELECT id, container FROM tracks WHERE content_hash = ?1",
-            [&hash],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()?;
-    if let Some((id, container)) = existing {
+    if let Some((id, container)) = find_track_by_hash(transaction, &file.hash)? {
         // A copy stored under another container stays recorded, so it remains collectable.
-        if container == file.container.extension() {
+        if container == file.container {
             clear_pending(transaction, &file.hash, file.container)?;
         }
-        return Ok((
-            id.parse()
-                .map_err(|_| StorageError::CorruptValue("tracks.id"))?,
-            false,
-        ));
+        return Ok(InsertedTrack {
+            id,
+            created: false,
+            container,
+        });
     }
     clear_pending(transaction, &file.hash, file.container)?;
 
@@ -244,7 +259,11 @@ pub(crate) fn insert_track(
             params![id.to_string(), artist.to_string(), sql_index(position)?],
         )?;
     }
-    Ok((id, true))
+    Ok(InsertedTrack {
+        id,
+        created: true,
+        container: file.container,
+    })
 }
 
 fn find_or_create_artist(transaction: &Transaction<'_>, name: &str) -> Result<ArtistId> {

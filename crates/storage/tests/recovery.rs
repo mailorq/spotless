@@ -822,6 +822,32 @@ mod windows {
 }
 
 #[test]
+fn a_backup_path_with_parent_components_is_written_where_it_resolves() {
+    let dir = tempfile::tempdir().unwrap();
+    let library = Library::create(dir.path().join("lib")).unwrap();
+    import(&library, b"song");
+    fs::create_dir_all(dir.path().join("a").join("b")).unwrap();
+    let destination = dir.path().join("a").join("b").join("..").join("copy.db");
+
+    library.backup_database(&destination).unwrap();
+
+    let copy = dir.path().join("a").join("copy.db");
+    assert!(
+        fs::metadata(&copy).unwrap().len() > 0,
+        "an empty file at the resolved path"
+    );
+    assert!(
+        !dir.path().join("a").join("b").join("copy.db").exists(),
+        "a copy at the unresolved path"
+    );
+    let tracks: i64 = rusqlite::Connection::open(&copy)
+        .unwrap()
+        .query_row("SELECT count(*) FROM tracks", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(tracks, 1);
+}
+
+#[test]
 fn opening_a_folder_that_is_not_a_library_leaves_nothing_behind() {
     let dir = tempfile::tempdir().unwrap();
     let music = dir.path().join("music");
