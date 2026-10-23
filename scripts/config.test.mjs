@@ -148,6 +148,20 @@ describe("CI workflow", () => {
   });
 });
 
+describe("dependency updates", () => {
+  const config = read(".github/dependabot.yml");
+  const ecosystems = [...config.matchAll(/package-ecosystem: (\S+)/g)].map((match) => match[1]);
+
+  it("covers every ecosystem the project uses", () => {
+    expect(ecosystems.sort()).toEqual(["cargo", "github-actions", "npm"]);
+  });
+
+  it("waits a week after a release before proposing it", () => {
+    // Security updates ignore the cooldown; version updates are held back so a compromised release can be pulled first.
+    expect([...config.matchAll(/cooldown:\n\s+default-days: 7\n/g)]).toHaveLength(ecosystems.length);
+  });
+});
+
 describe("license metadata", () => {
   const workspaceLicense = read("Cargo.toml").match(/\[workspace\.package\][\s\S]*?^license\s*=\s*"([^"]+)"/m)?.[1];
 
