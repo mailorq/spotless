@@ -34,9 +34,15 @@ describe("TrackList", () => {
     useLibraryStore.setState({ status: "loading", tracks: [], byId: new Map() });
     const { rerender } = render(<TrackList />);
     expect(screen.getByText("Loading the library…")).toBeInTheDocument();
-    useLibraryStore.setState({ status: "unavailable" });
+    useLibraryStore.setState({ status: "unavailable", problem: "other" });
     rerender(<TrackList />);
     expect(screen.getByRole("alert")).toHaveTextContent("The library could not be opened.");
+    useLibraryStore.setState({ problem: "locked" });
+    rerender(<TrackList />);
+    expect(screen.getByRole("alert")).toHaveTextContent("open in another Spotless window");
+    useLibraryStore.setState({ problem: "tooNew" });
+    rerender(<TrackList />);
+    expect(screen.getByRole("alert")).toHaveTextContent("newer version of Spotless");
     withTracks([]);
     rerender(<TrackList />);
     expect(screen.getByRole("heading", { name: "Your library is empty" })).toBeInTheDocument();

@@ -44,6 +44,8 @@ describe("player commands", () => {
 
   it("only accepts known error codes", () => {
     expect(commandError("invalidInput")).toBe("invalidInput");
+    expect(commandError("libraryLocked")).toBe("libraryLocked");
+    expect(commandError("libraryTooNew")).toBe("libraryTooNew");
     expect(commandError("<script>")).toBe("playerUnavailable");
     expect(commandError(undefined)).toBe("playerUnavailable");
   });

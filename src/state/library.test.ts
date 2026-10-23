@@ -33,6 +33,19 @@ describe("library store", () => {
     tracksMock.mockRejectedValue("libraryUnavailable");
     await useLibraryStore.getState().load();
     expect(useLibraryStore.getState().status).toBe("unavailable");
+    expect(useLibraryStore.getState().problem).toBe("other");
     expect(useLibraryStore.getState().tracks).toEqual([]);
+  });
+
+  it("tells a library held by another window from one written by a newer version", async () => {
+    tracksMock.mockRejectedValue("libraryLocked");
+    await useLibraryStore.getState().load();
+    expect(useLibraryStore.getState().problem).toBe("locked");
+    tracksMock.mockRejectedValue("libraryTooNew");
+    await useLibraryStore.getState().load();
+    expect(useLibraryStore.getState().problem).toBe("tooNew");
+    tracksMock.mockResolvedValue([track]);
+    await useLibraryStore.getState().load();
+    expect(useLibraryStore.getState().problem).toBeNull();
   });
 });

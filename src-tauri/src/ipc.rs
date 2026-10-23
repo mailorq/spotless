@@ -16,6 +16,10 @@ pub enum CommandError {
     InvalidInput,
     PlayerUnavailable,
     LibraryUnavailable,
+    /// Another process holds the library open.
+    LibraryLocked,
+    /// A newer version of the application wrote the library.
+    LibraryTooNew,
     StorageFailed,
 }
 
@@ -261,10 +265,13 @@ mod tests {
                 "error": "fileMissing",
             })
         );
-        assert_eq!(
-            serde_json::to_value(CommandError::LibraryUnavailable).unwrap(),
-            "libraryUnavailable"
-        );
+        for (error, code) in [
+            (CommandError::LibraryUnavailable, "libraryUnavailable"),
+            (CommandError::LibraryLocked, "libraryLocked"),
+            (CommandError::LibraryTooNew, "libraryTooNew"),
+        ] {
+            assert_eq!(serde_json::to_value(error).unwrap(), code);
+        }
         let repeat: Repeat = serde_json::from_str("\"one\"").unwrap();
         assert_eq!(RepeatMode::from(repeat), RepeatMode::One);
         assert!(serde_json::from_str::<Repeat>("\"forever\"").is_err());

@@ -6,7 +6,13 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 export type Status = "stopped" | "playing" | "paused";
 export type Repeat = "off" | "one" | "all";
 export type PlayerError = "fileMissing" | "unsupportedFormat" | "decodeFailed" | "deviceUnavailable";
-export type CommandError = "invalidInput" | "playerUnavailable" | "libraryUnavailable" | "storageFailed";
+export type CommandError =
+  | "invalidInput"
+  | "playerUnavailable"
+  | "libraryUnavailable"
+  | "libraryLocked"
+  | "libraryTooNew"
+  | "storageFailed";
 
 export interface Entry {
   entryId: number;
@@ -57,6 +63,8 @@ const COMMAND_ERRORS: readonly CommandError[] = [
   "invalidInput",
   "playerUnavailable",
   "libraryUnavailable",
+  "libraryLocked",
+  "libraryTooNew",
   "storageFailed",
 ];
 

@@ -14,7 +14,7 @@ use tauri::webview::{PermissionResponse, WebviewWindowBuilder};
 use tauri::{AppHandle, Emitter, Manager, Url};
 
 use crate::commands::AppState;
-use crate::ipc::Snapshot;
+use crate::ipc::{CommandError, Snapshot};
 use crate::media_keys::MediaKeys;
 
 const DEV_SERVER_PORT: u16 = 1420;
@@ -49,6 +49,15 @@ fn open_library(root: &Path) -> Result<Library, StorageError> {
     match Library::open(root) {
         Err(StorageError::NotALibrary) => Library::create(root),
         result => result,
+    }
+}
+
+/// The code the webview shows for a library that could not be opened.
+fn open_failure(error: &StorageError) -> CommandError {
+    match error {
+        StorageError::LibraryLocked => CommandError::LibraryLocked,
+        StorageError::SchemaTooNew { .. } => CommandError::LibraryTooNew,
+        _ => CommandError::LibraryUnavailable,
     }
 }
 
@@ -139,23 +148,26 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     create_main_window(app)?;
     let library = match app.path().app_data_dir() {
         Ok(dir) => open_library(&dir.join("library"))
-            .inspect_err(|error| eprintln!("the library could not be opened: {error}"))
-            .ok()
-            .map(Arc::new),
+            .map(Arc::new)
+            .map_err(|error| {
+                eprintln!("the library could not be opened: {error}");
+                open_failure(&error)
+            }),
         Err(error) => {
             eprintln!("the application data folder is unknown: {error}");
-            None
+            Err(CommandError::LibraryUnavailable)
         }
     };
+    let opened = library.as_ref().ok().cloned();
     let snapshot = Arc::new(Mutex::new(Snapshot::default()));
     let media_keys = MediaKeys::create(app.handle());
     let player = Player::start(
-        resolver(library.clone()),
+        resolver(opened.clone()),
         event_forwarder(
             app.handle().clone(),
             Arc::clone(&snapshot),
             media_keys,
-            library.clone(),
+            opened,
         ),
     )
     .inspect_err(|error| eprintln!("the player could not be started: {error}"))
@@ -250,7 +262,7 @@ mod tests {
         let player = Player::start(Box::new(|_| None), Box::new(|_| {})).unwrap();
         let state = AppState::new(
             Some(player),
-            Some(Arc::clone(&library)),
+            Ok(Arc::clone(&library)),
             Arc::new(Mutex::new(Snapshot::default())),
         );
         assert_eq!(state.send(spotless_audio::Command::Pause), Ok(()));
@@ -261,6 +273,25 @@ mod tests {
             Err(crate::ipc::CommandError::PlayerUnavailable)
         );
         state.shutdown();
+    }
+
+    #[test]
+    fn the_reason_a_library_did_not_open_has_its_own_code() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("library");
+        let _held = Library::create(&root).unwrap();
+        let locked = open_library(&root).err().unwrap();
+        assert_eq!(open_failure(&locked), CommandError::LibraryLocked);
+
+        let too_new = StorageError::SchemaTooNew {
+            found: 99,
+            supported: 1,
+        };
+        assert_eq!(open_failure(&too_new), CommandError::LibraryTooNew);
+        assert_eq!(
+            open_failure(&StorageError::DatabaseCorrupt),
+            CommandError::LibraryUnavailable
+        );
     }
 
     #[test]

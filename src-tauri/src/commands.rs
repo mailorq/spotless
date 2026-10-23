@@ -15,14 +15,15 @@ const PLAYER_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
 
 pub struct AppState {
     player: Mutex<Option<Player>>,
-    pub library: Option<Arc<Library>>,
+    /// The reason is the code the webview shows when the library could not be opened.
+    pub library: Result<Arc<Library>, CommandError>,
     pub snapshot: Arc<Mutex<Snapshot>>,
 }
 
 impl AppState {
     pub fn new(
         player: Option<Player>,
-        library: Option<Arc<Library>>,
+        library: Result<Arc<Library>, CommandError>,
         snapshot: Arc<Mutex<Snapshot>>,
     ) -> Self {
         Self {
@@ -60,7 +61,7 @@ impl AppState {
         {
             eprintln!("the player did not stop in time");
         }
-        if let Some(library) = &self.library
+        if let Ok(library) = &self.library
             && let Err(error) = library.checkpoint()
         {
             eprintln!("the library could not be checkpointed: {error}");
@@ -186,10 +187,7 @@ pub fn library_tracks(
     offset: u32,
 ) -> Result<Vec<TrackSummary>, CommandError> {
     let limit = ipc::page(limit)?;
-    let library = state
-        .library
-        .as_ref()
-        .ok_or(CommandError::LibraryUnavailable)?;
+    let library = state.library.as_ref().map_err(|error| *error)?;
     let tracks = library
         .tracks(limit, offset)
         .map_err(|_| CommandError::StorageFailed)?;
