@@ -540,6 +540,13 @@ impl Library {
             .read_without_transaction(|connection| db::backup_to(connection, destination))
     }
 
+    /// Merges the write-ahead log into `library.db` and truncates it, so the file alone holds
+    /// every committed change. Dropping the library does the same; a process that exits without
+    /// running destructors has to call this.
+    pub fn checkpoint(&self) -> Result<()> {
+        self.store.checkpoint()
+    }
+
     /// Runs `PRAGMA quick_check`; `true` means the database file is structurally sound.
     pub fn quick_check(&self) -> Result<bool> {
         self.store.read(|connection| {

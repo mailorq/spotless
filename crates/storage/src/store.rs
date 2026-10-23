@@ -67,6 +67,19 @@ impl Store {
         Ok(value)
     }
 
+    /// Merges the write-ahead log into the database file and truncates it. Fails when a reader
+    /// holds a snapshot that the merge cannot pass.
+    pub(crate) fn checkpoint(&self) -> Result<()> {
+        let connection = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
+        let busy: i64 =
+            connection.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))?;
+        if busy == 0 {
+            Ok(())
+        } else {
+            Err(StorageError::Pragma("wal_checkpoint"))
+        }
+    }
+
     /// Runs read-only work inside a snapshot transaction, so multi-statement reads are
     /// consistent.
     pub(crate) fn read<T>(&self, operation: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
