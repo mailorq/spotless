@@ -357,6 +357,7 @@ impl Engine {
                 }
                 Effect::Unload => {
                     self.session = None;
+                    self.released = None;
                     self.release_output();
                     None
                 }
@@ -885,6 +886,23 @@ mod tests {
                 "went back a track"
             );
         }
+    }
+
+    #[test]
+    fn stopping_after_a_long_pause_leaves_no_duration_behind() {
+        let id = TrackId::generate();
+        let harness = Harness::new(&[(id, Some(5_000))], true);
+        harness.play(&[id], 0);
+        harness.wait_for_state(playing(id));
+        harness.player.send(Command::Pause);
+        harness.wait_for_state(|state| state.status == PlaybackStatus::Paused);
+        thread::sleep(IDLE_RELEASE * 3);
+        harness.player.send(Command::Stop);
+        let states = harness.wait_for_state(|state| state.status == PlaybackStatus::Stopped);
+        assert_eq!(states.last().unwrap().duration, None);
+        harness.player.send(Command::Clear);
+        let states = harness.wait_for_state(|state| state.current.is_none());
+        assert_eq!(states.last().unwrap().duration, None);
     }
 
     #[test]
