@@ -65,7 +65,7 @@ The development server (`npm run tauri dev`) is served by Vite without a Content
 
 ## Releases
 
-Builds attached to GitHub releases are development builds and are not code-signed. Windows SmartScreen and macOS Gatekeeper warn about unsigned software. Each release lists SHA-256 sums in `SHA256SUMS.txt`; verify downloads against them.
+Builds attached to GitHub releases are development builds and are not code-signed. Windows SmartScreen and macOS Gatekeeper warn about unsigned software. Each release lists SHA-256 sums in `SHA256SUMS.txt`. They detect damaged downloads; they are not a signature and do not prove who built the files. Packages are built by a job without write access to the repository and attached to the draft by a separate job.
 
 ## License
 
