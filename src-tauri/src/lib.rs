@@ -105,6 +105,11 @@ fn event_forwarder(
                     duration_ms: duration.map(ipc::millis),
                 };
                 latest.position = Some(position);
+                // The media key handler reads the snapshot too, as for the state event.
+                drop(latest);
+                if let Some(media_keys) = &media_keys {
+                    media_keys.sync_position(Duration::from_millis(position.position_ms));
+                }
                 app.emit("player://position", position)
             }
         };

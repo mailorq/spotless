@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Media keys and the system media overlay (decision 0010). Windows only for now; elsewhere
 //! playback works without them.
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use spotless_audio::Command;
 
@@ -31,6 +31,31 @@ fn command_for(event: &souvlaki_types::Event, position: Duration) -> Option<Comm
     })
 }
 
+/// A position the system overlay was last told, and when.
+#[derive(Clone, Copy)]
+#[cfg_attr(not(windows), allow(dead_code))]
+struct Reported {
+    position: Duration,
+    at: Instant,
+}
+
+/// The overlay extrapolates a playing track by itself, so it only needs a new position when
+/// the real one left the extrapolation: after a seek, a repeat or a restart.
+const RESYNC_DRIFT: Duration = Duration::from_millis(1_500);
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn drifted(reported: Option<Reported>, playing: bool, position: Duration, now: Instant) -> bool {
+    let Some(reported) = reported else {
+        return true;
+    };
+    let expected = if playing {
+        reported.position + now.saturating_duration_since(reported.at)
+    } else {
+        reported.position
+    };
+    position.abs_diff(expected) > RESYNC_DRIFT
+}
+
 /// The subset of souvlaki's event type that the mapping needs, so it can be tested on every
 /// platform.
 mod souvlaki_types {
@@ -58,7 +83,7 @@ mod souvlaki_types {
 #[cfg(windows)]
 mod platform {
     use std::sync::{Mutex, PoisonError};
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use souvlaki::{
         MediaControlEvent, MediaControls, MediaMetadata, MediaPlayback, MediaPosition,
@@ -78,6 +103,8 @@ mod platform {
     struct Controls {
         inner: MediaControls,
         shown: Option<(String, Option<u64>)>,
+        status: Status,
+        reported: Option<super::Reported>,
     }
 
     fn convert(event: MediaControlEvent) -> Event {
@@ -130,7 +157,12 @@ mod platform {
             };
             match attach() {
                 Ok(inner) => Some(Self {
-                    controls: Mutex::new(Controls { inner, shown: None }),
+                    controls: Mutex::new(Controls {
+                        inner,
+                        shown: None,
+                        status: Status::Stopped,
+                        reported: None,
+                    }),
                 }),
                 Err(error) => {
                     eprintln!("media keys are unavailable: {error}");
@@ -180,6 +212,32 @@ mod platform {
                 Status::Stopped => MediaPlayback::Stopped,
             };
             let _ = controls.inner.set_playback(playback);
+            controls.status = state.status;
+            controls.reported = Some(super::Reported {
+                position,
+                at: Instant::now(),
+            });
+        }
+
+        /// Tells the overlay a new position when the real one no longer matches what the
+        /// overlay shows by itself.
+        pub fn sync_position(&self, position: Duration) {
+            let mut controls = self.controls.lock().unwrap_or_else(PoisonError::into_inner);
+            let status = controls.status;
+            if status == Status::Stopped {
+                return;
+            }
+            let now = Instant::now();
+            if !super::drifted(controls.reported, status == Status::Playing, position, now) {
+                return;
+            }
+            let progress = Some(MediaPosition(position));
+            let playback = match status {
+                Status::Playing => MediaPlayback::Playing { progress },
+                _ => MediaPlayback::Paused { progress },
+            };
+            let _ = controls.inner.set_playback(playback);
+            controls.reported = Some(super::Reported { position, at: now });
         }
     }
 }
@@ -202,6 +260,8 @@ mod platform {
 
         pub fn update(&self, _state: &ipc::State, _position: Duration, _library: Option<&Library>) {
         }
+
+        pub fn sync_position(&self, _position: Duration) {}
     }
 }
 
@@ -211,6 +271,37 @@ pub use platform::MediaKeys;
 mod tests {
     use super::souvlaki_types::{Direction, Event};
     use super::*;
+
+    #[test]
+    fn the_overlay_is_resynced_only_when_the_position_left_its_extrapolation() {
+        let start = Instant::now();
+        let reported = Some(Reported {
+            position: Duration::from_secs(30),
+            at: start,
+        });
+        let after = |seconds| start + Duration::from_secs(seconds);
+        // Never told yet.
+        assert!(drifted(None, true, Duration::ZERO, start));
+        // A playing track that advanced as expected, with a tick of jitter.
+        assert!(!drifted(
+            reported,
+            true,
+            Duration::from_millis(40_100),
+            after(10)
+        ));
+        // A seek back, a seek forward and a restart of the same track.
+        assert!(drifted(reported, true, Duration::from_secs(5), after(10)));
+        assert!(drifted(reported, true, Duration::from_secs(120), after(10)));
+        assert!(drifted(reported, true, Duration::ZERO, after(10)));
+        // A paused track does not advance.
+        assert!(!drifted(
+            reported,
+            false,
+            Duration::from_secs(30),
+            after(60)
+        ));
+        assert!(drifted(reported, false, Duration::from_secs(90), after(60)));
+    }
 
     #[test]
     fn media_keys_map_to_player_commands() {
