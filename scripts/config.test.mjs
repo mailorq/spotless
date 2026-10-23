@@ -59,6 +59,17 @@ describe("Tauri security configuration", () => {
     expect(tauriConfig.app.windows.some((window) => window.url !== undefined)).toBe(false);
   });
 
+  it("creates the main window in code and closes the web view capabilities outside the ACL", () => {
+    const [window] = tauriConfig.app.windows;
+    // The window is built in src-tauri/src/lib.rs, where permission prompts and downloads are denied.
+    expect(window.create).toBe(false);
+    expect(window.dragDropEnabled).toBe(false);
+    expect(window.zoomHotkeysEnabled).toBe(true);
+    const source = read("src-tauri/src/lib.rs");
+    expect(source).toMatch(/on_permission_request\(\|_, _\| PermissionResponse::Deny\)/);
+    expect(source).toMatch(/on_download\(\|_, _\| false\)/);
+  });
+
   it("grants only the reviewed permissions to the main window from one capability file", () => {
     expect(readdirSync(resolve(process.cwd(), "src-tauri/capabilities"))).toEqual(["default.json"]);
     expect(capability.windows).toEqual(["main"]);
@@ -67,6 +78,7 @@ describe("Tauri security configuration", () => {
     expect(capability.permissions).toEqual([
       "core:event:allow-listen",
       "core:event:allow-unlisten",
+      "core:webview:allow-set-webview-zoom",
       ...manifestCommands.map((command) => `allow-${command.replaceAll("_", "-")}`),
     ]);
   });

@@ -10,6 +10,7 @@ use std::time::Duration;
 use spotless_audio::{Event, OnEvent, Player, ResolveTrack};
 use spotless_storage::{Library, StorageError};
 use tauri::plugin::{Builder as PluginBuilder, TauriPlugin};
+use tauri::webview::{PermissionResponse, WebviewWindowBuilder};
 use tauri::{AppHandle, Emitter, Manager, Url};
 
 use crate::commands::AppState;
@@ -116,7 +117,26 @@ fn event_forwarder(
     })
 }
 
+/// Creates the main window from its configuration with the web view's own capabilities
+/// closed: a compromised page gets no permission prompt (microphone, camera, location), no
+/// file download and, through the configuration, no file paths from drag and drop.
+fn create_main_window(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    let config = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|window| window.label == "main")
+        .ok_or("the main window is not configured")?;
+    WebviewWindowBuilder::from_config(app.handle(), config)?
+        .on_permission_request(|_, _| PermissionResponse::Deny)
+        .on_download(|_, _| false)
+        .build()?;
+    Ok(())
+}
+
 fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    create_main_window(app)?;
     let library = match app.path().app_data_dir() {
         Ok(dir) => open_library(&dir.join("library"))
             .inspect_err(|error| eprintln!("the library could not be opened: {error}"))
