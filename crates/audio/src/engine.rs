@@ -550,10 +550,20 @@ impl Engine {
         if position == self.last_position {
             return;
         }
+        let had_position = self.last_position.is_some();
         self.last_position = position;
-        if let Some(position) = position {
-            let duration = self.duration();
-            (self.on_event)(Event::Position { position, duration });
+        match position {
+            Some(position) => {
+                let duration = self.duration();
+                (self.on_event)(Event::Position { position, duration });
+            }
+            // Consumers keep the last position until told otherwise: when the track is
+            // unloaded they get a zero position without a duration.
+            None if had_position => (self.on_event)(Event::Position {
+                position: Duration::ZERO,
+                duration: None,
+            }),
+            None => {}
         }
     }
 }
@@ -886,6 +896,48 @@ mod tests {
                 "went back a track"
             );
         }
+    }
+
+    fn is_position_reset(event: &Event) -> bool {
+        matches!(event, Event::Position { position, duration: None } if position.is_zero())
+    }
+
+    #[test]
+    fn stopping_resets_the_reported_position() {
+        let id = TrackId::generate();
+        let harness = Harness::new(&[(id, Some(5_000))], true);
+        harness.play(&[id], 0);
+        harness.wait_for("a position while playing", |event| {
+            matches!(
+                event,
+                Event::Position {
+                    duration: Some(_),
+                    ..
+                }
+            )
+        });
+        harness.player.send(Command::Stop);
+        harness.wait_for("the reset position after stop", is_position_reset);
+    }
+
+    #[test]
+    fn the_end_of_the_queue_resets_the_reported_position() {
+        let id = TrackId::generate();
+        let harness = Harness::new(&[(id, Some(1_500))], true);
+        harness.play(&[id], 0);
+        harness.wait_for("a position while playing", |event| {
+            matches!(
+                event,
+                Event::Position {
+                    duration: Some(_),
+                    ..
+                }
+            )
+        });
+        harness.wait_for(
+            "the reset position at the end of the queue",
+            is_position_reset,
+        );
     }
 
     #[test]
