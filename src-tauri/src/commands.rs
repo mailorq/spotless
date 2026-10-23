@@ -10,15 +10,31 @@ use tauri::State;
 
 use crate::ipc::{self, CommandError, Repeat, Snapshot, TrackSummary};
 
+/// How long the exit waits for the engine thread before it gives up on it.
+const PLAYER_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
+
 pub struct AppState {
-    pub player: Option<Player>,
+    player: Mutex<Option<Player>>,
     pub library: Option<Arc<Library>>,
     pub snapshot: Arc<Mutex<Snapshot>>,
 }
 
 impl AppState {
+    pub fn new(
+        player: Option<Player>,
+        library: Option<Arc<Library>>,
+        snapshot: Arc<Mutex<Snapshot>>,
+    ) -> Self {
+        Self {
+            player: Mutex::new(player),
+            library,
+            snapshot,
+        }
+    }
+
     pub(crate) fn send(&self, command: Command) -> Result<(), CommandError> {
-        match &self.player {
+        let player = self.player.lock().unwrap_or_else(PoisonError::into_inner);
+        match player.as_ref() {
             Some(player) if player.send(command) => Ok(()),
             _ => Err(CommandError::PlayerUnavailable),
         }
@@ -28,6 +44,27 @@ impl AppState {
     pub(crate) fn position(&self) -> Duration {
         let snapshot = self.snapshot.lock().unwrap_or_else(PoisonError::into_inner);
         Duration::from_millis(snapshot.position.map_or(0, |position| position.position_ms))
+    }
+
+    /// Stops playback and writes the library's write-ahead log into its database file. The
+    /// event loop ends the process without running destructors, so the managed state is never
+    /// dropped and this has to run from the exit event.
+    pub(crate) fn shutdown(&self) {
+        let player = self
+            .player
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(mut player) = player
+            && !player.shutdown(PLAYER_SHUTDOWN_TIMEOUT)
+        {
+            eprintln!("the player did not stop in time");
+        }
+        if let Some(library) = &self.library
+            && let Err(error) = library.checkpoint()
+        {
+            eprintln!("the library could not be checkpointed: {error}");
+        }
     }
 }
 

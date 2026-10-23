@@ -135,16 +135,12 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     )
     .inspect_err(|error| eprintln!("the player could not be started: {error}"))
     .ok();
-    app.manage(AppState {
-        player,
-        library,
-        snapshot,
-    });
+    app.manage(AppState::new(player, library, snapshot));
     Ok(())
 }
 
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(navigation_guard())
         .setup(setup)
         .invoke_handler(tauri::generate_handler![
@@ -167,8 +163,15 @@ pub fn run() {
             commands::player_clear,
             commands::library_tracks,
         ])
-        .run(tauri::generate_context!())
+        .build(tauri::generate_context!())
         .expect("failed to start the application");
+    app.run(|handle, event| {
+        if matches!(event, tauri::RunEvent::Exit)
+            && let Some(state) = handle.try_state::<AppState>()
+        {
+            state.shutdown();
+        }
+    });
 }
 
 #[cfg(test)]
@@ -207,6 +210,32 @@ mod tests {
             assert!(!allowed("blob:http://tauri.localhost/1", dev));
             assert!(!allowed("javascript:alert(1)", dev));
         }
+    }
+
+    #[test]
+    fn shutdown_writes_the_log_into_the_database_and_stops_the_player() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("library");
+        let library = Arc::new(Library::create(&root).unwrap());
+        library.create_playlist("Mix").unwrap();
+        let wal =
+            || std::fs::metadata(root.join("library.db-wal")).map_or(0, |metadata| metadata.len());
+        assert!(wal() > 0, "the commit is still in the log");
+
+        let player = Player::start(Box::new(|_| None), Box::new(|_| {})).unwrap();
+        let state = AppState::new(
+            Some(player),
+            Some(Arc::clone(&library)),
+            Arc::new(Mutex::new(Snapshot::default())),
+        );
+        assert_eq!(state.send(spotless_audio::Command::Pause), Ok(()));
+        state.shutdown();
+        assert_eq!(wal(), 0);
+        assert_eq!(
+            state.send(spotless_audio::Command::Pause),
+            Err(crate::ipc::CommandError::PlayerUnavailable)
+        );
+        state.shutdown();
     }
 
     #[test]

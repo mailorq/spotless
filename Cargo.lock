@@ -3602,6 +3602,7 @@ dependencies = [
  "spotless-storage",
  "tauri",
  "tauri-build",
+ "tempfile",
 ]
 
 [[package]]
