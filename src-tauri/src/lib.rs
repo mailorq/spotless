@@ -44,7 +44,9 @@ fn navigation_guard<R: tauri::Runtime>() -> TauriPlugin<R> {
         .build()
 }
 
-/// Opens the library in the application data folder, creating it on first start.
+/// Opens the library in the local application data folder, creating it on first start. The
+/// roaming folder is not used: a roaming profile would copy the media files and the database
+/// between machines.
 fn open_library(root: &Path) -> Result<Library, StorageError> {
     match Library::open(root) {
         Err(StorageError::NotALibrary) => Library::create(root),
@@ -146,7 +148,7 @@ fn create_main_window(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>
 
 fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     create_main_window(app)?;
-    let library = match app.path().app_data_dir() {
+    let library = match app.path().app_local_data_dir() {
         Ok(dir) => open_library(&dir.join("library"))
             .map(Arc::new)
             .map_err(|error| {
@@ -154,7 +156,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
                 open_failure(&error)
             }),
         Err(error) => {
-            eprintln!("the application data folder is unknown: {error}");
+            eprintln!("the local application data folder is unknown: {error}");
             Err(CommandError::LibraryUnavailable)
         }
     };

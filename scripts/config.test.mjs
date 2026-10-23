@@ -70,6 +70,12 @@ describe("Tauri security configuration", () => {
     expect(source).toMatch(/on_download\(\|_, _\| false\)/);
   });
 
+  it("keeps the library out of the roaming profile", () => {
+    const source = read("src-tauri/src/lib.rs");
+    expect(source).toMatch(/app\.path\(\)\.app_local_data_dir\(\)/);
+    expect(source).not.toMatch(/app_data_dir\(\)/);
+  });
+
   it("grants only the reviewed permissions to the main window from one capability file", () => {
     expect(readdirSync(resolve(process.cwd(), "src-tauri/capabilities"))).toEqual(["default.json"]);
     expect(capability.windows).toEqual(["main"]);
