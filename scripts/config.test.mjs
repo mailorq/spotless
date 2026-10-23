@@ -131,6 +131,16 @@ describe("CI workflow", () => {
     expect(jobs.package).toMatch(/run: npm run tauri build/);
   });
 
+  it("writes the notice before it builds with the release configuration", () => {
+    for (const name of ["checks", "package"]) {
+      const body = jobs[name];
+      const notice = body.search(/third-party-licenses\.mjs|npm run notice/);
+      const build = body.search(/tauri build[^\n]*--config src-tauri\/tauri\.release\.conf\.json/);
+      expect(notice, name).toBeGreaterThan(-1);
+      expect(build, name).toBeGreaterThan(notice);
+    }
+  });
+
   it("never writes to a release from a job that checks out and builds", () => {
     for (const name of ["checks", "deny", "package"]) {
       expect(jobs[name], name).not.toMatch(/GH_TOKEN|GITHUB_TOKEN/);
@@ -150,5 +160,15 @@ describe("license metadata", () => {
   it("ships the license and the disclaimer with the bundle", () => {
     expect(tauriConfig.bundle.licenseFile).toBe("../LICENSE");
     expect(tauriConfig.bundle.resources).toEqual({ "../LICENSE": "LICENSE", "../DISCLAIMER.md": "DISCLAIMER.md" });
+  });
+
+  it("adds the generated third-party notice only through the release configuration", () => {
+    // A resource that does not exist fails every cargo build, and the notice is generated, not committed.
+    expect(read(".gitignore")).toMatch(/^\/THIRD_PARTY_LICENSES$/m);
+    expect(JSON.parse(read("src-tauri/tauri.release.conf.json"))).toEqual({
+      bundle: { resources: { "../THIRD_PARTY_LICENSES": "THIRD_PARTY_LICENSES" } },
+    });
+    expect(packageJson.scripts.package).toBe("npm run notice && tauri build --config src-tauri/tauri.release.conf.json");
+    expect(packageJson.scripts.notice).toBe("node scripts/third-party-licenses.mjs");
   });
 });

@@ -43,6 +43,8 @@ Production binary (use the Tauri CLI; a plain `cargo build --release` produces a
 npm run tauri build -- --no-bundle -- --locked
 ```
 
+Installers carry a notice with the license texts of the bundled Rust crates and npm packages, written by `scripts/third-party-licenses.mjs` for the target being built. `npm run package` writes it and builds the installers with `src-tauri/tauri.release.conf.json`, which adds the file to the bundle; the base configuration does not list it, because a listed file that does not exist stops every cargo build.
+
 Checks run in CI on pushes to `main`, `dev`, `feature/*`, `fix/*` and `hotfix/*` and on all pull requests:
 
 ```bash
@@ -52,6 +54,7 @@ npm run typecheck
 npm run lint
 npm test
 npm run licenses
+npm run notice
 npm run build
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
