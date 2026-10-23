@@ -15,6 +15,7 @@ Date verified: 2026-10-19 (doc.rust-lang.org, learn.microsoft.com, crates.io API
 
 - While a library is open the storage layer holds an exclusive lock: on Windows on a dedicated `library.lock` file opened without `FILE_SHARE_DELETE`, on Unix on the library directory itself. A second process (another instance, or a development build next to a release build) gets `LibraryLocked`. The database and pool files are never locked this way, because Windows locks are mandatory.
 - The single-instance plugin is not used. Data safety does not depend on it, and adding it requires ignoring three advisories. The library lock is the authoritative guard against a second instance; a plugin release built on zbus 6 can be adopted, registered before the other plugins.
+- A second window that finds the library locked starts without a library and the track list says that the library is open in another Spotless window (`libraryLocked`); a library written by a newer version is reported separately (`libraryTooNew`), and any other failure as `libraryUnavailable`.
 
 ## Sources
 

@@ -36,7 +36,7 @@ Date verified: 2026-10-19 (crates.io API, docs.rs, sqlite.org, the rusqlite repo
 - Playlist order is an integer `position` kept contiguous (0..n-1) by rewriting changed positions inside the same transaction. There is no unique constraint on `(playlist_id, position)` because SQLite checks it per row during a reorder. Item ids use `AUTOINCREMENT`, so a stale id can never address another entry. A property test compares randomly generated edit sequences with a vector model.
 - FTS5 is available in the bundled build (a test asserts it through `PRAGMA compile_options`); no full-text tables exist yet.
 - Restoring a database by copying a file is only safe while the library is closed and with `library.db-wal` and `library.db-shm` removed; otherwise a leftover WAL can replay over the restored file. The library API has no restore operation.
-- Libraries on network filesystems or in cloud-synchronized folders are not supported (WAL limitation, sync conflicts). The application does not detect such locations.
+- Libraries on network filesystems or in cloud-synchronized folders are not supported (WAL limitation, sync conflicts). The application does not detect such locations. It keeps its library in the local application data folder (`app_local_data_dir`), never the roaming one, which a roaming profile would copy between machines.
 
 ## License notes
 
