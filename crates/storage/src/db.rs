@@ -58,13 +58,23 @@ pub(crate) fn sqlite_path(path: &Path) -> PathBuf {
         }
         _ => return path.to_path_buf(),
     };
+    // The verbatim form switches the operating system's normalization off, so `..` is resolved
+    // here, the way `GetFullPathName` resolves it for the same path in std.
+    let mut parts = Vec::new();
     for component in components {
-        if let Component::Normal(part) = component {
-            verbatim.push(r"\");
-            verbatim.push(part);
+        match component {
+            Component::Normal(part) => parts.push(part),
+            Component::ParentDir => {
+                parts.pop();
+            }
+            _ => {}
         }
     }
-    if path.components().count() <= 2 {
+    for part in &parts {
+        verbatim.push(r"\");
+        verbatim.push(part);
+    }
+    if parts.is_empty() {
         verbatim.push(r"\");
     }
     PathBuf::from(verbatim)
@@ -437,6 +447,12 @@ mod tests {
                 r"\\?\UNC\server\share\lib\library.db",
             ),
             (r"\\?\C:\lib\library.db", r"\\?\C:\lib\library.db"),
+            (
+                r"C:\music\lib\..\other\library.db",
+                r"\\?\C:\music\other\library.db",
+            ),
+            (r"C:\music\.\library.db", r"\\?\C:\music\library.db"),
+            (r"C:\music\..", r"\\?\C:\"),
             (r"\\.\C:\lib\library.db", r"\\?\C:\lib\library.db"),
         ] {
             assert_eq!(

@@ -536,8 +536,10 @@ impl Library {
                 reason: "must be absolute",
             }));
         }
+        // The file is created through std and written by SQLite: both get one resolved path.
+        let destination = absolute(destination)?;
         self.store
-            .read_without_transaction(|connection| db::backup_to(connection, destination))
+            .read_without_transaction(|connection| db::backup_to(connection, &destination))
     }
 
     /// Merges the write-ahead log into `library.db` and truncates it, so the file alone holds
