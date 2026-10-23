@@ -99,6 +99,8 @@ pub(crate) enum Message {
 pub struct Player {
     sender: Sender<Message>,
     thread: Option<JoinHandle<()>>,
+    /// Signals that the engine thread has finished.
+    finished: Receiver<()>,
 }
 
 impl Player {
@@ -115,15 +117,35 @@ impl Player {
     ) -> io::Result<Self> {
         let (sender, receiver) = mpsc::channel();
         let engine_sender = sender.clone();
+        let (done, finished) = mpsc::channel();
         let thread = thread::Builder::new()
             .name("spotless-player".into())
             .spawn(move || {
                 Engine::new(resolve, on_event, open_output, engine_sender).run(&receiver);
+                let _ = done.send(());
             })?;
         Ok(Self {
             sender,
             thread: Some(thread),
+            finished,
         })
+    }
+
+    /// Stops playback with a short fade and waits for the engine thread for at most `timeout`.
+    /// Returns `false` when it did not finish in time; the thread is then left to the process
+    /// exit instead of blocking it.
+    pub fn shutdown(&mut self, timeout: Duration) -> bool {
+        let Some(thread) = self.thread.take() else {
+            return true;
+        };
+        let _ = self.sender.send(Message::Shutdown);
+        match self.finished.recv_timeout(timeout) {
+            Err(RecvTimeoutError::Timeout) => false,
+            Ok(()) | Err(RecvTimeoutError::Disconnected) => {
+                let _ = thread.join();
+                true
+            }
+        }
     }
 
     /// Queues a command. Returns `false` when the engine is no longer running.
@@ -228,7 +250,10 @@ impl Engine {
                 next_tick = Instant::now() + POSITION_INTERVAL;
             }
         }
-        self.session = None;
+        // A dropped session fades out over `RAMP`; the output closes only after the fade has played.
+        if self.session.take().is_some() {
+            thread::sleep(crate::source::RAMP * 2);
+        }
     }
 
     fn handle(&mut self, command: Command) {
@@ -907,6 +932,81 @@ mod tests {
             }
         }
         assert_eq!(harness.opened.load(Ordering::SeqCst), 2);
+    }
+
+    /// Reports when the source it plays has ended, which happens after the fade-out.
+    struct WatchedOutput {
+        ended: Arc<std::sync::atomic::AtomicBool>,
+    }
+
+    impl Output for WatchedOutput {
+        fn sample_rate(&self) -> NonZero<u32> {
+            NonZero::new(48_000).unwrap()
+        }
+
+        fn play(&self, mut source: PlaybackSource) {
+            let ended = Arc::clone(&self.ended);
+            thread::spawn(move || {
+                loop {
+                    for _ in 0..480 {
+                        if source.next().is_none() {
+                            ended.store(true, Ordering::SeqCst);
+                            return;
+                        }
+                    }
+                    thread::sleep(Duration::from_millis(1));
+                }
+            });
+        }
+    }
+
+    #[test]
+    fn shutdown_lets_the_fade_out_play_before_the_output_closes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("tone.wav");
+        write_wav(&path, 44_100, 2, 44_100 * 5, 440.0);
+        let id = TrackId::generate();
+        let resolve: ResolveTrack = Box::new(move |_| Some((path.clone(), AudioContainer::Wav)));
+        let (event_sender, events) = mpsc::channel();
+        let on_event: OnEvent = Box::new(move |event| {
+            let _ = event_sender.send(event);
+        });
+        let ended = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let watched = Arc::clone(&ended);
+        let open_output: OpenOutput = Box::new(move |_, _| {
+            Ok(Box::new(WatchedOutput {
+                ended: Arc::clone(&watched),
+            }))
+        });
+        let mut player = Player::with_output(resolve, on_event, open_output).unwrap();
+        player.send(Command::PlayTracks {
+            tracks: vec![id],
+            start: 0,
+        });
+        let deadline = Instant::now() + TIMEOUT;
+        loop {
+            assert!(Instant::now() < deadline, "playback did not start");
+            if matches!(events.recv_timeout(TIMEOUT), Ok(Event::State(state)) if state.status == PlaybackStatus::Playing)
+            {
+                break;
+            }
+        }
+        thread::sleep(Duration::from_millis(100));
+        assert!(!ended.load(Ordering::SeqCst), "the track is still playing");
+
+        assert!(player.shutdown(TIMEOUT));
+        assert!(
+            ended.load(Ordering::SeqCst),
+            "the output was closed before the fade-out reached it"
+        );
+        assert!(
+            player.shutdown(Duration::ZERO),
+            "a second shutdown has nothing to wait for"
+        );
+        assert!(
+            !player.send(Command::Pause),
+            "the engine no longer accepts commands"
+        );
     }
 
     #[test]
