@@ -778,6 +778,20 @@ mod windows {
     }
 
     #[test]
+    fn a_junction_in_place_of_the_quarantine_is_refused() {
+        let (dir, library) = create();
+        let outside = dir.path().join("elsewhere");
+        fs::create_dir(&outside).unwrap();
+        junction(&library.root().join("quarantine"), &outside);
+        let result = library.quarantine_dir();
+        fs::remove_dir(library.root().join("quarantine")).unwrap();
+        assert!(
+            matches!(result, Err(StorageError::UnsafeDirectory(_))),
+            "{result:?}"
+        );
+    }
+
+    #[test]
     fn a_file_held_open_by_another_program_does_not_fail_the_deletion() {
         let (_dir, library) = create();
         let id = import(&library, b"held", "Held");
@@ -822,6 +836,22 @@ mod windows {
         let library = Library::open(&root).unwrap();
         assert_eq!(library.track(id).unwrap().unwrap().title, "Deep");
     }
+}
+
+#[test]
+fn the_quarantine_is_a_directory_inside_the_library() {
+    let (_dir, library) = create();
+    let quarantine = library.quarantine_dir().unwrap();
+    assert_eq!(quarantine, library.root().join("quarantine"));
+    assert!(quarantine.is_dir());
+    assert_eq!(library.quarantine_dir().unwrap(), quarantine);
+
+    fs::remove_dir(&quarantine).unwrap();
+    fs::write(&quarantine, b"not a directory").unwrap();
+    assert!(matches!(
+        library.quarantine_dir(),
+        Err(StorageError::UnsafeDirectory(_))
+    ));
 }
 
 #[test]
