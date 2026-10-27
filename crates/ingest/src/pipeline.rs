@@ -9,8 +9,9 @@ use std::time::Duration;
 use spotless_core::{AudioCheck, AudioCheckError, AudioContainer, AudioProperties};
 use spotless_sidecar::{Cancel, RunLimits, Toolset, run};
 
-use crate::detect::{SourceFormat, detect, mp3_audio_end};
+use crate::detect::{SourceFormat, detect};
 use crate::error::{IngestError, Rejection, io_error};
+use crate::mp3::keep_frames_only;
 use crate::policy::{Limits, Plan, StorageMode, lossless, plan, source_format};
 use crate::probe::{file_url, input_args, probe, run_error};
 use crate::quarantine::{JobDir, Quarantine};
@@ -127,7 +128,13 @@ impl Ingest {
             return Err(Rejection::Unreadable.into());
         }
         if plan.output == AudioContainer::Mp3 && !plan.transcode {
-            cut_after_last_frame(&output)?;
+            keep_frames_only(&output, cancel).map_err(|error| {
+                if error.kind() == io::ErrorKind::Interrupted {
+                    IngestError::Cancelled
+                } else {
+                    io_error(&output)(error)
+                }
+            })?;
         }
         let written = probe(
             &self.tools.ffprobe,
@@ -172,6 +179,16 @@ impl Ingest {
         if detected.exact_length
             && let Some(declared) = plan.declared
             && decoded.duration + TRUNCATION_TOLERANCE < declared
+        {
+            return Err(Rejection::Truncated.into());
+        }
+        // The result must not claim more than it holds, whatever the source stated.
+        if written
+            .streams
+            .first()
+            .and_then(|stream| stream.duration)
+            .or(written.duration)
+            .is_some_and(|recorded| recorded > decoded.duration + TRUNCATION_TOLERANCE)
         {
             return Err(Rejection::Truncated.into());
         }
@@ -328,20 +345,6 @@ fn codec_args(plan: &Plan) -> Vec<String> {
         args.extend(["-ar".into(), "48000".into()]);
     }
     args
-}
-
-fn cut_after_last_frame(path: &Path) -> Result<(), IngestError> {
-    let mut file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(path)
-        .map_err(io_error(path))?;
-    let end = mp3_audio_end(&mut file).map_err(io_error(path))?;
-    let len = file.metadata().map_err(io_error(path))?.len();
-    if end < len {
-        file.set_len(end).map_err(io_error(path))?;
-    }
-    Ok(())
 }
 
 fn muxer(container: AudioContainer) -> &'static str {

@@ -124,26 +124,117 @@ fn data_appended_after_the_audio_is_cut_away() {
     }
 }
 
+/// Byte offsets of the audio packets of `path`, as ffprobe reads them.
+fn packet_offsets(setup: &Setup, path: &Path) -> Vec<usize> {
+    setup
+        .probe_entry(path, "packet=pos")
+        .lines()
+        .filter_map(|line| line.trim().parse().ok())
+        .collect()
+}
+
+fn assert_close(actual: std::time::Duration, seconds: f64) {
+    let difference = (actual.as_secs_f64() - seconds).abs();
+    assert!(difference < 0.2, "{actual:?} is not about {seconds} s");
+}
+
 #[test]
-fn data_between_mp3_frames_does_not_reach_the_result() {
+fn data_between_mp3_frames_is_dropped_and_the_audio_kept() {
     let Some(setup) = setup() else { return };
-    let mp3 = setup.tone(
+    let source = setup.tone(
         "tone.mp3",
-        3,
+        6,
         &["-c:a", "libmp3lame", "-id3v2_version", "0"],
     );
-    let mp3 = fs::read(mp3).unwrap();
-    let middle = mp3.len() / 2;
-    let mut spliced = mp3[..middle].to_vec();
+    let mp3 = fs::read(&source).unwrap();
+    let boundary = packet_offsets(&setup, &source)[100];
+    let mut spliced = mp3[..boundary].to_vec();
     spliced.extend(b"<html><script>alert('INSERTED-MARKER')</script></html>");
-    spliced.extend(&mp3[middle..]);
+    spliced.extend(&mp3[boundary..]);
     let path = setup.path("spliced.mp3");
     fs::write(&path, spliced).unwrap();
-    if let Ok(ingested) = ingest(&setup, &path) {
-        let stored = fs::read(ingested.path()).unwrap();
-        assert!(!contains(&stored, b"INSERTED-MARKER"));
+    let ingested = ingest(&setup, &path).unwrap();
+    assert!(!contains(
+        &fs::read(ingested.path()).unwrap(),
+        b"INSERTED-MARKER"
+    ));
+    assert_close(ingested.duration, 6.0);
+}
+
+#[test]
+fn a_damaged_frame_header_costs_that_frame_and_not_the_rest() {
+    let Some(setup) = setup() else { return };
+    for (name, args) in [
+        (
+            "plain.mp3",
+            &[
+                "-c:a",
+                "libmp3lame",
+                "-b:a",
+                "128k",
+                "-id3v2_version",
+                "0",
+                "-write_xing",
+                "0",
+            ][..],
+        ),
+        ("xing.mp3", &["-c:a", "libmp3lame", "-b:a", "128k"]),
+    ] {
+        let source = setup.tone(name, 20, args);
+        let mut bytes = fs::read(&source).unwrap();
+        let offset = packet_offsets(&setup, &source)[200];
+        bytes[offset..offset + 4].fill(0);
+        let damaged = setup.path(&format!("damaged-{name}"));
+        fs::write(&damaged, bytes).unwrap();
+        let ingested = ingest(&setup, &damaged).unwrap_or_else(|error| panic!("{name}: {error}"));
+        assert_close(ingested.duration, 20.0);
+        assert!(
+            ingested.audio.bitrate_kbps.is_some_and(|kbps| kbps > 100),
+            "{name}"
+        );
     }
-    assert!(setup.leftovers().is_empty());
+}
+
+#[test]
+fn two_mp3_files_joined_together_are_kept_whole() {
+    let Some(setup) = setup() else { return };
+    let first = setup.tone(
+        "first.mp3",
+        5,
+        &[
+            "-c:a",
+            "libmp3lame",
+            "-id3v2_version",
+            "0",
+            "-write_xing",
+            "0",
+        ],
+    );
+    let second = setup.tone("second.mp3", 5, &["-c:a", "libmp3lame"]);
+    let mut joined = fs::read(first).unwrap();
+    joined.extend(fs::read(second).unwrap());
+    let path = setup.path("joined.mp3");
+    fs::write(&path, joined).unwrap();
+    let ingested = ingest(&setup, &path).unwrap();
+    assert_close(ingested.duration, 10.0);
+}
+
+#[test]
+fn a_stored_result_passes_the_pipeline_again() {
+    let Some(setup) = setup() else { return };
+    for (name, args) in [
+        ("tone.mp3", &["-c:a", "libmp3lame"][..]),
+        ("tone.flac", &["-c:a", "flac"]),
+        ("tone.m4a", &["-c:a", "aac"]),
+        ("tone.ogg", &["-c:a", "libvorbis"]),
+    ] {
+        let source = setup.tone(name, 4, args);
+        let first = ingest(&setup, &source).unwrap();
+        let stored = setup.path(&format!("stored-{name}"));
+        fs::copy(first.path(), &stored).unwrap();
+        let second = ingest(&setup, &stored).unwrap_or_else(|error| panic!("{name}: {error}"));
+        assert_close(second.duration, first.duration.as_secs_f64());
+    }
 }
 
 #[test]

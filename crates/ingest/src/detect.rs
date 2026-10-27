@@ -102,7 +102,7 @@ fn read_at(file: &mut (impl Read + Seek), offset: u64, len: usize) -> io::Result
 }
 
 /// The length of an ID3v2 tag at the start of `head`, header and footer included.
-fn id3_len(head: &[u8]) -> Option<u64> {
+pub(crate) fn id3_len(head: &[u8]) -> Option<u64> {
     let header = head.get(..10)?;
     if &header[..3] != b"ID3" || !(2..=4).contains(&header[3]) || header[4] == 0xFF {
         return None;
@@ -133,11 +133,11 @@ fn flac(head: &[u8]) -> Detected {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Frame {
-    mpeg1: bool,
-    sample_rate: u32,
-    len: usize,
-    mono: bool,
+pub(crate) struct Frame {
+    pub(crate) mpeg1: bool,
+    pub(crate) sample_rate: u32,
+    pub(crate) len: usize,
+    pub(crate) mono: bool,
 }
 
 const MPEG1_KBPS: [u32; 15] = [
@@ -147,7 +147,7 @@ const MPEG2_KBPS: [u32; 15] = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 12
 const SAMPLE_RATES: [u32; 3] = [44_100, 48_000, 32_000];
 
 /// Parses an MPEG audio layer III frame header. Free-format and reserved values are refused.
-fn frame(bytes: &[u8]) -> Option<Frame> {
+pub(crate) fn frame(bytes: &[u8]) -> Option<Frame> {
     let &[b0, b1, b2, b3] = bytes.get(..4)? else {
         return None;
     };
@@ -192,24 +192,6 @@ fn mpeg(bytes: &[u8]) -> Option<Detected> {
         exact_length: has_length_frame(&bytes[start..], first),
         expected_len: None,
     })
-}
-
-/// Where the last complete MPEG frame of an MP3 file ends. ffmpeg copies data that follows
-/// the last frame as one more packet, so a remuxed file is cut back to this length. Only
-/// the four header bytes of each frame are read.
-pub(crate) fn mp3_audio_end(file: &mut (impl Read + Seek)) -> io::Result<u64> {
-    let len = file.seek(SeekFrom::End(0))?;
-    let mut position = id3_len(&read_at(file, 0, 10)?).unwrap_or(0);
-    let mut header = [0u8; 4];
-    while position + 4 <= len {
-        file.seek(SeekFrom::Start(position))?;
-        file.read_exact(&mut header)?;
-        match frame(&header) {
-            Some(next) if position + next.len as u64 <= len => position += next.len as u64,
-            _ => break,
-        }
-    }
-    Ok(position.min(len))
 }
 
 fn frames_follow(bytes: &[u8]) -> bool {
@@ -316,23 +298,6 @@ mod tests {
             bytes[offset..offset + 4].copy_from_slice(tag);
             assert!(detect_bytes(&bytes).unwrap().exact_length, "{tag:?}");
         }
-    }
-
-    #[test]
-    fn the_mp3_audio_ends_after_the_last_complete_frame() {
-        let end = |bytes: &[u8]| mp3_audio_end(&mut Cursor::new(bytes)).unwrap();
-        let mut bytes = id3(10, false);
-        let tag = bytes.len() as u64;
-        bytes.extend(frames(3));
-        assert_eq!(end(&bytes), tag + 3 * 417);
-        bytes.extend(b"<html>appended</html>");
-        assert_eq!(end(&bytes), tag + 3 * 417);
-        let mut partial = frames(3);
-        partial.extend(&HEADER);
-        partial.extend([0u8; 100]);
-        assert_eq!(end(&partial), 3 * 417);
-        assert_eq!(end(b"junk"), 0);
-        assert_eq!(end(&id3(500, false)[..20]), 20);
     }
 
     #[test]

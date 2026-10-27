@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 mod detect;
 mod error;
+mod mp3;
 mod pipeline;
 mod policy;
 mod probe;
