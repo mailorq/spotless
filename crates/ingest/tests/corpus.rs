@@ -1,0 +1,397 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Files built to break the import. Every one is refused, or, where the foreign part can be
+//! cut away, accepted without a byte of it.
+mod common;
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use common::{Setup, contains, file_name, setup, setup_with};
+use spotless_ingest::{IngestError, Limits, Rejection, StorageMode};
+use spotless_sidecar::Cancel;
+
+fn ingest(setup: &Setup, source: &Path) -> Result<spotless_ingest::Ingested, IngestError> {
+    setup
+        .ingest
+        .ingest_file(source, None, StorageMode::Original, &Cancel::new())
+}
+
+fn rejection(setup: &Setup, source: &Path) -> Rejection {
+    match ingest(setup, source) {
+        Err(IngestError::Rejected(rejection)) => rejection,
+        other => panic!("{} was not refused: {other:?}", file_name(source)),
+    }
+}
+
+fn assert_refused_as(setup: &Setup, source: &Path, allowed: &[Rejection]) {
+    let got = rejection(setup, source);
+    assert!(
+        allowed.contains(&got),
+        "{}: {got:?} is not one of {allowed:?}",
+        file_name(source)
+    );
+    assert!(setup.leftovers().is_empty(), "{}", file_name(source));
+}
+
+/// Keeps the first `percent` percent of `source` in a new file.
+fn cut(setup: &Setup, source: &Path, name: &str, percent: usize) -> PathBuf {
+    let bytes = fs::read(source).unwrap();
+    let path = setup.path(name);
+    fs::write(&path, &bytes[..bytes.len() * percent / 100]).unwrap();
+    path
+}
+
+fn noise(setup: &Setup, name: &str, seconds: u32, codec_args: &[&str]) -> PathBuf {
+    let path = setup.path(name);
+    let source = format!("anoisesrc=d={seconds}:c=pink:r=44100");
+    let mut args = vec!["-f", "lavfi", "-i", &source, "-ac", "2"];
+    args.extend(codec_args);
+    args.push(path.to_str().unwrap());
+    setup.ffmpeg(&args);
+    path
+}
+
+#[test]
+fn cut_files_whose_container_records_the_length_are_refused() {
+    let Some(setup) = setup() else { return };
+    let flac = noise(&setup, "full.flac", 20, &["-c:a", "flac"]);
+    let mp3 = noise(&setup, "full.mp3", 20, &["-c:a", "libmp3lame", "-q:a", "2"]);
+    let wav = setup.tone("full.wav", 20, &["-c:a", "pcm_s16le"]);
+    for (source, name) in [(flac, "cut.flac"), (mp3, "cut.mp3"), (wav, "cut.wav")] {
+        let cut = cut(&setup, &source, name, 40);
+        assert_refused_as(&setup, &cut, &[Rejection::Truncated]);
+    }
+}
+
+#[test]
+fn cut_mp4_files_are_refused() {
+    let Some(setup) = setup() else { return };
+    let moov_last = noise(&setup, "last.m4a", 20, &["-c:a", "aac"]);
+    let moov_first = noise(
+        &setup,
+        "first.m4a",
+        20,
+        &["-c:a", "aac", "-movflags", "+faststart"],
+    );
+    for (source, name) in [(moov_last, "cut-last.m4a"), (moov_first, "cut-first.m4a")] {
+        let cut = cut(&setup, &source, name, 50);
+        assert_refused_as(
+            &setup,
+            &cut,
+            &[
+                Rejection::Truncated,
+                Rejection::Unreadable,
+                Rejection::Undecodable,
+            ],
+        );
+    }
+}
+
+#[test]
+fn an_html_page_with_mp3_frames_after_it_is_refused() {
+    let Some(setup) = setup() else { return };
+    let mp3 = setup.tone(
+        "tone.mp3",
+        3,
+        &["-c:a", "libmp3lame", "-id3v2_version", "0"],
+    );
+    let mut polyglot = b"<!doctype html><html><script>alert(document.cookie)</script>".to_vec();
+    polyglot.extend(fs::read(&mp3).unwrap());
+    let path = setup.path("polyglot.mp3");
+    fs::write(&path, polyglot).unwrap();
+    assert_refused_as(&setup, &path, &[Rejection::UnknownFormat]);
+}
+
+#[test]
+fn data_appended_after_the_audio_is_cut_away() {
+    let Some(setup) = setup() else { return };
+    let cases: [(&str, &[&str]); 5] = [
+        ("tone.mp3", &["-c:a", "libmp3lame"]),
+        ("tone.flac", &["-c:a", "flac"]),
+        ("tone.ogg", &["-c:a", "libvorbis"]),
+        ("tone.m4a", &["-c:a", "aac"]),
+        ("tone.wav", &["-c:a", "pcm_s16le"]),
+    ];
+    for (name, args) in cases {
+        let source = setup.tone(name, 3, args);
+        let mut polyglot = fs::read(&source).unwrap();
+        polyglot.extend(b"<html><script>alert('APPENDED-MARKER')</script></html>");
+        let path = setup.path(&format!("appended-{name}"));
+        fs::write(&path, polyglot).unwrap();
+        let ingested = ingest(&setup, &path).unwrap_or_else(|error| panic!("{name}: {error}"));
+        let stored = fs::read(ingested.path()).unwrap();
+        assert!(!contains(&stored, b"APPENDED-MARKER"), "{name}");
+    }
+}
+
+#[test]
+fn data_between_mp3_frames_does_not_reach_the_result() {
+    let Some(setup) = setup() else { return };
+    let mp3 = setup.tone(
+        "tone.mp3",
+        3,
+        &["-c:a", "libmp3lame", "-id3v2_version", "0"],
+    );
+    let mp3 = fs::read(mp3).unwrap();
+    let middle = mp3.len() / 2;
+    let mut spliced = mp3[..middle].to_vec();
+    spliced.extend(b"<html><script>alert('INSERTED-MARKER')</script></html>");
+    spliced.extend(&mp3[middle..]);
+    let path = setup.path("spliced.mp3");
+    fs::write(&path, spliced).unwrap();
+    if let Ok(ingested) = ingest(&setup, &path) {
+        let stored = fs::read(ingested.path()).unwrap();
+        assert!(!contains(&stored, b"INSERTED-MARKER"));
+    }
+    assert!(setup.leftovers().is_empty());
+}
+
+#[test]
+fn archives_playlists_and_scripts_named_as_audio_are_refused() {
+    let Some(setup) = setup() else { return };
+    let mp3 = fs::read(setup.tone("tone.mp3", 3, &["-c:a", "libmp3lame"])).unwrap();
+    let mut zip = b"PK\x03\x04\x14\x00\x00\x00\x00\x00".to_vec();
+    zip.extend(&mp3);
+    let cases: [(&str, Vec<u8>); 5] = [
+        ("archive.mp3", zip),
+        (
+            "playlist.mp3",
+            b"#EXTM3U\n#EXT-X-TARGETDURATION:10\n#EXTINF:10,\nfile:///etc/passwd\n#EXTINF:10,\nfile:///C:/Windows/win.ini\n#EXT-X-ENDLIST\n".to_vec(),
+        ),
+        (
+            "concat.flac",
+            b"ffconcat version 1.0\nfile '/etc/passwd'\nfile 'C:\\Windows\\win.ini'\n".to_vec(),
+        ),
+        ("page.ogg", b"<html><body>not audio</body></html>".repeat(100)),
+        ("empty.wav", Vec::new()),
+    ];
+    for (name, bytes) in cases {
+        let path = setup.path(name);
+        fs::write(&path, bytes).unwrap();
+        assert_refused_as(&setup, &path, &[Rejection::UnknownFormat]);
+    }
+}
+
+fn crc32(bytes: &[u8]) -> u32 {
+    let mut crc = 0xFFFF_FFFFu32;
+    for byte in bytes {
+        crc ^= u32::from(*byte);
+        for _ in 0..8 {
+            crc = if crc & 1 == 1 {
+                (crc >> 1) ^ 0xEDB8_8320
+            } else {
+                crc >> 1
+            };
+        }
+    }
+    !crc
+}
+
+fn png_chunk(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
+    let mut chunk = u32::try_from(data.len()).unwrap().to_be_bytes().to_vec();
+    chunk.extend(kind);
+    chunk.extend(data);
+    let mut covered = kind.to_vec();
+    covered.extend(data);
+    chunk.extend(crc32(&covered).to_be_bytes());
+    chunk
+}
+
+/// A PNG whose header claims 30000 x 30000 pixels: decoding it would need 3.6 GB.
+fn bomb_png() -> Vec<u8> {
+    let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+    let mut header = 30_000u32.to_be_bytes().to_vec();
+    header.extend(30_000u32.to_be_bytes());
+    header.extend([8, 6, 0, 0, 0]);
+    png.extend(png_chunk(b"IHDR", &header));
+    png.extend(png_chunk(
+        b"IDAT",
+        &[0x78, 0x9C, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01],
+    ));
+    png.extend(png_chunk(b"IEND", &[]));
+    png
+}
+
+/// An ID3v2.3 tag with `picture` as front cover.
+fn id3_with_picture(picture: &[u8]) -> Vec<u8> {
+    let mut frame = vec![0u8];
+    frame.extend(b"image/png\0");
+    frame.push(3);
+    frame.push(0);
+    frame.extend(picture);
+    let mut body = b"APIC".to_vec();
+    body.extend(u32::try_from(frame.len()).unwrap().to_be_bytes());
+    body.extend([0, 0]);
+    body.extend(frame);
+    let size = u32::try_from(body.len()).unwrap();
+    let mut tag = b"ID3\x03\x00\x00".to_vec();
+    for shift in [21, 14, 7, 0] {
+        tag.push(u8::try_from((size >> shift) & 0x7F).unwrap());
+    }
+    tag.extend(body);
+    tag
+}
+
+#[test]
+fn a_cover_bomb_is_refused_without_being_decoded() {
+    let Some(setup) = setup() else { return };
+    let mp3 = setup.tone(
+        "tone.mp3",
+        3,
+        &["-c:a", "libmp3lame", "-id3v2_version", "0"],
+    );
+    let mut bytes = id3_with_picture(&bomb_png());
+    bytes.extend(fs::read(&mp3).unwrap());
+    let path = setup.path("bomb.mp3");
+    fs::write(&path, bytes).unwrap();
+    assert_refused_as(
+        &setup,
+        &path,
+        &[Rejection::CoverTooLarge, Rejection::Unreadable],
+    );
+}
+
+#[test]
+fn files_without_audio_are_refused() {
+    let Some(setup) = setup() else { return };
+    let header_only = setup.path("header.wav");
+    let mut wav = b"RIFF\x24\x00\x00\x00WAVEfmt ".to_vec();
+    wav.extend(16u32.to_le_bytes());
+    wav.extend(1u16.to_le_bytes());
+    wav.extend(2u16.to_le_bytes());
+    wav.extend(44_100u32.to_le_bytes());
+    wav.extend((44_100u32 * 4).to_le_bytes());
+    wav.extend(4u16.to_le_bytes());
+    wav.extend(16u16.to_le_bytes());
+    wav.extend(b"data");
+    wav.extend(0u32.to_le_bytes());
+    fs::write(&header_only, wav).unwrap();
+    let silent_flac = setup.path("zero.flac");
+    setup.ffmpeg(&[
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=d=1",
+        "-t",
+        "0",
+        "-c:a",
+        "flac",
+        silent_flac.to_str().unwrap(),
+    ]);
+    let picture_only = setup.path("picture.mkv");
+    setup.ffmpeg(&[
+        "-f",
+        "lavfi",
+        "-i",
+        "color=c=blue:s=32x32:d=1",
+        "-c:v",
+        "mjpeg",
+        picture_only.to_str().unwrap(),
+    ]);
+    for path in [header_only, silent_flac, picture_only] {
+        assert_refused_as(
+            &setup,
+            &path,
+            &[
+                Rejection::TooShort,
+                Rejection::NoAudio,
+                Rejection::Unreadable,
+                Rejection::Undecodable,
+            ],
+        );
+    }
+}
+
+#[test]
+fn streams_beyond_one_audio_track_are_refused() {
+    let Some(setup) = setup() else { return };
+    let with_video = setup.path("video.m4a");
+    setup.ffmpeg(&[
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc=s=64x64:d=3",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=d=3",
+        "-c:v",
+        "mpeg4",
+        "-c:a",
+        "aac",
+        with_video.to_str().unwrap(),
+    ]);
+    // A decoder outside the list ffprobe may use makes the probe fail: unreadable.
+    assert_refused_as(
+        &setup,
+        &with_video,
+        &[Rejection::ExtraStreams, Rejection::Unreadable],
+    );
+
+    let two_tracks = setup.path("two.mkv");
+    setup.ffmpeg(&[
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=f=440:d=3",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=f=880:d=3",
+        "-map",
+        "0",
+        "-map",
+        "1",
+        "-c:a",
+        "flac",
+        two_tracks.to_str().unwrap(),
+    ]);
+    assert_refused_as(&setup, &two_tracks, &[Rejection::MultipleAudioStreams]);
+
+    let subtitles = setup.path("subtitles.srt");
+    fs::write(&subtitles, "1\n00:00:00,000 --> 00:00:02,000\nhello\n").unwrap();
+    let with_subtitles = setup.path("subtitled.mkv");
+    setup.ffmpeg(&[
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=d=3",
+        "-i",
+        subtitles.to_str().unwrap(),
+        "-c:a",
+        "flac",
+        "-c:s",
+        "srt",
+        with_subtitles.to_str().unwrap(),
+    ]);
+    assert_refused_as(
+        &setup,
+        &with_subtitles,
+        &[Rejection::ExtraStreams, Rejection::Unreadable],
+    );
+}
+
+#[test]
+fn codecs_outside_the_supported_set_are_refused() {
+    let Some(setup) = setup() else { return };
+    let ac3 = setup.tone("tone.mkv", 3, &["-c:a", "ac3"]);
+    assert_refused_as(
+        &setup,
+        &ac3,
+        &[Rejection::UnsupportedCodec, Rejection::Unreadable],
+    );
+    let mp2 = setup.tone("tone.mp2", 3, &["-c:a", "mp2"]);
+    assert_refused_as(&setup, &mp2, &[Rejection::UnknownFormat]);
+}
+
+#[test]
+fn files_over_the_size_limit_are_refused_before_they_are_read() {
+    let Some(setup) = setup_with(Limits {
+        max_bytes: 10_000,
+        ..Limits::default()
+    }) else {
+        return;
+    };
+    let flac = setup.tone("tone.flac", 3, &["-c:a", "flac"]);
+    assert_refused_as(&setup, &flac, &[Rejection::TooLarge]);
+}
