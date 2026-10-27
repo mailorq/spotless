@@ -234,6 +234,11 @@ impl Ingest {
     /// the copied length. The copy is what every later step reads, so a source that changes
     /// meanwhile changes nothing.
     fn copy_in(&self, source: &Path, target: &Path, cancel: &Cancel) -> Result<u64, IngestError> {
+        // Opening a FIFO for reading waits for a writer, so anything but a regular file is
+        // refused before it is opened.
+        if !fs::metadata(source).map_err(io_error(source))?.is_file() {
+            return Err(Rejection::Unreadable.into());
+        }
         let mut reader = File::open(source).map_err(io_error(source))?;
         let metadata = reader.metadata().map_err(io_error(source))?;
         if !metadata.is_file() {

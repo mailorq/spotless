@@ -126,6 +126,41 @@ fn a_conversion_that_runs_out_of_time_refuses_the_file() {
     assert_clean(&setup);
 }
 
+#[cfg(unix)]
+#[test]
+fn a_named_pipe_is_refused_without_waiting_for_a_writer() {
+    let Some(setup) = setup() else { return };
+    let fifo = setup.path("song.mp3");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let (done, finished) = std::sync::mpsc::channel();
+    let setup = Arc::new(setup);
+    let worker = {
+        let (setup, fifo) = (Arc::clone(&setup), fifo.clone());
+        thread::spawn(move || {
+            let result =
+                setup
+                    .ingest
+                    .ingest_file(&fifo, None, StorageMode::Original, &Cancel::new());
+            let _ = done.send(matches!(
+                result,
+                Err(IngestError::Rejected(Rejection::Unreadable))
+            ));
+        })
+    };
+    let refused = finished.recv_timeout(Duration::from_secs(10));
+    if refused.is_err() {
+        // Unblock the open so the test process can end.
+        let _ = std::fs::OpenOptions::new().write(true).open(&fifo);
+    }
+    worker.join().unwrap();
+    assert_eq!(refused, Ok(true));
+    assert_clean(&setup);
+}
+
 #[test]
 fn a_missing_source_or_a_directory_is_an_error() {
     let Some(setup) = setup() else { return };
