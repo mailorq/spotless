@@ -64,6 +64,61 @@ fn cut_files_whose_container_records_the_length_are_refused() {
 }
 
 #[test]
+fn an_ogg_file_damaged_in_the_middle_is_not_stored_cut_short() {
+    let Some(setup) = setup() else { return };
+    let source = noise(&setup, "long.ogg", 60, &["-c:a", "libvorbis"]);
+    let mut bytes = fs::read(&source).unwrap();
+    let start = bytes.len() * 3 / 10;
+    bytes[start..start + (64 << 10)].fill(0);
+    let damaged = setup.path("damaged.ogg");
+    fs::write(&damaged, bytes).unwrap();
+    assert_refused_as(
+        &setup,
+        &damaged,
+        &[
+            Rejection::Truncated,
+            Rejection::Unreadable,
+            Rejection::Undecodable,
+        ],
+    );
+}
+
+#[test]
+fn a_chained_ogg_file_that_changes_its_rate_is_not_stored_cut_short() {
+    let Some(setup) = setup() else { return };
+    let mut chained = Vec::new();
+    for (name, rate) in [
+        ("one.ogg", "44100"),
+        ("two.ogg", "48000"),
+        ("three.ogg", "44100"),
+    ] {
+        let path = setup.path(name);
+        let source = format!("sine=frequency=440:sample_rate={rate}:duration=20");
+        setup.ffmpeg(&[
+            "-f",
+            "lavfi",
+            "-i",
+            &source,
+            "-c:a",
+            "libvorbis",
+            path.to_str().unwrap(),
+        ]);
+        chained.extend(fs::read(path).unwrap());
+    }
+    let path = setup.path("chained.ogg");
+    fs::write(&path, chained).unwrap();
+    assert_refused_as(
+        &setup,
+        &path,
+        &[
+            Rejection::Truncated,
+            Rejection::Unreadable,
+            Rejection::Undecodable,
+        ],
+    );
+}
+
+#[test]
 fn cut_mp4_files_are_refused() {
     let Some(setup) = setup() else { return };
     let moov_last = noise(&setup, "last.m4a", 20, &["-c:a", "aac"]);

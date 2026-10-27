@@ -20,6 +20,8 @@ use crate::quarantine::{JobDir, Quarantine};
 /// the file counts as cut: encoder delay and padding account for a few frames.
 const TRUNCATION_TOLERANCE: Duration = Duration::from_millis(500);
 const MAX_PROCESS_ERRORS: usize = 64 << 10;
+/// What ffmpeg logs when reading an input fails before its end.
+const DEMUX_ERROR: &[u8] = b"Error during demuxing";
 /// The highest bit rate libmp3lame writes, in bytes per second.
 const MP3_MAX_BYTES_PER_SECOND: f64 = 320_000.0 / 8.0;
 /// Room for container headers and rounding on top of an estimated output size.
@@ -358,6 +360,17 @@ impl Ingest {
         };
         let result = run(&self.tools.ffmpeg, &args, temp, &limits, cancel).map_err(run_error)?;
         if result.status.success() {
+            // ffmpeg ends an input whose demuxer fails part way (a damaged Ogg page, a chained
+            // stream that changes its rate) as if it were complete and still exits with 0.
+            // `-xerror` would also stop at the decode error of a cut final frame, which the
+            // length checks handle.
+            if result
+                .stderr
+                .windows(DEMUX_ERROR.len())
+                .any(|window| window == DEMUX_ERROR)
+            {
+                return Err(Rejection::Unreadable.into());
+            }
             let written = fs::metadata(output).map_or(0, |metadata| metadata.len());
             if written > budget {
                 return Err(Rejection::TooLarge.into());
