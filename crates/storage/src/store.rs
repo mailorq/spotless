@@ -2,7 +2,8 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::str::FromStr;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
 use rusqlite::types::Type;
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
@@ -32,6 +33,75 @@ pub(crate) struct InsertedTrack {
 
 pub(crate) const MAX_PLAYLIST_ITEMS: usize = 100_000;
 const MAX_IDLE_READERS: usize = 4;
+/// Commits between two looks at the size of the write-ahead log.
+const WAL_CHECK_INTERVAL: u32 = 64;
+/// A log larger than this is merged into the database and truncated.
+const WAL_LIMIT_BYTES: u64 = 32 * 1024 * 1024;
+
+/// Lets the writer close the database to new readers for a moment. A checkpoint restarts
+/// the write-ahead log only when no reader uses it, and steady overlapping reads never leave
+/// such a moment by themselves, so under constant imports and reads the log would grow
+/// without bound. Every reader of the library runs in this process (the library lock keeps
+/// others out), so passing through this gate covers all of them.
+#[derive(Default)]
+struct ReaderGate {
+    state: Mutex<GateState>,
+    changed: Condvar,
+}
+
+#[derive(Default)]
+struct GateState {
+    readers: usize,
+    closed: bool,
+}
+
+struct ReaderPass<'a>(&'a ReaderGate);
+
+struct ClosedGate<'a>(&'a ReaderGate);
+
+impl ReaderGate {
+    fn enter(&self) -> ReaderPass<'_> {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        while state.closed {
+            state = self
+                .changed
+                .wait(state)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        state.readers += 1;
+        ReaderPass(self)
+    }
+
+    /// Blocks new readers and waits for the current ones to finish. Callers hold the writer
+    /// lock, so only one closer exists at a time.
+    fn close(&self) -> ClosedGate<'_> {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.closed = true;
+        while state.readers > 0 {
+            state = self
+                .changed
+                .wait(state)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        ClosedGate(self)
+    }
+}
+
+impl Drop for ReaderPass<'_> {
+    fn drop(&mut self) {
+        let mut state = self.0.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.readers -= 1;
+        self.0.changed.notify_all();
+    }
+}
+
+impl Drop for ClosedGate<'_> {
+    fn drop(&mut self) {
+        let mut state = self.0.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.closed = false;
+        self.0.changed.notify_all();
+    }
+}
 
 /// One serialized writer connection plus a small pool of read-only connections. SQLite in WAL
 /// mode allows one writer and concurrent readers; `BEGIN IMMEDIATE` takes the write lock up
@@ -40,6 +110,8 @@ pub(crate) struct Store {
     readers: Mutex<Vec<Connection>>,
     writer: Mutex<Connection>,
     path: PathBuf,
+    commits: AtomicU32,
+    gate: ReaderGate,
     /// Present when SQLite locks the shared memory through one handle per process
     /// (`db::uses_shared_lock_handle`); every transaction then holds it.
     serial: Option<Mutex<()>>,
@@ -64,11 +136,13 @@ impl Store {
             readers: Mutex::new(Vec::new()),
             writer: Mutex::new(writer),
             path,
+            commits: AtomicU32::new(0),
+            gate: ReaderGate::default(),
             serial,
         }
     }
 
-    /// Lock order: the writer connection, then this.
+    /// Lock order: the writer connection, then this, then the reader gate.
     fn serialize(&self) -> Option<MutexGuard<'_, ()>> {
         self.serial
             .as_ref()
@@ -86,21 +160,29 @@ impl Store {
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let value = operation(&transaction)?;
         transaction.commit()?;
+        let commits = self.commits.fetch_add(1, Ordering::Relaxed) + 1;
+        if commits.is_multiple_of(WAL_CHECK_INTERVAL) && self.wal_len() > WAL_LIMIT_BYTES {
+            let _closed = self.gate.close();
+            // With no reader left the merge always completes; an I/O error leaves the log to
+            // the next check.
+            let _ = truncate_wal(&connection);
+        }
         Ok(value)
     }
 
-    /// Merges the write-ahead log into the database file and truncates it. Fails when a reader
-    /// holds a snapshot that the merge cannot pass.
+    fn wal_len(&self) -> u64 {
+        let mut wal = self.path.clone().into_os_string();
+        wal.push("-wal");
+        std::fs::metadata(wal).map_or(0, |metadata| metadata.len())
+    }
+
+    /// Merges the write-ahead log into the database file and truncates it. Current readers
+    /// finish first and new ones wait until it is done.
     pub(crate) fn checkpoint(&self) -> Result<()> {
         let connection = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
         let _serial = self.serialize();
-        let busy: i64 =
-            connection.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))?;
-        if busy == 0 {
-            Ok(())
-        } else {
-            Err(StorageError::Pragma("wal_checkpoint"))
-        }
+        let _closed = self.gate.close();
+        truncate_wal(&connection)
     }
 
     /// Runs read-only work inside a snapshot transaction, so multi-statement reads are
@@ -124,6 +206,7 @@ impl Store {
 
     fn with_reader<T>(&self, operation: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
         let _serial = self.serialize();
+        let _pass = self.gate.enter();
         let pooled = self
             .readers
             .lock()
@@ -214,6 +297,17 @@ fn track_from_row(row: &Row<'_>) -> rusqlite::Result<Track> {
         size_bytes: unsigned_column(row, 12)?.unwrap_or(0),
         added_at_ms: row.get(13)?,
     })
+}
+
+/// Merges the write-ahead log into the database file and truncates it to zero bytes.
+fn truncate_wal(connection: &Connection) -> Result<()> {
+    let busy: i64 =
+        connection.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))?;
+    if busy == 0 {
+        Ok(())
+    } else {
+        Err(StorageError::Pragma("wal_checkpoint"))
+    }
 }
 
 pub(crate) fn insert_track(
@@ -751,7 +845,7 @@ fn touch_playlist(transaction: &Transaction<'_>, playlist: &str, now: i64) -> Re
 mod tests {
     use std::path::Path;
     use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU64};
     use std::thread;
     use std::time::Duration;
 
@@ -786,6 +880,19 @@ mod tests {
                 Ok(connection.query_row("SELECT count(*) FROM scratch", [], |row| row.get(0))?)
             })
             .unwrap()
+    }
+
+    /// A read that keeps its snapshot for a few milliseconds, like a page of the library.
+    fn slow_read(store: &Store) {
+        store
+            .read(|connection| {
+                connection.query_row("SELECT count(*) FROM scratch", [], |row| {
+                    row.get::<_, i64>(0)
+                })?;
+                thread::sleep(Duration::from_millis(3));
+                Ok(())
+            })
+            .unwrap();
     }
 
     /// Writers and readers that overlap the whole time, as during an import with the library
@@ -844,8 +951,7 @@ mod tests {
         );
         assert_eq!(count(&store), 2 * i64::try_from(writes).unwrap());
         store.checkpoint().unwrap();
-        let wal = std::fs::metadata(dir.join("library.db-wal")).unwrap();
-        assert_eq!(wal.len(), 0);
+        assert_eq!(store.wal_len(), 0);
     }
 
     #[test]
@@ -864,5 +970,22 @@ mod tests {
         }
         assert!(db::uses_shared_lock_handle(&deep.join("library.db")));
         assert_log_truncated_after_overlap(&deep, 150);
+    }
+
+    #[test]
+    fn steady_overlapping_reads_do_not_let_the_log_grow_without_bound() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = store(dir.path());
+        let largest = Arc::new(AtomicU64::new(0));
+        // 1200 commits of 64 KiB put about 80 MiB through the log.
+        overlap(&store, 600, 64 << 10, slow_read, || {
+            largest.fetch_max(store.wal_len(), Ordering::SeqCst);
+        });
+        let largest = largest.load(Ordering::SeqCst);
+        assert!(
+            largest < WAL_LIMIT_BYTES + (16 << 20),
+            "the log reached {} MiB",
+            largest >> 20
+        );
     }
 }
