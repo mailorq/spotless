@@ -34,6 +34,9 @@ pub struct Detected {
     /// The container records the exact length of the stream (an MP3 Xing, Info or VBRI frame,
     /// a FLAC sample count, the WAV and MP4 headers), so a shorter stream is a cut file.
     pub exact_length: bool,
+    /// The file size the header states (the RIFF size of a WAV file); a smaller file was
+    /// cut. ffprobe measures a WAV file by its actual size and cannot tell.
+    pub expected_len: Option<u64>,
 }
 
 /// Bytes read at the start of a file and again after an ID3 tag.
@@ -51,6 +54,7 @@ pub fn detect(file: &mut (impl Read + Seek)) -> io::Result<Option<Detected>> {
         Some(Detected {
             format,
             exact_length,
+            expected_len: None,
         })
     };
     if head.starts_with(b"fLaC") {
@@ -63,7 +67,16 @@ pub fn detect(file: &mut (impl Read + Seek)) -> io::Result<Option<Detected>> {
         && (head.starts_with(b"RIFF") || head.starts_with(b"RF64"))
         && &head[8..12] == b"WAVE"
     {
-        return Ok(detected(SourceFormat::Wav, true));
+        // A size of zero or of all ones is what streaming writers leave when they cannot seek
+        // back; RF64 keeps the real size elsewhere.
+        let riff_size = u32::from_le_bytes([head[4], head[5], head[6], head[7]]);
+        let expected_len = (head.starts_with(b"RIFF") && riff_size != 0 && riff_size != u32::MAX)
+            .then(|| u64::from(riff_size) + 8);
+        return Ok(Some(Detected {
+            format: SourceFormat::Wav,
+            exact_length: true,
+            expected_len,
+        }));
     }
     if head.len() >= 12 && &head[4..8] == b"ftyp" {
         return Ok(detected(SourceFormat::Mp4, true));
@@ -115,6 +128,7 @@ fn flac(head: &[u8]) -> Detected {
     Detected {
         format: SourceFormat::Flac,
         exact_length: samples > 0,
+        expected_len: None,
     }
 }
 
@@ -176,6 +190,7 @@ fn mpeg(bytes: &[u8]) -> Option<Detected> {
     Some(Detected {
         format: SourceFormat::Mp3,
         exact_length: has_length_frame(&bytes[start..], first),
+        expected_len: None,
     })
 }
 
@@ -282,6 +297,19 @@ mod tests {
             let mut bytes = frames(4);
             bytes[offset..offset + 4].copy_from_slice(tag);
             assert!(detect_bytes(&bytes).unwrap().exact_length, "{tag:?}");
+        }
+    }
+
+    #[test]
+    fn a_wav_header_states_the_file_length() {
+        let header = b"RIFF\x24\x10\x00\x00WAVEfmt ";
+        assert_eq!(detect_bytes(header).unwrap().expected_len, Some(0x1024 + 8));
+        for unknown in [
+            &b"RIFF\x00\x00\x00\x00WAVEfmt "[..],
+            b"RIFF\xFF\xFF\xFF\xFFWAVEfmt ",
+            b"RF64\xFF\xFF\xFF\xFFWAVEds64",
+        ] {
+            assert_eq!(detect_bytes(unknown).unwrap().expected_len, None);
         }
     }
 

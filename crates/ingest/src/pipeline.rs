@@ -90,7 +90,7 @@ impl Ingest {
             .job()
             .map_err(io_error(PathBuf::from("quarantine")))?;
         let input = job.path().join("input");
-        self.copy_in(source, &input, cancel)?;
+        let input_len = self.copy_in(source, &input, cancel)?;
 
         let detected = File::open(&input)
             .and_then(|mut file| detect(&mut file))
@@ -98,6 +98,12 @@ impl Ingest {
             .ok_or(Rejection::UnknownFormat)?;
         if declared.is_some_and(|declared| declared != detected.format) {
             return Err(Rejection::FormatMismatch.into());
+        }
+        if detected
+            .expected_len
+            .is_some_and(|expected| input_len < expected)
+        {
+            return Err(Rejection::Truncated.into());
         }
         let probed = probe(
             &self.tools.ffprobe,
@@ -179,9 +185,10 @@ impl Ingest {
         })
     }
 
-    /// Copies the source into the work directory, stopping at the size limit. The copy is
-    /// what every later step reads, so a source that changes meanwhile changes nothing.
-    fn copy_in(&self, source: &Path, target: &Path, cancel: &Cancel) -> Result<(), IngestError> {
+    /// Copies the source into the work directory, stopping at the size limit, and returns
+    /// the copied length. The copy is what every later step reads, so a source that changes
+    /// meanwhile changes nothing.
+    fn copy_in(&self, source: &Path, target: &Path, cancel: &Cancel) -> Result<u64, IngestError> {
         let mut reader = File::open(source).map_err(io_error(source))?;
         let metadata = reader.metadata().map_err(io_error(source))?;
         if !metadata.is_file() {
@@ -220,7 +227,8 @@ impl Ingest {
                 .write_all(&buffer[..read])
                 .map_err(io_error(target))?;
         }
-        writer.sync_all().map_err(io_error(target))
+        writer.sync_all().map_err(io_error(target))?;
+        Ok(copied)
     }
 
     fn convert(
