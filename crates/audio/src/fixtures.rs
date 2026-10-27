@@ -66,15 +66,21 @@ pub(crate) fn encode_sine(
     file_name: &str,
     codec_args: &[&str],
 ) -> Option<std::path::PathBuf> {
+    encode_tone(dir, file_name, 2, codec_args)
+}
+
+/// Like `encode_sine`, for a tone of `seconds` seconds.
+pub(crate) fn encode_tone(
+    dir: &Path,
+    file_name: &str,
+    seconds: u32,
+    codec_args: &[&str],
+) -> Option<std::path::PathBuf> {
     let output = dir.join(file_name);
+    let source = format!("sine=frequency=440:sample_rate=44100:duration={seconds}");
     let result = std::process::Command::new("ffmpeg")
         .args(["-nostdin", "-hide_banner", "-loglevel", "error", "-n"])
-        .args([
-            "-f",
-            "lavfi",
-            "-i",
-            "sine=frequency=440:sample_rate=44100:duration=2",
-        ])
+        .args(["-f", "lavfi", "-i", &source])
         .args(["-ac", "2"])
         .args(codec_args)
         .arg(&output)
