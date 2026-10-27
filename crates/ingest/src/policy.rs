@@ -126,12 +126,13 @@ pub(crate) fn plan(
         if !cover {
             return Err(Rejection::ExtraStreams);
         }
+        // ffmpeg reports a picture whose stated size it refuses as 0 x 0.
         let pixels = other
             .width
             .zip(other.height)
             .map(|(width, height)| u64::from(width) * u64::from(height))
-            .ok_or(Rejection::ExtraStreams)?;
-        if pixels > limits.max_cover_pixels {
+            .unwrap_or(0);
+        if pixels == 0 || pixels > limits.max_cover_pixels {
             return Err(Rejection::CoverTooLarge);
         }
     }
@@ -333,9 +334,7 @@ mod tests {
         subtitle.kind = StreamKind::Other;
         let mut gif = cover(100, 100);
         gif.codec = "gif".into();
-        let mut no_size = cover(100, 100);
-        no_size.width = None;
-        for extra in [video, subtitle, gif, no_size] {
+        for extra in [video, subtitle, gif] {
             assert_eq!(
                 decide(SourceFormat::Mp3, vec![audio("mp3"), extra]),
                 Err(Rejection::ExtraStreams)
@@ -344,11 +343,15 @@ mod tests {
     }
 
     #[test]
-    fn huge_cover_art_is_refused() {
-        assert_eq!(
-            decide(SourceFormat::Mp3, vec![audio("mp3"), cover(65_535, 65_535)]),
-            Err(Rejection::CoverTooLarge)
-        );
+    fn huge_cover_art_and_cover_art_of_unknown_size_are_refused() {
+        let mut no_size = cover(100, 100);
+        no_size.width = None;
+        for picture in [cover(65_535, 65_535), cover(0, 0), no_size] {
+            assert_eq!(
+                decide(SourceFormat::Mp3, vec![audio("mp3"), picture]),
+                Err(Rejection::CoverTooLarge)
+            );
+        }
     }
 
     #[test]

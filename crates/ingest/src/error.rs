@@ -24,6 +24,7 @@ pub enum Rejection {
     UnsupportedCodec,
     #[error("the sample rate or channel count is not supported")]
     UnsupportedAudio,
+    /// Also used for cover art whose stated size ffmpeg refuses to read.
     #[error("the cover art is larger than allowed")]
     CoverTooLarge,
     #[error("the audio is shorter than allowed")]
