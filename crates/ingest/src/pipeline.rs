@@ -22,6 +22,8 @@ const TRUNCATION_TOLERANCE: Duration = Duration::from_millis(500);
 const MAX_PROCESS_ERRORS: usize = 64 << 10;
 /// What ffmpeg logs when reading an input fails before its end.
 const DEMUX_ERROR: &[u8] = b"Error during demuxing";
+/// What ffmpeg logs when it leaves its output alone, as `-n` does with an existing file.
+const OUTPUT_NOT_OPENED: &[u8] = b"Error opening output file";
 /// The highest bit rate libmp3lame writes, in bytes per second.
 const MP3_MAX_BYTES_PER_SECOND: f64 = 320_000.0 / 8.0;
 /// Room for container headers and rounding on top of an estimated output size.
@@ -373,7 +375,23 @@ impl Ingest {
         budget: u64,
         cancel: &Cancel,
     ) -> Result<bool, IngestError> {
-        let temp = output.parent().unwrap_or(output);
+        // ffmpeg leaves an existing output alone under `-n` and still exits with 0, so a file
+        // placed there beforehand would be taken for the result.
+        if fs::symlink_metadata(output).is_ok() {
+            return Err(io_error(output)(io::ErrorKind::AlreadyExists.into()));
+        }
+        let args = self.conversion_args(input, format, output, plan, budget);
+        self.run_conversion(&args, output, plan, budget, cancel)
+    }
+
+    fn conversion_args(
+        &self,
+        input: &Path,
+        format: SourceFormat,
+        output: &Path,
+        plan: &Plan,
+        budget: u64,
+    ) -> Vec<OsString> {
         let mut args: Vec<OsString> = ["-nostdin", "-hide_banner", "-loglevel", "error", "-n"]
             .iter()
             .map(OsString::from)
@@ -400,13 +418,19 @@ impl Ingest {
         args.push("-f".into());
         args.push(muxer(plan.output).into());
         args.push(file_url(output));
-        let args: Vec<&OsStr> = args.iter().map(OsString::as_os_str).collect();
+        args
+    }
 
-        // ffmpeg leaves an existing output alone under `-n` and still exits with 0, so a file
-        // placed there beforehand would be taken for the result.
-        if fs::symlink_metadata(output).is_ok() {
-            return Err(io_error(output)(io::ErrorKind::AlreadyExists.into()));
-        }
+    fn run_conversion(
+        &self,
+        args: &[OsString],
+        output: &Path,
+        plan: &Plan,
+        budget: u64,
+        cancel: &Cancel,
+    ) -> Result<bool, IngestError> {
+        let temp = output.parent().unwrap_or(output);
+        let args: Vec<&OsStr> = args.iter().map(OsString::as_os_str).collect();
         let result = run(
             &self.tools.ffmpeg,
             &args,
@@ -415,6 +439,11 @@ impl Ingest {
             cancel,
         )
         .map_err(run_error)?;
+        // A file that appears at the output path after the check above is left alone too:
+        // ffmpeg reports that it could not open its output and exits with 0 all the same.
+        if contains(&result.stderr, OUTPUT_NOT_OPENED) {
+            return Err(io_error(output)(io::ErrorKind::AlreadyExists.into()));
+        }
         if result.status.success() {
             let written = fs::metadata(output).map_or(0, |metadata| metadata.len());
             if written > budget {
@@ -575,6 +604,76 @@ mod tests {
             1 << 20,
             &Cancel::new(),
         );
+        assert!(
+            matches!(&result, Err(IngestError::Io { source, .. }) if source.kind() == io::ErrorKind::AlreadyExists),
+            "{result:?}"
+        );
+        assert_eq!(fs::read(&output).unwrap(), b"planted");
+    }
+
+    /// A WAV file of one second of silence, 8 kHz mono 16-bit.
+    fn silence() -> Vec<u8> {
+        let data = 16_000u32;
+        let mut wav = b"RIFF".to_vec();
+        wav.extend((36 + data).to_le_bytes());
+        wav.extend(b"WAVEfmt ");
+        wav.extend(16u32.to_le_bytes());
+        wav.extend(1u16.to_le_bytes());
+        wav.extend(1u16.to_le_bytes());
+        wav.extend(8_000u32.to_le_bytes());
+        wav.extend(16_000u32.to_le_bytes());
+        wav.extend(2u16.to_le_bytes());
+        wav.extend(16u16.to_le_bytes());
+        wav.extend(b"data");
+        wav.extend(data.to_le_bytes());
+        wav.resize(wav.len() + data as usize, 0);
+        wav
+    }
+
+    #[test]
+    fn a_file_that_appears_at_the_output_path_while_ffmpeg_starts_is_not_taken() {
+        let names =
+            ["ffmpeg", "ffprobe"].map(|name| format!("{name}{}", std::env::consts::EXE_SUFFIX));
+        let Some(tools) = std::env::var_os("PATH").and_then(|path| {
+            std::env::split_paths(&path)
+                .find(|dir| names.iter().all(|name| dir.join(name).is_file()))
+        }) else {
+            assert_ne!(std::env::var("SPOTLESS_REQUIRE_FFMPEG").as_deref(), Ok("1"));
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let quarantine = dir.path().join("quarantine");
+        fs::create_dir(&quarantine).unwrap();
+        let ingest = Ingest::new(
+            Toolset::unpinned(&tools).unwrap(),
+            Quarantine::open(quarantine).unwrap(),
+            Arc::new(Refuse),
+            Limits::default(),
+            1,
+        );
+        let job = ingest.quarantine.job().unwrap();
+        let input = job.path().join("input");
+        fs::write(&input, silence()).unwrap();
+        let output = job.path().join("output.wav");
+        let plan = Plan {
+            stream: 0,
+            codec: "pcm_s16le".into(),
+            output: AudioContainer::Wav,
+            transcode: false,
+            declared: Some(Duration::from_secs(1)),
+            start: Duration::ZERO,
+            sample_rate: 8_000,
+            channels: 1,
+            bits: Some(16),
+        };
+        let args = ingest.conversion_args(&input, SourceFormat::Wav, &output, &plan, 1 << 20);
+        let converted = ingest.run_conversion(&args, &output, &plan, 1 << 20, &Cancel::new());
+        assert!(matches!(converted, Ok(false)), "{converted:?}");
+
+        // The file shows up after the check in `convert` and before ffmpeg opens its output.
+        fs::remove_file(&output).unwrap();
+        fs::write(&output, b"planted").unwrap();
+        let result = ingest.run_conversion(&args, &output, &plan, 1 << 20, &Cancel::new());
         assert!(
             matches!(&result, Err(IngestError::Io { source, .. }) if source.kind() == io::ErrorKind::AlreadyExists),
             "{result:?}"
