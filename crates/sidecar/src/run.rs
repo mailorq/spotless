@@ -60,13 +60,15 @@ impl Drop for Running {
     }
 }
 
-/// Runs `tool` with `args` in `cwd` and an emptied environment. The process gets no stdin
-/// and no console window, and it is killed when it runs out of time, is cancelled, or
-/// writes more than its output limit.
+/// Runs `tool` with `args` and an emptied environment whose temporary directory is `temp`.
+/// The process gets no stdin and no console window, and it is killed when it runs out of
+/// time, is cancelled, or writes more than its output limit. It runs in the directory of its
+/// binary: Windows refuses to start a process in a working directory longer than
+/// `MAX_PATH`, which a work directory inside a deep library can be.
 pub fn run(
     tool: &Tool,
     args: &[&OsStr],
-    cwd: &Path,
+    temp: &Path,
     limits: &RunLimits,
     cancel: &Cancel,
 ) -> Result<Output, RunError> {
@@ -74,12 +76,14 @@ pub fn run(
     let mut command = Command::new(tool.path());
     command
         .args(args)
-        .current_dir(cwd)
         .env_clear()
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    configure(&mut command, cwd);
+    if let Some(dir) = tool.path().parent() {
+        command.current_dir(dir);
+    }
+    configure(&mut command, temp);
 
     let mut running = Running(Some(command.spawn().map_err(RunError::Spawn)?));
     let child = running.0.as_mut().ok_or(RunError::Cancelled)?;
@@ -150,7 +154,7 @@ fn collect(pipe: Option<impl Read>, limit: usize, overflow: &AtomicBool) -> Vec<
 }
 
 #[cfg(windows)]
-fn configure(command: &mut Command, cwd: &Path) {
+fn configure(command: &mut Command, temp: &Path) {
     use std::os::windows::process::CommandExt;
     // A console program started from a GUI process would otherwise open a console window.
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -159,10 +163,10 @@ fn configure(command: &mut Command, cwd: &Path) {
     if let Some(root) = std::env::var_os("SystemRoot") {
         command.env("SystemRoot", root);
     }
-    command.env("TEMP", cwd).env("TMP", cwd);
+    command.env("TEMP", temp).env("TMP", temp);
 }
 
 #[cfg(not(windows))]
-fn configure(command: &mut Command, cwd: &Path) {
-    command.env("TMPDIR", cwd);
+fn configure(command: &mut Command, temp: &Path) {
+    command.env("TMPDIR", temp);
 }

@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
-use common::{contains, setup};
+use common::{contains, setup, setup_at};
 use spotless_core::{AudioContainer, NewTrack};
 use spotless_ingest::{IngestError, Rejection, SourceFormat, StorageMode};
 use spotless_sidecar::Cancel;
@@ -149,6 +149,20 @@ fn flac_keeps_its_bit_depth_through_the_lossless_reencode() {
         "24"
     );
     assert!(!ingested.transcoded);
+}
+
+#[test]
+fn a_quarantine_deeper_than_max_path_still_works() {
+    let Some(setup) = setup_at(spotless_ingest::Limits::default(), 300) else {
+        return;
+    };
+    let source = setup.tone("tone.flac", 3, &["-c:a", "flac"]);
+    let ingested = setup
+        .ingest
+        .ingest_file(&source, None, StorageMode::Original, &Cancel::new())
+        .unwrap();
+    assert!(ingested.path().as_os_str().len() > 300);
+    assert_eq!(ingested.audio.container, AudioContainer::Flac);
 }
 
 #[test]

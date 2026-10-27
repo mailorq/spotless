@@ -86,7 +86,7 @@ fn the_environment_is_emptied() {
 }
 
 #[test]
-fn the_process_runs_in_the_given_directory() {
+fn the_process_runs_in_the_directory_of_its_binary() {
     let dir = tempfile::tempdir().unwrap();
     let output = run(
         &child(),
@@ -99,8 +99,27 @@ fn the_process_runs_in_the_given_directory() {
     let reported = PathBuf::from(lines(&output.stdout)[0].clone());
     assert_eq!(
         fs::canonicalize(reported).unwrap(),
-        fs::canonicalize(dir.path()).unwrap()
+        fs::canonicalize(Path::new(CHILD).parent().unwrap()).unwrap()
     );
+}
+
+#[test]
+fn a_temporary_directory_beyond_max_path_does_not_stop_the_process() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut deep = dir.path().to_path_buf();
+    while deep.as_os_str().len() < 300 {
+        deep.push("a-rather-long-directory-name");
+    }
+    fs::create_dir_all(&deep).unwrap();
+    let output = run(
+        &child(),
+        &[OsStr::new("echo"), OsStr::new("deep")],
+        &deep,
+        &LIMITS,
+        &Cancel::new(),
+    )
+    .unwrap();
+    assert_eq!(lines(&output.stdout), ["deep"]);
 }
 
 #[test]

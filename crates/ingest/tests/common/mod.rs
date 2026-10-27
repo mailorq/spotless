@@ -97,10 +97,19 @@ pub fn tool_dir() -> Option<PathBuf> {
 }
 
 pub fn setup_with(limits: Limits) -> Option<Setup> {
+    setup_at(limits, 0)
+}
+
+/// Like `setup_with`, with the quarantine nested until its path is at least `depth` long.
+pub fn setup_at(limits: Limits, depth: usize) -> Option<Setup> {
     let tools = tool_dir()?;
     let dir = tempfile::tempdir().unwrap();
-    let quarantine = dir.path().join("quarantine");
-    std::fs::create_dir(&quarantine).unwrap();
+    let mut parent = dir.path().to_path_buf();
+    while parent.as_os_str().len() < depth {
+        parent.push("a-rather-long-directory-name");
+    }
+    let quarantine = parent.join("quarantine");
+    std::fs::create_dir_all(&quarantine).unwrap();
     let ingest = Ingest::new(
         Toolset::unpinned(&tools).unwrap(),
         Quarantine::open(quarantine.clone()).unwrap(),
