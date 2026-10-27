@@ -176,6 +176,12 @@ impl Ingest {
             return Err(Rejection::Unreadable.into());
         }
 
+        // A remux copies packets without decoding them, and damage inside a packet changes no
+        // length, so a copied stream is decoded once to its end.
+        if !plan.transcode && plan.output != AudioContainer::Flac {
+            self.decode_fully(&output, &plan, cancel)?;
+        }
+
         if cancel.is_cancelled() {
             return Err(IngestError::Cancelled);
         }
@@ -321,6 +327,42 @@ impl Ingest {
             .min(self.limits.max_bytes)
     }
 
+    fn process_limits(&self, plan: &Plan) -> RunLimits {
+        let expected = plan.declared.unwrap_or(self.limits.max_duration);
+        RunLimits {
+            timeout: self
+                .limits
+                .min_process_timeout
+                .max(expected / self.limits.min_speed.max(1)),
+            max_stdout: MAX_PROCESS_ERRORS,
+            max_stderr: MAX_PROCESS_ERRORS,
+        }
+    }
+
+    /// Decodes the whole result with ffmpeg; any decode error refuses the file.
+    fn decode_fully(&self, path: &Path, plan: &Plan, cancel: &Cancel) -> Result<(), IngestError> {
+        let mut args: Vec<OsString> = ["-nostdin", "-hide_banner", "-loglevel", "error", "-xerror"]
+            .iter()
+            .map(OsString::from)
+            .collect();
+        args.extend(input_args(path, source_format(plan.output), &self.limits));
+        args.extend(["-map", "0:a:0", "-f", "null", "-"].map(OsString::from));
+        let args: Vec<&OsStr> = args.iter().map(OsString::as_os_str).collect();
+        let temp = path.parent().unwrap_or(path);
+        let result = run(
+            &self.tools.ffmpeg,
+            &args,
+            temp,
+            &self.process_limits(plan),
+            cancel,
+        )
+        .map_err(run_error)?;
+        if !result.status.success() || contains(&result.stderr, DEMUX_ERROR) {
+            return Err(Rejection::Undecodable.into());
+        }
+        Ok(())
+    }
+
     /// Writes the result and returns whether ffmpeg stopped reading the input on an error.
     fn convert(
         &self,
@@ -365,16 +407,14 @@ impl Ingest {
         if fs::symlink_metadata(output).is_ok() {
             return Err(io_error(output)(io::ErrorKind::AlreadyExists.into()));
         }
-        let expected = plan.declared.unwrap_or(self.limits.max_duration);
-        let limits = RunLimits {
-            timeout: self
-                .limits
-                .min_process_timeout
-                .max(expected / self.limits.min_speed.max(1)),
-            max_stdout: MAX_PROCESS_ERRORS,
-            max_stderr: MAX_PROCESS_ERRORS,
-        };
-        let result = run(&self.tools.ffmpeg, &args, temp, &limits, cancel).map_err(run_error)?;
+        let result = run(
+            &self.tools.ffmpeg,
+            &args,
+            temp,
+            &self.process_limits(plan),
+            cancel,
+        )
+        .map_err(run_error)?;
         if result.status.success() {
             let written = fs::metadata(output).map_or(0, |metadata| metadata.len());
             if written > budget {

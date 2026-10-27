@@ -145,6 +145,23 @@ fn data_appended_to_an_ogg_file_is_cut_away_however_long() {
 }
 
 #[test]
+fn mp4_packets_damaged_between_the_decode_windows_are_refused() {
+    let Some(setup) = setup() else { return };
+    // The decode check reads five seconds at the start, in the middle and at the end; the
+    // zeros cover about 10 to 23 s of AAC and 27 to 33 s of ALAC.
+    let aac = noise(&setup, "long.m4a", 60, &["-c:a", "aac", "-b:a", "128k"]);
+    let alac = noise(&setup, "long-alac.m4a", 60, &["-c:a", "alac"]);
+    for (source, from, to) in [(aac, 0.17, 0.38), (alac, 0.45, 0.55)] {
+        let mut bytes = fs::read(&source).unwrap();
+        let len = bytes.len() as f64;
+        bytes[(len * from) as usize..(len * to) as usize].fill(0);
+        let damaged = setup.path(&format!("damaged-{}", file_name(&source)));
+        fs::write(&damaged, bytes).unwrap();
+        assert_refused_as(&setup, &damaged, &[Rejection::Undecodable]);
+    }
+}
+
+#[test]
 fn a_matroska_file_damaged_in_the_middle_is_not_stored_with_a_gap() {
     let Some(setup) = setup() else { return };
     let webm = noise(&setup, "long.webm", 30, &["-c:a", "libopus"]);
