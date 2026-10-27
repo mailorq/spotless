@@ -663,6 +663,23 @@ fn flac_deeper_than_the_reencode_keeps_is_refused() {
 }
 
 #[test]
+fn flac_at_a_rate_the_player_cannot_decode_is_refused() {
+    let Some(setup) = setup() else { return };
+    let fast = setup.path("fast.flac");
+    setup.ffmpeg(&[
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=440:sample_rate=705600:duration=2",
+        "-c:a",
+        "flac",
+        fast.to_str().unwrap(),
+    ]);
+    assert_eq!(setup.probe_entry(&fast, "stream=sample_rate"), "705600");
+    assert_refused_as(&setup, &fast, &[Rejection::UnsupportedAudio]);
+}
+
+#[test]
 fn a_conversion_that_grows_past_the_size_limit_is_stopped_and_refused() {
     let Some(setup) = setup_with(Limits {
         max_bytes: 200_000,

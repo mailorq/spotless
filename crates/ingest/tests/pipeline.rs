@@ -106,7 +106,9 @@ fn streams_the_player_cannot_decode_are_converted_to_mp3() {
     let Some(setup) = setup() else { return };
     let opus = setup.tone("tone.opus", 3, &["-c:a", "libopus", "-b:a", "96k"]);
     let webm = setup.tone("tone.webm", 3, &["-c:a", "libopus", "-b:a", "96k"]);
-    for source in [opus, webm] {
+    let surround = setup.tone("surround.m4a", 3, &["-ac", "6", "-c:a", "aac"]);
+    assert_eq!(setup.probe_entry(&surround, "stream=profile"), "LC");
+    for source in [opus, webm, surround] {
         let ingested = setup
             .ingest
             .ingest_file(&source, None, StorageMode::Original, &Cancel::new())
@@ -114,6 +116,7 @@ fn streams_the_player_cannot_decode_are_converted_to_mp3() {
         assert!(ingested.transcoded);
         assert_eq!(ingested.audio.container, AudioContainer::Mp3);
         assert_eq!(ingested.audio.codec, "mp3");
+        assert_eq!(ingested.audio.channels, Some(2));
         assert_close(ingested.duration, Duration::from_secs(3));
     }
 }

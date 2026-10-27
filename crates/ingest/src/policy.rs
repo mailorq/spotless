@@ -84,14 +84,17 @@ const SAMPLE_RATES: std::ops::RangeInclusive<u32> = 8_000..=768_000;
 /// ffmpeg encodes FLAC deeper than this only in an experimental mode, and the player's
 /// decoding of such streams is not verified, so they are not stored.
 const MAX_FLAC_BITS: u32 = 24;
+/// The player's FLAC decoder takes no higher rate, the highest a FLAC frame header can state.
+const MAX_FLAC_RATE: u32 = 655_350;
 const MAX_CHANNELS: u32 = 8;
 
 /// Where an accepted codec is stored and whether it has to be converted first: the player
-/// decodes neither Opus nor AAC profiles other than LC.
+/// decodes neither Opus nor AAC other than LC in at most two channels.
 fn target(
     format: SourceFormat,
     codec: &str,
     profile: Option<&str>,
+    channels: Option<u32>,
 ) -> Option<(AudioContainer, bool)> {
     use SourceFormat::{Flac, Matroska, Mp3, Mp4, Ogg, Wav};
     Some(match (format, codec) {
@@ -100,7 +103,9 @@ fn target(
         (Ogg | Matroska, "vorbis") => (AudioContainer::Ogg, false),
         (Ogg | Matroska, "opus") => (AudioContainer::Mp3, true),
         (Mp4 | Matroska, "aac") => match profile {
-            Some("LC") => (AudioContainer::M4a, false),
+            Some("LC") if channels.is_some_and(|channels| channels <= 2) => {
+                (AudioContainer::M4a, false)
+            }
             _ => (AudioContainer::Mp3, true),
         },
         (Mp4, "alac") => (AudioContainer::M4a, false),
@@ -150,8 +155,13 @@ pub(crate) fn plan(
         }
     }
 
-    let (output, transcode) = target(format, &stream.codec, stream.profile.as_deref())
-        .ok_or(Rejection::UnsupportedCodec)?;
+    let (output, transcode) = target(
+        format,
+        &stream.codec,
+        stream.profile.as_deref(),
+        stream.channels,
+    )
+    .ok_or(Rejection::UnsupportedCodec)?;
     let (output, transcode) = match mode {
         StorageMode::Mp3 if output != AudioContainer::Mp3 => (AudioContainer::Mp3, true),
         _ => (output, transcode),
@@ -161,7 +171,9 @@ pub(crate) fn plan(
     if !SAMPLE_RATES.contains(&sample_rate) || !(1..=MAX_CHANNELS).contains(&channels) {
         return Err(Rejection::UnsupportedAudio);
     }
-    if output == AudioContainer::Flac && stream.bits.is_some_and(|bits| bits > MAX_FLAC_BITS) {
+    if output == AudioContainer::Flac
+        && (stream.bits.is_some_and(|bits| bits > MAX_FLAC_BITS) || sample_rate > MAX_FLAC_RATE)
+    {
         return Err(Rejection::UnsupportedAudio);
     }
 
@@ -288,10 +300,14 @@ mod tests {
     fn streams_the_player_cannot_decode_are_converted_to_mp3() {
         let mut he_aac = audio("aac");
         he_aac.profile = Some("HE-AAC".into());
+        let mut surround = audio("aac");
+        surround.profile = Some("LC".into());
+        surround.channels = Some(6);
         for (format, stream) in [
             (SourceFormat::Ogg, audio("opus")),
             (SourceFormat::Matroska, audio("opus")),
             (SourceFormat::Mp4, he_aac),
+            (SourceFormat::Mp4, surround),
         ] {
             let plan = decide(format, vec![stream]).unwrap();
             assert_eq!((plan.output, plan.transcode), (AudioContainer::Mp3, true));
@@ -408,6 +424,32 @@ mod tests {
                 Err(Rejection::CoverTooLarge)
             );
         }
+    }
+
+    #[test]
+    fn flac_above_the_highest_frame_header_rate_is_not_stored_as_flac() {
+        let rate = |codec: &str, rate: u32| {
+            let mut stream = audio(codec);
+            stream.sample_rate = Some(rate);
+            stream
+        };
+        assert!(decide(SourceFormat::Flac, vec![rate("flac", 655_350)]).is_ok());
+        assert_eq!(
+            decide(SourceFormat::Flac, vec![rate("flac", 705_600)]).unwrap_err(),
+            Rejection::UnsupportedAudio
+        );
+        assert!(decide(SourceFormat::Wav, vec![rate("pcm_s24le", 768_000)]).is_ok());
+        let converted = plan(
+            SourceFormat::Flac,
+            &probe(vec![rate("flac", 705_600)]),
+            &Limits::default(),
+            StorageMode::Mp3,
+        )
+        .unwrap();
+        assert_eq!(
+            (converted.output, converted.transcode),
+            (AudioContainer::Mp3, true)
+        );
     }
 
     #[test]
