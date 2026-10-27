@@ -181,7 +181,12 @@ pub(crate) fn plan(
         return Err(Rejection::UnsupportedAudio);
     }
 
-    let declared = stream.duration.or(probe.duration);
+    // A length only the container states (the Matroska segment duration) counts from
+    // timestamp zero, not from the first sample.
+    let start = stream.start.unwrap_or_default();
+    let declared = stream.duration.or(probe
+        .duration
+        .map(|duration| duration.saturating_sub(start)));
     if let Some(duration) = declared {
         if duration < limits.min_duration {
             return Err(Rejection::TooShort);
@@ -201,7 +206,7 @@ pub(crate) fn plan(
         output,
         transcode,
         declared,
-        start: stream.start.unwrap_or_default(),
+        start,
         sample_rate,
         channels,
         bits: stream.bits,
@@ -533,5 +538,18 @@ mod tests {
             decide(SourceFormat::Mp3, vec![stream]).unwrap().declared,
             Some(Duration::from_secs(90))
         );
+    }
+
+    #[test]
+    fn a_container_length_is_counted_from_the_first_sample() {
+        let mut late = audio("flac");
+        late.duration = None;
+        late.start = Some(Duration::from_secs(5));
+        let plan = decide(SourceFormat::Matroska, vec![late.clone()]).unwrap();
+        assert_eq!(plan.declared, Some(Duration::from_secs(175)));
+        assert_eq!(plan.start, Duration::from_secs(5));
+        late.duration = Some(Duration::from_secs(170));
+        let plan = decide(SourceFormat::Matroska, vec![late]).unwrap();
+        assert_eq!(plan.declared, Some(Duration::from_secs(170)));
     }
 }

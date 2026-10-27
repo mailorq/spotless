@@ -162,6 +162,24 @@ fn mp4_packets_damaged_between_the_decode_windows_are_refused() {
 }
 
 #[test]
+fn matroska_audio_that_starts_late_is_accepted_at_its_length() {
+    let Some(setup) = setup() else { return };
+    for (name, codec) in [("late.mka", "flac"), ("late.webm", "libvorbis")] {
+        let source = noise(&setup, name, 20, &["-c:a", codec, "-output_ts_offset", "5"]);
+        assert!(
+            setup
+                .probe_entry(&source, "format=duration")
+                .starts_with("25.")
+        );
+        for mode in [StorageMode::Original, StorageMode::Mp3] {
+            let ingested = ingest_in(&setup, &source, mode)
+                .unwrap_or_else(|error| panic!("{name} {mode:?}: {error}"));
+            assert_close(ingested.duration, 20.0);
+        }
+    }
+}
+
+#[test]
 fn a_matroska_file_damaged_in_the_middle_is_not_stored_with_a_gap() {
     let Some(setup) = setup() else { return };
     let webm = noise(&setup, "long.webm", 30, &["-c:a", "libopus"]);
