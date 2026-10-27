@@ -210,6 +210,53 @@ fn a_held_binary_still_runs() {
     assert_eq!(lines(&output.stdout), ["held"]);
 }
 
+#[cfg(windows)]
+#[test]
+fn a_directory_link_turned_elsewhere_after_the_check_does_not_change_the_binary() {
+    let dir = tempfile::tempdir().unwrap();
+    let checked = dir.path().join("checked");
+    let other = dir.path().join("other");
+    fs::create_dir_all(&checked).unwrap();
+    fs::create_dir_all(&other).unwrap();
+    copy_child(&checked, ToolKind::Ffmpeg);
+    fs::write(other.join(ToolKind::Ffmpeg.file_name()), b"not a program").unwrap();
+    let link = dir.path().join("link");
+    let junction = |target: &Path| {
+        let made = std::process::Command::new("cmd")
+            .arg("/C")
+            .arg("mklink")
+            .arg("/J")
+            .arg(&link)
+            .arg(target)
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{made:?}");
+    };
+    junction(&checked);
+    let tool = Tool::open(
+        ToolKind::Ffmpeg,
+        &link.join(ToolKind::Ffmpeg.file_name()),
+        None,
+    )
+    .unwrap();
+
+    // Removing a junction leaves its target alone; the directory of the held file itself
+    // cannot be moved aside.
+    fs::remove_dir(&link).unwrap();
+    junction(&other);
+    assert!(fs::rename(&checked, dir.path().join("moved")).is_err());
+    let work = tempfile::tempdir().unwrap();
+    let output = run(
+        &tool,
+        &[OsStr::new("echo"), OsStr::new("checked")],
+        work.path(),
+        &LIMITS,
+        &Cancel::new(),
+    )
+    .unwrap();
+    assert_eq!(lines(&output.stdout), ["checked"]);
+}
+
 #[cfg(unix)]
 #[test]
 fn a_binary_rewritten_in_place_with_its_old_time_is_not_started() {

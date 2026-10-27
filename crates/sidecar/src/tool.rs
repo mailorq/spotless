@@ -63,6 +63,12 @@ impl Tool {
         if !metadata.is_file() {
             return Err(ToolError::NotAFile(path));
         }
+        // Directory links on the way are resolved once, here: a link turned elsewhere later
+        // does not change which file starts.
+        let path = fs::canonicalize(&path).map_err(|source| ToolError::Io {
+            path: path.clone(),
+            source,
+        })?;
         let (guard, mut file) = Guard::open(&path)?;
         if let Some(expected) = expected {
             let actual = hash(&mut file).map_err(|source| ToolError::Io {
