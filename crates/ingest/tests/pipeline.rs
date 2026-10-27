@@ -124,7 +124,16 @@ fn flac_keeps_its_bit_depth_through_the_lossless_reencode() {
     let source = setup.tone(
         "deep.flac",
         3,
-        &["-c:a", "flac", "-sample_fmt", "s32", "-ar", "96000"],
+        &[
+            "-c:a",
+            "flac",
+            "-sample_fmt",
+            "s32",
+            "-bits_per_raw_sample",
+            "24",
+            "-ar",
+            "96000",
+        ],
     );
     assert_eq!(
         setup.probe_entry(&source, "stream=bits_per_raw_sample"),
