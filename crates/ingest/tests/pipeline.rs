@@ -122,6 +122,30 @@ fn streams_the_player_cannot_decode_are_converted_to_mp3() {
 }
 
 #[test]
+fn high_resolution_pcm_is_kept() {
+    let Some(setup) = setup() else { return };
+    let source = setup.path("hires.wav");
+    setup.ffmpeg(&[
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=440:sample_rate=384000:duration=2",
+        "-ac",
+        "2",
+        "-c:a",
+        "pcm_s32le",
+        source.to_str().unwrap(),
+    ]);
+    let ingested = setup
+        .ingest
+        .ingest_file(&source, None, StorageMode::Original, &Cancel::new())
+        .unwrap();
+    assert!(!ingested.transcoded);
+    assert_eq!(ingested.audio.sample_rate_hz, Some(384_000));
+    assert_eq!(ingested.audio.bitrate_kbps, Some(24_576));
+}
+
+#[test]
 fn a_stream_of_unknown_length_may_grow_in_the_conversion() {
     let Some(setup) = setup() else { return };
     // A live WebM has no segment duration; at 16 kbit/s the MP3 is about ten times larger.

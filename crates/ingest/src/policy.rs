@@ -37,7 +37,9 @@ impl Default for Limits {
             min_duration: Duration::from_millis(500),
             max_duration: Duration::from_secs(12 * 3600),
             min_kbps: 8,
-            max_kbps: 20_000,
+            // Plain 64-bit samples in eight channels at 768 kHz, the most the other bounds
+            // let through.
+            max_kbps: 768 * 8 * 64,
             max_cover_pixels: 25_000_000,
             max_covers: 3,
             probe_timeout: Duration::from_secs(30),
@@ -492,6 +494,25 @@ mod tests {
                 StorageMode::Original
             ),
             Err(Rejection::BitrateOutOfRange)
+        );
+
+        let pcm = |bit_rate| {
+            let mut stream = audio("pcm_f64le");
+            stream.sample_rate = Some(768_000);
+            stream.channels = Some(8);
+            let mut probe = probe(vec![stream]);
+            probe.bit_rate = Some(bit_rate);
+            plan(
+                SourceFormat::Wav,
+                &probe,
+                &Limits::default(),
+                StorageMode::Original,
+            )
+        };
+        assert!(pcm(768_000 * 8 * 64).is_ok());
+        assert_eq!(
+            pcm(768_000 * 8 * 64 + 1_000).unwrap_err(),
+            Rejection::BitrateOutOfRange
         );
     }
 
