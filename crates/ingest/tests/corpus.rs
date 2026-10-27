@@ -538,6 +538,33 @@ fn flac_deeper_than_the_reencode_keeps_is_refused() {
 }
 
 #[test]
+fn a_conversion_that_grows_past_the_size_limit_is_stopped_and_refused() {
+    let Some(setup) = setup_with(Limits {
+        max_bytes: 200_000,
+        ..Limits::default()
+    }) else {
+        return;
+    };
+    // Opus at 10 kbit/s becomes an MP3 many times its size.
+    let opus = setup.path("small.opus");
+    setup.ffmpeg(&[
+        "-f",
+        "lavfi",
+        "-i",
+        "anoisesrc=d=60:c=white:r=48000",
+        "-ac",
+        "2",
+        "-c:a",
+        "libopus",
+        "-b:a",
+        "10k",
+        opus.to_str().unwrap(),
+    ]);
+    assert!(fs::metadata(&opus).unwrap().len() < 200_000);
+    assert_refused_as(&setup, &opus, &[Rejection::TooLarge]);
+}
+
+#[test]
 fn files_over_the_size_limit_are_refused_before_they_are_read() {
     let Some(setup) = setup_with(Limits {
         max_bytes: 10_000,

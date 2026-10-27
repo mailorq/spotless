@@ -20,6 +20,10 @@ use crate::quarantine::{JobDir, Quarantine};
 /// the file counts as cut: encoder delay and padding account for a few frames.
 const TRUNCATION_TOLERANCE: Duration = Duration::from_millis(500);
 const MAX_PROCESS_ERRORS: usize = 64 << 10;
+/// The highest bit rate libmp3lame writes, in bytes per second.
+const MP3_MAX_BYTES_PER_SECOND: f64 = 320_000.0 / 8.0;
+/// Room for container headers and rounding on top of an estimated output size.
+const OUTPUT_SLACK: u64 = 1 << 20;
 const COPY_CHUNK: usize = 1 << 16;
 
 /// A checked file in the quarantine, ready to be imported into the library. Dropping it
@@ -119,7 +123,13 @@ impl Ingest {
         let output = job
             .path()
             .join(format!("output.{}", plan.output.extension()));
-        self.convert(&input, detected.format, &output, &plan, job.path(), cancel)?;
+        // The result and, later, its copy in the pool must both fit.
+        let budget = self.output_budget(&plan, input_len);
+        let parent = job.path();
+        if fs4::available_space(parent).map_err(io_error(parent))? < budget.saturating_mul(2) {
+            return Err(IngestError::NoSpace);
+        }
+        self.convert(&input, detected.format, &output, &plan, budget, cancel)?;
 
         // The result is checked as if it had arrived from outside: one plain stream in the
         // expected container that needs no further conversion.
@@ -266,15 +276,39 @@ impl Ingest {
         Ok(copied)
     }
 
+    /// The size the result may reach: a remux about the size of its input, a FLAC re-encode
+    /// at most the size of the plain samples, an MP3 conversion at most 320 kbit/s. A
+    /// conversion is often far larger than its input (Opus at 10 kbit/s grows thirty-fold),
+    /// so the input size alone says nothing about it.
+    fn output_budget(&self, plan: &Plan, input_len: u64) -> u64 {
+        let seconds = plan.declared.map(|duration| duration.as_secs_f64());
+        let estimate = if plan.transcode {
+            seconds.map(|seconds| seconds * MP3_MAX_BYTES_PER_SECOND)
+        } else if plan.output == AudioContainer::Flac {
+            let bytes_per_sample = f64::from(plan.bits.unwrap_or(32).div_ceil(8));
+            seconds.map(|seconds| {
+                seconds * f64::from(plan.sample_rate) * f64::from(plan.channels) * bytes_per_sample
+            })
+        } else {
+            Some(input_len as f64)
+        };
+        let estimate = estimate.map_or(input_len.saturating_mul(4), |bytes| bytes as u64);
+        estimate
+            .saturating_add(estimate / 50)
+            .saturating_add(OUTPUT_SLACK)
+            .min(self.limits.max_bytes)
+    }
+
     fn convert(
         &self,
         input: &Path,
         format: SourceFormat,
         output: &Path,
         plan: &Plan,
-        cwd: &Path,
+        budget: u64,
         cancel: &Cancel,
     ) -> Result<(), IngestError> {
+        let temp = output.parent().unwrap_or(output);
         let mut args: Vec<OsString> = ["-nostdin", "-hide_banner", "-loglevel", "error", "-n"]
             .iter()
             .map(OsString::from)
@@ -295,6 +329,9 @@ impl Ingest {
             .map(OsString::from),
         );
         args.extend(codec_args(plan).into_iter().map(OsString::from));
+        // ffmpeg stops writing once the output passes this size.
+        args.push("-fs".into());
+        args.push(budget.to_string().into());
         args.push("-f".into());
         args.push(muxer(plan.output).into());
         args.push(file_url(output));
@@ -314,16 +351,17 @@ impl Ingest {
             max_stdout: MAX_PROCESS_ERRORS,
             max_stderr: MAX_PROCESS_ERRORS,
         };
-        let result = run(&self.tools.ffmpeg, &args, cwd, &limits, cancel).map_err(run_error)?;
+        let result = run(&self.tools.ffmpeg, &args, temp, &limits, cancel).map_err(run_error)?;
         if result.status.success() {
+            let written = fs::metadata(output).map_or(0, |metadata| metadata.len());
+            if written > budget {
+                return Err(Rejection::TooLarge.into());
+            }
             return Ok(());
         }
-        // A full disk makes ffmpeg fail like a broken file would; the input size tells them
+        // A full disk makes ffmpeg fail like a broken file would; the space left tells them
         // apart.
-        let input_len = fs::metadata(input)
-            .map(|metadata| metadata.len())
-            .unwrap_or(0);
-        if fs4::available_space(cwd).is_ok_and(|space| space < input_len) {
+        if fs4::available_space(temp).is_ok_and(|space| space < budget) {
             return Err(IngestError::NoSpace);
         }
         Err(Rejection::Unreadable.into())
@@ -462,7 +500,7 @@ mod tests {
             SourceFormat::Wav,
             &output,
             &plan,
-            job.path(),
+            1 << 20,
             &Cancel::new(),
         );
         assert!(
