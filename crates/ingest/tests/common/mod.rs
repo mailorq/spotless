@@ -44,6 +44,8 @@ impl Setup {
 
     /// A stereo 44.1 kHz sine of `seconds` seconds encoded with `codec_args`.
     pub fn tone(&self, name: &str, seconds: u32, codec_args: &[&str]) -> PathBuf {
+        // The sine source reads a duration of zero as endless.
+        assert!(seconds > 0, "a tone needs a length");
         let path = self.path(name);
         let source = format!("sine=frequency=440:sample_rate=44100:duration={seconds}");
         let mut args = vec!["-f", "lavfi", "-i", &source, "-ac", "2"];
@@ -51,6 +53,20 @@ impl Setup {
         args.push(path.to_str().unwrap());
         self.ffmpeg(&args);
         path
+    }
+
+    /// One value ffprobe reports for `path`, such as `stream=bits_per_raw_sample`.
+    pub fn probe_entry(&self, path: &Path, entry: &str) -> String {
+        let ffprobe = self
+            .tools
+            .join(format!("ffprobe{}", env::consts::EXE_SUFFIX));
+        let output = Command::new(ffprobe)
+            .args(["-v", "error", "-show_entries", entry])
+            .args(["-of", "default=noprint_wrappers=1:nokey=1"])
+            .arg(path)
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&output.stdout).trim().to_owned()
     }
 
     /// Work directories left in the quarantine.

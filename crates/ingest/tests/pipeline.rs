@@ -119,6 +119,30 @@ fn streams_the_player_cannot_decode_are_converted_to_mp3() {
 }
 
 #[test]
+fn flac_keeps_its_bit_depth_through_the_lossless_reencode() {
+    let Some(setup) = setup() else { return };
+    let source = setup.tone(
+        "deep.flac",
+        3,
+        &["-c:a", "flac", "-sample_fmt", "s32", "-ar", "96000"],
+    );
+    assert_eq!(
+        setup.probe_entry(&source, "stream=bits_per_raw_sample"),
+        "24"
+    );
+    let ingested = setup
+        .ingest
+        .ingest_file(&source, None, StorageMode::Original, &Cancel::new())
+        .unwrap();
+    assert_eq!(ingested.audio.sample_rate_hz, Some(96_000));
+    assert_eq!(
+        setup.probe_entry(ingested.path(), "stream=bits_per_raw_sample"),
+        "24"
+    );
+    assert!(!ingested.transcoded);
+}
+
+#[test]
 fn mp3_mode_converts_lossless_files() {
     let Some(setup) = setup() else { return };
     let source = setup.tone("tone.flac", 3, &["-c:a", "flac"]);

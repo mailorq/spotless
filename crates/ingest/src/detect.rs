@@ -194,6 +194,24 @@ fn mpeg(bytes: &[u8]) -> Option<Detected> {
     })
 }
 
+/// Where the last complete MPEG frame of an MP3 file ends. ffmpeg copies data that follows
+/// the last frame as one more packet, so a remuxed file is cut back to this length. Only
+/// the four header bytes of each frame are read.
+pub(crate) fn mp3_audio_end(file: &mut (impl Read + Seek)) -> io::Result<u64> {
+    let len = file.seek(SeekFrom::End(0))?;
+    let mut position = id3_len(&read_at(file, 0, 10)?).unwrap_or(0);
+    let mut header = [0u8; 4];
+    while position + 4 <= len {
+        file.seek(SeekFrom::Start(position))?;
+        file.read_exact(&mut header)?;
+        match frame(&header) {
+            Some(next) if position + next.len as u64 <= len => position += next.len as u64,
+            _ => break,
+        }
+    }
+    Ok(position.min(len))
+}
+
 fn frames_follow(bytes: &[u8]) -> bool {
     let Some(first) = frame(bytes) else {
         return false;
@@ -298,6 +316,23 @@ mod tests {
             bytes[offset..offset + 4].copy_from_slice(tag);
             assert!(detect_bytes(&bytes).unwrap().exact_length, "{tag:?}");
         }
+    }
+
+    #[test]
+    fn the_mp3_audio_ends_after_the_last_complete_frame() {
+        let end = |bytes: &[u8]| mp3_audio_end(&mut Cursor::new(bytes)).unwrap();
+        let mut bytes = id3(10, false);
+        let tag = bytes.len() as u64;
+        bytes.extend(frames(3));
+        assert_eq!(end(&bytes), tag + 3 * 417);
+        bytes.extend(b"<html>appended</html>");
+        assert_eq!(end(&bytes), tag + 3 * 417);
+        let mut partial = frames(3);
+        partial.extend(&HEADER);
+        partial.extend([0u8; 100]);
+        assert_eq!(end(&partial), 3 * 417);
+        assert_eq!(end(b"junk"), 0);
+        assert_eq!(end(&id3(500, false)[..20]), 20);
     }
 
     #[test]

@@ -9,7 +9,7 @@ use std::time::Duration;
 use spotless_core::{AudioCheck, AudioCheckError, AudioContainer, AudioProperties};
 use spotless_sidecar::{Cancel, RunLimits, Toolset, run};
 
-use crate::detect::{SourceFormat, detect};
+use crate::detect::{SourceFormat, detect, mp3_audio_end};
 use crate::error::{IngestError, Rejection, io_error};
 use crate::policy::{Limits, Plan, StorageMode, lossless, plan, source_format};
 use crate::probe::{file_url, input_args, probe, run_error};
@@ -125,6 +125,9 @@ impl Ingest {
         let metadata = fs::symlink_metadata(&output).map_err(|_| Rejection::Unreadable)?;
         if !metadata.is_file() {
             return Err(Rejection::Unreadable.into());
+        }
+        if plan.output == AudioContainer::Mp3 && !plan.transcode {
+            cut_after_last_frame(&output)?;
         }
         let written = probe(
             &self.tools.ffprobe,
@@ -297,7 +300,14 @@ impl Ingest {
 
 fn codec_args(plan: &Plan) -> Vec<String> {
     if !plan.transcode {
-        return vec!["-c:a".into(), "copy".into()];
+        // FLAC is decoded and encoded again: that is lossless, keeps the sample format, and
+        // unlike a copy cannot carry data appended after the last frame.
+        let codec = if plan.output == AudioContainer::Flac {
+            "flac"
+        } else {
+            "copy"
+        };
+        return vec!["-c:a".into(), codec.into()];
     }
     // libmp3lame takes at most two channels and at most 48 kHz.
     let mut args: Vec<String> = ["-c:a", "libmp3lame", "-q:a", "0"]
@@ -311,6 +321,20 @@ fn codec_args(plan: &Plan) -> Vec<String> {
         args.extend(["-ar".into(), "48000".into()]);
     }
     args
+}
+
+fn cut_after_last_frame(path: &Path) -> Result<(), IngestError> {
+    let mut file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)
+        .map_err(io_error(path))?;
+    let end = mp3_audio_end(&mut file).map_err(io_error(path))?;
+    let len = file.metadata().map_err(io_error(path))?.len();
+    if end < len {
+        file.set_len(end).map_err(io_error(path))?;
+    }
+    Ok(())
 }
 
 fn muxer(container: AudioContainer) -> &'static str {
