@@ -2,7 +2,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::str::FromStr;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use rusqlite::types::Type;
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
@@ -40,6 +40,9 @@ pub(crate) struct Store {
     readers: Mutex<Vec<Connection>>,
     writer: Mutex<Connection>,
     path: PathBuf,
+    /// Present when SQLite locks the shared memory through one handle per process
+    /// (`db::uses_shared_lock_handle`); every transaction then holds it.
+    serial: Option<Mutex<()>>,
 }
 
 impl Drop for Store {
@@ -56,11 +59,20 @@ impl Drop for Store {
 
 impl Store {
     pub(crate) fn new(writer: Connection, path: PathBuf) -> Self {
+        let serial = db::uses_shared_lock_handle(&path).then(|| Mutex::new(()));
         Self {
             readers: Mutex::new(Vec::new()),
             writer: Mutex::new(writer),
             path,
+            serial,
         }
+    }
+
+    /// Lock order: the writer connection, then this.
+    fn serialize(&self) -> Option<MutexGuard<'_, ()>> {
+        self.serial
+            .as_ref()
+            .map(|serial| serial.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
     pub(crate) fn write<T>(
@@ -70,6 +82,7 @@ impl Store {
         // A panic inside `operation` drops the transaction, which rolls it back, so the
         // connection behind a poisoned mutex is still consistent.
         let mut connection = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
+        let _serial = self.serialize();
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let value = operation(&transaction)?;
         transaction.commit()?;
@@ -80,6 +93,7 @@ impl Store {
     /// holds a snapshot that the merge cannot pass.
     pub(crate) fn checkpoint(&self) -> Result<()> {
         let connection = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
+        let _serial = self.serialize();
         let busy: i64 =
             connection.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))?;
         if busy == 0 {
@@ -109,6 +123,7 @@ impl Store {
     }
 
     fn with_reader<T>(&self, operation: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
+        let _serial = self.serialize();
         let pooled = self
             .readers
             .lock()
@@ -730,4 +745,124 @@ fn touch_playlist(transaction: &Transaction<'_>, playlist: &str, now: i64) -> Re
         params![playlist, now],
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::thread;
+    use std::time::Duration;
+
+    use super::*;
+
+    /// A store over a database with one scratch table, so writes grow the log quickly.
+    fn store(dir: &Path) -> Arc<Store> {
+        std::fs::create_dir_all(dir).unwrap();
+        let path = dir.join("library.db");
+        let writer = db::create_writer(&path).unwrap();
+        writer
+            .execute_batch("CREATE TABLE scratch (data BLOB NOT NULL);")
+            .unwrap();
+        Arc::new(Store::new(writer, path))
+    }
+
+    fn insert(store: &Store, bytes: usize) {
+        store
+            .write(|transaction| {
+                transaction.execute(
+                    "INSERT INTO scratch (data) VALUES (zeroblob(?1))",
+                    [i64::try_from(bytes).unwrap()],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    fn count(store: &Store) -> i64 {
+        store
+            .read(|connection| {
+                Ok(connection.query_row("SELECT count(*) FROM scratch", [], |row| row.get(0))?)
+            })
+            .unwrap()
+    }
+
+    /// Writers and readers that overlap the whole time, as during an import with the library
+    /// on screen.
+    fn overlap(
+        store: &Arc<Store>,
+        writes: usize,
+        bytes: usize,
+        read: fn(&Store),
+        mut sample: impl FnMut(),
+    ) {
+        let done = Arc::new(AtomicBool::new(false));
+        let readers: Vec<_> = (0..4)
+            .map(|_| {
+                let (store, done) = (Arc::clone(store), Arc::clone(&done));
+                thread::spawn(move || {
+                    while !done.load(Ordering::SeqCst) {
+                        read(&store);
+                    }
+                })
+            })
+            .collect();
+        let writers: Vec<_> = (0..2)
+            .map(|_| {
+                let store = Arc::clone(store);
+                thread::spawn(move || {
+                    for _ in 0..writes {
+                        insert(&store, bytes);
+                    }
+                })
+            })
+            .collect();
+        while !writers.iter().all(|writer| writer.is_finished()) {
+            sample();
+            thread::sleep(Duration::from_millis(5));
+        }
+        for writer in writers {
+            writer.join().unwrap();
+        }
+        done.store(true, Ordering::SeqCst);
+        for reader in readers {
+            reader.join().unwrap();
+        }
+    }
+
+    fn assert_log_truncated_after_overlap(dir: &Path, writes: usize) {
+        let store = store(dir);
+        overlap(
+            &store,
+            writes,
+            4096,
+            |store| {
+                count(store);
+            },
+            || {},
+        );
+        assert_eq!(count(&store), 2 * i64::try_from(writes).unwrap());
+        store.checkpoint().unwrap();
+        let wal = std::fs::metadata(dir.join("library.db-wal")).unwrap();
+        assert_eq!(wal.len(), 0);
+    }
+
+    #[test]
+    fn overlapping_transactions_leave_no_lock_that_blocks_a_checkpoint() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_log_truncated_after_overlap(dir.path(), 150);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_library_path_beyond_max_path_runs_one_transaction_at_a_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut deep = dir.path().to_path_buf();
+        while deep.as_os_str().len() < 300 {
+            deep.push("a-rather-long-directory-name");
+        }
+        assert!(db::uses_shared_lock_handle(&deep.join("library.db")));
+        assert_log_truncated_after_overlap(&deep, 150);
+    }
 }
