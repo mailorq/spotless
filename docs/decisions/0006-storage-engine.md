@@ -1,6 +1,6 @@
 # 0006 Library database engine and schema management
 
-Date verified: 2026-10-19 (crates.io API, docs.rs, sqlite.org, the rusqlite repository at tag v0.40.2)
+Date verified: 2026-10-19 (crates.io API, docs.rs, sqlite.org, the rusqlite repository at tag v0.40.2); lock handle and log size findings 2026-10-27 (bundled SQLite 3.53.2 sources, measurements on Windows 11)
 
 ## Finding
 
