@@ -110,7 +110,7 @@ impl Ingest {
             &input,
             detected.format,
             job.path(),
-            self.limits.probe_timeout,
+            &self.limits,
             cancel,
         )?;
         let plan = plan(detected.format, &probed, &self.limits, mode)?;
@@ -134,7 +134,7 @@ impl Ingest {
             &output,
             source_format(plan.output),
             job.path(),
-            self.limits.probe_timeout,
+            &self.limits,
             cancel,
         )?;
         let stored = self::plan(
@@ -247,7 +247,7 @@ impl Ingest {
             .iter()
             .map(OsString::from)
             .collect();
-        args.extend(input_args(input, format));
+        args.extend(input_args(input, format, &self.limits));
         args.extend(
             [
                 "-map".to_owned(),

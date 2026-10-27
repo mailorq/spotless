@@ -16,8 +16,12 @@ pub struct Limits {
     pub max_duration: Duration,
     pub min_kbps: u64,
     pub max_kbps: u64,
-    /// Width times height of embedded cover art.
+    /// Width times height of one embedded picture. ffmpeg and ffprobe refuse to decode a
+    /// larger one, so a forged size never costs its memory.
     pub max_cover_pixels: u64,
+    /// Embedded pictures besides the audio stream. ffprobe and ffmpeg decode every picture
+    /// before the rules see them and keep them all in memory at once.
+    pub max_covers: usize,
     pub probe_timeout: Duration,
     /// Remuxing and transcoding get at least this long, and more for long files.
     pub min_process_timeout: Duration,
@@ -34,7 +38,8 @@ impl Default for Limits {
             max_duration: Duration::from_secs(12 * 3600),
             min_kbps: 8,
             max_kbps: 20_000,
-            max_cover_pixels: 40_000_000,
+            max_cover_pixels: 25_000_000,
+            max_covers: 3,
             probe_timeout: Duration::from_secs(30),
             min_process_timeout: Duration::from_secs(60),
             min_speed: 5,
@@ -115,11 +120,15 @@ pub(crate) fn plan(
     if audio.next().is_some() {
         return Err(Rejection::MultipleAudioStreams);
     }
-    for other in probe
+    let others: Vec<_> = probe
         .streams
         .iter()
         .filter(|stream| stream.kind != StreamKind::Audio)
-    {
+        .collect();
+    if others.len() > limits.max_covers {
+        return Err(Rejection::ExtraStreams);
+    }
+    for other in others {
         let cover = other.kind == StreamKind::Video
             && other.attached_picture
             && COVER_CODECS.contains(&other.codec.as_str());
@@ -340,6 +349,19 @@ mod tests {
                 Err(Rejection::ExtraStreams)
             );
         }
+    }
+
+    #[test]
+    fn more_pictures_than_allowed_are_refused() {
+        let allowed = Limits::default().max_covers;
+        let mut streams = vec![audio("mp3")];
+        streams.extend((0..allowed).map(|_| cover(600, 600)));
+        assert!(decide(SourceFormat::Mp3, streams.clone()).is_ok());
+        streams.push(cover(600, 600));
+        assert_eq!(
+            decide(SourceFormat::Mp3, streams),
+            Err(Rejection::ExtraStreams)
+        );
     }
 
     #[test]

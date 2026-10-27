@@ -252,6 +252,45 @@ fn a_cover_bomb_is_refused_without_being_decoded() {
 }
 
 #[test]
+fn files_with_more_pictures_than_allowed_are_refused() {
+    let Some(setup) = setup() else { return };
+    let tone = setup.tone("tone.mp3", 3, &["-c:a", "libmp3lame"]);
+    let picture = setup.path("picture.png");
+    setup.ffmpeg(&[
+        "-f",
+        "lavfi",
+        "-i",
+        "color=c=green:s=64x64",
+        "-frames:v",
+        "1",
+        picture.to_str().unwrap(),
+    ]);
+    let many = setup.path("many.mp3");
+    let mut args = vec!["-i", tone.to_str().unwrap()];
+    for _ in 0..5 {
+        args.extend(["-i", picture.to_str().unwrap()]);
+    }
+    args.extend(["-map", "0:a"]);
+    let maps: Vec<String> = (1..=5).map(|input| format!("{input}:v")).collect();
+    for map in &maps {
+        args.extend(["-map", map.as_str()]);
+    }
+    args.extend([
+        "-c",
+        "copy",
+        "-disposition:v",
+        "attached_pic",
+        many.to_str().unwrap(),
+    ]);
+    setup.ffmpeg(&args);
+    assert_refused_as(
+        &setup,
+        &many,
+        &[Rejection::ExtraStreams, Rejection::Unreadable],
+    );
+}
+
+#[test]
 fn files_without_audio_are_refused() {
     let Some(setup) = setup() else { return };
     let header_only = setup.path("header.wav");

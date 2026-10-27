@@ -8,6 +8,7 @@ use spotless_sidecar::{Cancel, RunError, RunLimits, Tool, run};
 
 use crate::detect::SourceFormat;
 use crate::error::{IngestError, Rejection};
+use crate::policy::Limits;
 
 /// Decoders ffmpeg and ffprobe may open while they read a file: the audio codecs the library
 /// accepts and the image codecs of cover art. Every other decoder is out of reach of a
@@ -53,12 +54,20 @@ pub(crate) struct Probe {
 }
 
 /// The ffmpeg input options shared by probing and remuxing: the demuxer is forced, only
-/// local files can be opened, only the listed decoders run, and allocations are bounded.
-pub(crate) fn input_args(path: &Path, format: SourceFormat) -> Vec<OsString> {
+/// local files can be opened, only the listed decoders run, allocations are bounded, and a
+/// picture larger than the limit or more pictures than allowed stop the read before
+/// anything is decoded.
+pub(crate) fn input_args(path: &Path, format: SourceFormat, limits: &Limits) -> Vec<OsString> {
     let demuxer = format.demuxer();
+    let max_pixels = limits.max_cover_pixels.to_string();
+    let max_streams = (limits.max_covers + 1).to_string();
     let mut args: Vec<OsString> = [
         "-max_alloc",
         MAX_ALLOC,
+        "-max_pixels",
+        &max_pixels,
+        "-max_streams",
+        &max_streams,
         "-protocol_whitelist",
         "file",
         "-format_whitelist",
@@ -88,27 +97,27 @@ pub(crate) fn probe(
     ffprobe: &Tool,
     path: &Path,
     format: SourceFormat,
-    cwd: &Path,
-    timeout: Duration,
+    temp: &Path,
+    limits: &Limits,
     cancel: &Cancel,
 ) -> Result<Probe, IngestError> {
     let mut args: Vec<OsString> = ["-hide_banner", "-loglevel", "error"]
         .iter()
         .map(OsString::from)
         .collect();
-    args.extend(input_args(path, format));
+    args.extend(input_args(path, format, limits));
     args.extend(
         ["-of", "json", "-show_entries", ENTRIES]
             .iter()
             .map(OsString::from),
     );
     let args: Vec<&OsStr> = args.iter().map(OsString::as_os_str).collect();
-    let limits = RunLimits {
-        timeout,
+    let run_limits = RunLimits {
+        timeout: limits.probe_timeout,
         max_stdout: MAX_OUTPUT,
         max_stderr: MAX_ERRORS,
     };
-    let output = run(ffprobe, &args, cwd, &limits, cancel).map_err(run_error)?;
+    let output = run(ffprobe, &args, temp, &run_limits, cancel).map_err(run_error)?;
     if !output.status.success() {
         return Err(Rejection::Unreadable.into());
     }
@@ -262,7 +271,12 @@ mod tests {
 
     #[test]
     fn input_paths_go_through_the_file_protocol_with_a_forced_demuxer() {
-        let args = input_args(Path::new("concat:a|b"), SourceFormat::Mp4);
+        let limits = Limits {
+            max_cover_pixels: 1234,
+            max_covers: 2,
+            ..Limits::default()
+        };
+        let args = input_args(Path::new("concat:a|b"), SourceFormat::Mp4, &limits);
         let text: Vec<String> = args
             .iter()
             .map(|arg| arg.to_string_lossy().into_owned())
@@ -273,6 +287,9 @@ mod tests {
         assert_eq!(text[position("-format_whitelist") + 1], "mov");
         assert_eq!(text[position("-protocol_whitelist") + 1], "file");
         assert_eq!(text[position("-max_alloc") + 1], MAX_ALLOC);
+        assert_eq!(text[position("-max_pixels") + 1], "1234");
+        assert_eq!(text[position("-max_streams") + 1], "3");
+        assert!(position("-max_streams") < position("-i"));
         assert!(position("-f") < position("-i"));
     }
 }
