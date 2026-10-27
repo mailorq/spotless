@@ -81,6 +81,24 @@ fn is_public_v4(address: Ipv4Addr) -> bool {
         || (a == 198 && (18..20).contains(&b)))
 }
 
+/// IPv6 blocks of the IANA special-purpose registry that are not public unicast space:
+/// local-use NAT64, IPv4-translated, discard-only, IETF protocol assignments (Teredo among
+/// them), documentation, SRv6 segment identifiers and the deprecated site-local block.
+const SPECIAL_V6: [(Ipv6Addr, u32); 8] = [
+    (Ipv6Addr::new(0x64, 0xff9b, 1, 0, 0, 0, 0, 0), 48),
+    (Ipv6Addr::new(0, 0, 0, 0, 0xffff, 0, 0, 0), 96),
+    (Ipv6Addr::new(0x100, 0, 0, 0, 0, 0, 0, 0), 64),
+    (Ipv6Addr::new(0x2001, 0, 0, 0, 0, 0, 0, 0), 23),
+    (Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 0), 32),
+    (Ipv6Addr::new(0x3fff, 0, 0, 0, 0, 0, 0, 0), 20),
+    (Ipv6Addr::new(0x5f00, 0, 0, 0, 0, 0, 0, 0), 16),
+    (Ipv6Addr::new(0xfec0, 0, 0, 0, 0, 0, 0, 0), 10),
+];
+
+fn in_block(address: Ipv6Addr, (prefix, len): (Ipv6Addr, u32)) -> bool {
+    (u128::from(address) ^ u128::from(prefix)) >> (128 - len) == 0
+}
+
 fn is_public_v6(address: Ipv6Addr) -> bool {
     if let Some(mapped) = address.to_ipv4_mapped() {
         return is_public_v4(mapped);
@@ -103,8 +121,8 @@ fn is_public_v6(address: Ipv6Addr) -> bool {
         || address.is_multicast()
         || address.is_unique_local()
         || address.is_unicast_link_local()
-        || (segments[0] == 0x2001 && segments[1] == 0x0db8)
-        || segments[..5] == [0, 0, 0, 0, 0])
+        || segments[..5] == [0, 0, 0, 0, 0]
+        || SPECIAL_V6.iter().any(|block| in_block(address, *block)))
 }
 
 #[cfg(test)]
@@ -196,6 +214,15 @@ mod tests {
             "fe80::1",
             "ff02::1",
             "2001:db8::1",
+            "64:ff9b:1::a00:1",
+            "64:ff9b:1::7f00:1",
+            "::ffff:0:a00:1",
+            "fec0::1",
+            "100::1",
+            "2001::1",
+            "2001:20::1",
+            "3fff::1",
+            "5f00::1",
         ] {
             assert!(!public(address), "{address}");
         }
@@ -211,6 +238,7 @@ mod tests {
             "172.32.0.1",
             "198.20.0.1",
             "2606:4700:4700::1111",
+            "2001:4860:4860::8888",
             "::ffff:8.8.8.8",
             "64:ff9b::808:808",
             "2002:808:808::",
