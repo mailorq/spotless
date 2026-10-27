@@ -388,3 +388,68 @@ impl Drop for Permit<'_> {
         self.0.released.notify_one();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use spotless_core::DecodedAudio;
+
+    use super::*;
+
+    struct Refuse;
+
+    impl AudioCheck for Refuse {
+        fn check(&self, _: &Path, _: AudioContainer) -> Result<DecodedAudio, AudioCheckError> {
+            Err(AudioCheckError::Undecodable)
+        }
+    }
+
+    #[test]
+    fn a_file_waiting_at_the_output_path_is_never_taken_for_the_result() {
+        let dir = tempfile::tempdir().unwrap();
+        let tools = dir.path().join("tools");
+        fs::create_dir(&tools).unwrap();
+        for name in ["ffmpeg", "ffprobe"] {
+            fs::write(
+                tools.join(format!("{name}{}", std::env::consts::EXE_SUFFIX)),
+                b"",
+            )
+            .unwrap();
+        }
+        let quarantine = dir.path().join("quarantine");
+        fs::create_dir(&quarantine).unwrap();
+        let ingest = Ingest::new(
+            Toolset::unpinned(&tools).unwrap(),
+            Quarantine::open(quarantine).unwrap(),
+            Arc::new(Refuse),
+            Limits::default(),
+            1,
+        );
+        let job = ingest.quarantine.job().unwrap();
+        let input = job.path().join("input");
+        fs::write(&input, b"RIFF").unwrap();
+        let output = job.path().join("output.wav");
+        fs::write(&output, b"planted").unwrap();
+        let plan = Plan {
+            stream: 0,
+            codec: "pcm_s16le".into(),
+            output: AudioContainer::Wav,
+            transcode: false,
+            declared: Some(Duration::from_secs(1)),
+            sample_rate: 44_100,
+            channels: 1,
+        };
+        let result = ingest.convert(
+            &input,
+            SourceFormat::Wav,
+            &output,
+            &plan,
+            job.path(),
+            &Cancel::new(),
+        );
+        assert!(
+            matches!(&result, Err(IngestError::Io { source, .. }) if source.kind() == io::ErrorKind::AlreadyExists),
+            "{result:?}"
+        );
+        assert_eq!(fs::read(&output).unwrap(), b"planted");
+    }
+}
