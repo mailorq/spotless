@@ -293,7 +293,12 @@ impl Ingest {
     fn output_budget(&self, plan: &Plan, input_len: u64) -> u64 {
         let seconds = plan.declared.map(|duration| duration.as_secs_f64());
         let estimate = if plan.transcode {
-            seconds.map(|seconds| seconds * MP3_MAX_BYTES_PER_SECOND)
+            // An input that states no length (a live WebM) is taken to be as long as its size
+            // allows at the lowest accepted bit rate.
+            let seconds = seconds.unwrap_or_else(|| {
+                input_len as f64 * 8.0 / (self.limits.min_kbps.max(1) as f64 * 1000.0)
+            });
+            Some(seconds * MP3_MAX_BYTES_PER_SECOND)
         } else if plan.output == AudioContainer::Flac {
             let bytes_per_sample = f64::from(plan.bits.unwrap_or(32).div_ceil(8));
             seconds.map(|seconds| {

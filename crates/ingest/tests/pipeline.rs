@@ -119,6 +119,38 @@ fn streams_the_player_cannot_decode_are_converted_to_mp3() {
 }
 
 #[test]
+fn a_stream_of_unknown_length_may_grow_in_the_conversion() {
+    let Some(setup) = setup() else { return };
+    // A live WebM has no segment duration; at 16 kbit/s the MP3 is about ten times larger.
+    let source = setup.path("live.webm");
+    setup.ffmpeg(&[
+        "-f",
+        "lavfi",
+        "-i",
+        "anoisesrc=d=240:c=pink:r=48000",
+        "-ac",
+        "2",
+        "-c:a",
+        "libopus",
+        "-b:a",
+        "16k",
+        "-live",
+        "1",
+        source.to_str().unwrap(),
+    ]);
+    assert_eq!(setup.probe_entry(&source, "format=duration"), "N/A");
+    let ingested = setup
+        .ingest
+        .ingest_file(&source, None, StorageMode::Original, &Cancel::new())
+        .unwrap();
+    assert!(ingested.transcoded);
+    assert!(
+        fs::metadata(ingested.path()).unwrap().len() > fs::metadata(&source).unwrap().len() * 4
+    );
+    assert_close(ingested.duration, Duration::from_secs(240));
+}
+
+#[test]
 fn flac_keeps_its_bit_depth_through_the_lossless_reencode() {
     let Some(setup) = setup() else { return };
     let source = setup.tone(
