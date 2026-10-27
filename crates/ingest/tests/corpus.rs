@@ -210,6 +210,24 @@ fn assert_close(actual: std::time::Duration, seconds: f64) {
 }
 
 #[test]
+fn a_variable_rate_mp3_with_much_appended_data_keeps_its_recorded_length() {
+    let Some(setup) = setup() else { return };
+    let source = noise(&setup, "vbr.mp3", 20, &["-c:a", "libmp3lame", "-q:a", "2"]);
+    let mut bytes = fs::read(&source).unwrap();
+    // More than a sixteenth of the size: ffmpeg then distrusts the Xing frame.
+    let junk = b"<html>APPENDED-MARKER</html>".repeat(bytes.len() / 4 / 28);
+    bytes.extend(junk);
+    let path = setup.path("vbr-appended.mp3");
+    fs::write(&path, bytes).unwrap();
+    let ingested = ingest(&setup, &path).unwrap();
+    assert!(!contains(
+        &fs::read(ingested.path()).unwrap(),
+        b"APPENDED-MARKER"
+    ));
+    assert_close(ingested.duration, 20.0);
+}
+
+#[test]
 fn data_between_mp3_frames_is_dropped_and_the_audio_kept() {
     let Some(setup) = setup() else { return };
     let source = setup.tone(

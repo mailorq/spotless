@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use std::io::{self, Read, Seek, SeekFrom};
+use std::time::Duration;
 
 /// Containers recognized by their first bytes. Anything else is refused before an external
 /// tool reads it; the file name and a declared MIME type are never consulted.
@@ -31,11 +32,15 @@ impl SourceFormat {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Detected {
     pub format: SourceFormat,
-    /// A length the container states is exact (an MP3 Xing, Info or VBRI frame, a FLAC sample
-    /// count, the WAV and MP4 headers, the Matroska segment duration), so a shorter stream is
-    /// a cut or damaged file. ffprobe reports no length for Matroska without that element; for
-    /// Ogg it estimates one from the bit rate when the last page is not found.
+    /// The length ffprobe reports is the one the container records (a FLAC sample count, the
+    /// WAV and MP4 headers, the Matroska segment duration), so a shorter stream is a cut or
+    /// damaged file. ffprobe reports no length for Matroska without that element; for Ogg it
+    /// estimates one from the bit rate when the last page is not found.
     pub exact_length: bool,
+    /// The length an MP3 Xing, Info or VBRI frame records. It is read here because ffmpeg
+    /// ignores the frame and estimates a length from the bit rate once the file is more than
+    /// a sixteenth larger than the frame states, as appended data makes it.
+    pub recorded_length: Option<Duration>,
     /// The file size the header states (the RIFF size of a WAV file); a smaller file was
     /// cut. ffprobe measures a WAV file by its actual size and cannot tell.
     pub expected_len: Option<u64>,
@@ -56,6 +61,7 @@ pub fn detect(file: &mut (impl Read + Seek)) -> io::Result<Option<Detected>> {
         Some(Detected {
             format,
             exact_length,
+            recorded_length: None,
             expected_len: None,
         })
     };
@@ -77,6 +83,7 @@ pub fn detect(file: &mut (impl Read + Seek)) -> io::Result<Option<Detected>> {
         return Ok(Some(Detected {
             format: SourceFormat::Wav,
             exact_length: true,
+            recorded_length: None,
             expected_len,
         }));
     }
@@ -130,6 +137,7 @@ fn flac(head: &[u8]) -> Detected {
     Detected {
         format: SourceFormat::Flac,
         exact_length: samples > 0,
+        recorded_length: None,
         expected_len: None,
     }
 }
@@ -191,7 +199,8 @@ fn mpeg(bytes: &[u8]) -> Option<Detected> {
     let first = frame(&bytes[start..])?;
     Some(Detected {
         format: SourceFormat::Mp3,
-        exact_length: has_length_frame(&bytes[start..], first),
+        exact_length: false,
+        recorded_length: recorded_length(&bytes[start..], first),
         expected_len: None,
     })
 }
@@ -212,16 +221,35 @@ fn frames_follow(bytes: &[u8]) -> bool {
     true
 }
 
-/// A Xing or Info frame (after the side information) or a VBRI frame (at a fixed offset)
-/// records the number of frames.
-fn has_length_frame(bytes: &[u8], first: Frame) -> bool {
+/// The number of frames a Xing or Info frame (after the side information, when its flags say
+/// it is there) or a VBRI frame (at a fixed offset) records, as a length.
+fn recorded_length(bytes: &[u8], first: Frame) -> Option<Duration> {
     let side_info = match (first.mpeg1, first.mono) {
         (true, false) => 32,
         (true, true) | (false, false) => 17,
         (false, true) => 9,
     };
     let at = |offset: usize, tag: &[u8]| bytes.get(offset..offset + tag.len()) == Some(tag);
-    at(4 + side_info, b"Xing") || at(4 + side_info, b"Info") || at(36, b"VBRI")
+    let word = |offset: usize| {
+        let bytes = bytes.get(offset..offset + 4)?;
+        Some(u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+    };
+    let xing = 4 + side_info;
+    let frames = if at(xing, b"Xing") || at(xing, b"Info") {
+        word(xing + 4)
+            .filter(|flags| flags & 1 != 0)
+            .and_then(|_| word(xing + 8))
+    } else if at(36, b"VBRI") {
+        word(50)
+    } else {
+        None
+    }?;
+    let samples: u64 = if first.mpeg1 { 1152 } else { 576 };
+    (frames > 0).then(|| {
+        Duration::from_micros(
+            u64::from(frames) * samples * 1_000_000 / u64::from(first.sample_rate),
+        )
+    })
 }
 
 #[cfg(test)]
@@ -293,13 +321,28 @@ mod tests {
     }
 
     #[test]
-    fn an_mp3_length_frame_makes_the_length_exact() {
-        assert!(!detect_bytes(&frames(4)).unwrap().exact_length);
-        for (offset, tag) in [(36, b"Xing"), (36, b"Info"), (36, b"VBRI")] {
+    fn an_mp3_length_frame_records_the_length() {
+        assert_eq!(detect_bytes(&frames(4)).unwrap().recorded_length, None);
+        // 1000 frames of 1152 samples at 44.1 kHz.
+        let length = Some(Duration::from_micros(26_122_448));
+        for tag in [b"Xing", b"Info"] {
             let mut bytes = frames(4);
-            bytes[offset..offset + 4].copy_from_slice(tag);
-            assert!(detect_bytes(&bytes).unwrap().exact_length, "{tag:?}");
+            bytes[36..40].copy_from_slice(tag);
+            bytes[40..44].copy_from_slice(&1u32.to_be_bytes());
+            bytes[44..48].copy_from_slice(&1000u32.to_be_bytes());
+            let detected = detect_bytes(&bytes).unwrap();
+            assert_eq!(detected.recorded_length, length, "{tag:?}");
+            assert!(!detected.exact_length);
+            // Without the frame count flag the frame states no length.
+            bytes[40..44].copy_from_slice(&6u32.to_be_bytes());
+            assert_eq!(detect_bytes(&bytes).unwrap().recorded_length, None);
         }
+        let mut vbri = frames(4);
+        vbri[36..40].copy_from_slice(b"VBRI");
+        vbri[50..54].copy_from_slice(&1000u32.to_be_bytes());
+        assert_eq!(detect_bytes(&vbri).unwrap().recorded_length, length);
+        vbri[50..54].fill(0);
+        assert_eq!(detect_bytes(&vbri).unwrap().recorded_length, None);
     }
 
     #[test]

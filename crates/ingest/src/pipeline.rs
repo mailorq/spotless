@@ -194,10 +194,10 @@ impl Ingest {
         if decoded.duration > self.limits.max_duration {
             return Err(Rejection::TooLong.into());
         }
-        if detected.exact_length
-            && let Some(declared) = plan.declared
-            && decoded.duration + TRUNCATION_TOLERANCE < declared
-        {
+        let stated = detected
+            .recorded_length
+            .or(plan.declared.filter(|_| detected.exact_length));
+        if stated.is_some_and(|stated| decoded.duration + TRUNCATION_TOLERANCE < stated) {
             return Err(Rejection::Truncated.into());
         }
         // The result must not claim more than it holds, whatever the source stated.
