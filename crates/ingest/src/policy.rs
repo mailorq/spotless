@@ -68,6 +68,7 @@ pub(crate) struct Plan {
     pub(crate) declared: Option<Duration>,
     pub(crate) sample_rate: u32,
     pub(crate) channels: u32,
+    pub(crate) bits: Option<u32>,
 }
 
 const PCM: [&str; 6] = [
@@ -80,6 +81,9 @@ const PCM: [&str; 6] = [
 ];
 const COVER_CODECS: [&str; 2] = ["png", "mjpeg"];
 const SAMPLE_RATES: std::ops::RangeInclusive<u32> = 8_000..=768_000;
+/// ffmpeg encodes FLAC deeper than this only in an experimental mode, and the player's
+/// decoding of such streams is not verified, so they are not stored.
+const MAX_FLAC_BITS: u32 = 24;
 const MAX_CHANNELS: u32 = 8;
 
 /// Where an accepted codec is stored and whether it has to be converted first: the player
@@ -157,6 +161,9 @@ pub(crate) fn plan(
     if !SAMPLE_RATES.contains(&sample_rate) || !(1..=MAX_CHANNELS).contains(&channels) {
         return Err(Rejection::UnsupportedAudio);
     }
+    if output == AudioContainer::Flac && stream.bits.is_some_and(|bits| bits > MAX_FLAC_BITS) {
+        return Err(Rejection::UnsupportedAudio);
+    }
 
     let declared = stream.duration.or(probe.duration);
     if let Some(duration) = declared {
@@ -180,6 +187,7 @@ pub(crate) fn plan(
         declared,
         sample_rate,
         channels,
+        bits: stream.bits,
     })
 }
 
@@ -211,6 +219,7 @@ mod tests {
             profile: None,
             sample_rate: Some(44_100),
             channels: Some(2),
+            bits: None,
             duration: Some(Duration::from_secs(180)),
             width: None,
             height: None,
@@ -226,6 +235,7 @@ mod tests {
             profile: None,
             sample_rate: None,
             channels: None,
+            bits: None,
             duration: None,
             width: Some(width),
             height: Some(height),
@@ -349,6 +359,30 @@ mod tests {
                 Err(Rejection::ExtraStreams)
             );
         }
+    }
+
+    #[test]
+    fn flac_deeper_than_24_bits_is_refused_unless_it_is_converted() {
+        let mut deep = audio("flac");
+        deep.bits = Some(32);
+        assert_eq!(
+            decide(SourceFormat::Flac, vec![deep.clone()]),
+            Err(Rejection::UnsupportedAudio)
+        );
+        let converted = plan(
+            SourceFormat::Flac,
+            &probe(vec![deep]),
+            &Limits::default(),
+            StorageMode::Mp3,
+        )
+        .unwrap();
+        assert!(converted.transcode);
+        let mut usual = audio("flac");
+        usual.bits = Some(24);
+        assert_eq!(
+            decide(SourceFormat::Flac, vec![usual]).unwrap().bits,
+            Some(24)
+        );
     }
 
     #[test]

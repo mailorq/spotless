@@ -424,6 +424,29 @@ fn codecs_outside_the_supported_set_are_refused() {
 }
 
 #[test]
+fn flac_deeper_than_the_reencode_keeps_is_refused() {
+    let Some(setup) = setup() else { return };
+    let deep = setup.path("deep32.flac");
+    setup.ffmpeg(&[
+        "-f",
+        "lavfi",
+        "-i",
+        "anoisesrc=d=3:c=white:r=48000:a=0.5",
+        "-ac",
+        "2",
+        "-c:a",
+        "flac",
+        "-sample_fmt",
+        "s32",
+        "-strict",
+        "experimental",
+        deep.to_str().unwrap(),
+    ]);
+    assert_eq!(setup.probe_entry(&deep, "stream=bits_per_raw_sample"), "32");
+    assert_refused_as(&setup, &deep, &[Rejection::UnsupportedAudio]);
+}
+
+#[test]
 fn files_over_the_size_limit_are_refused_before_they_are_read() {
     let Some(setup) = setup_with(Limits {
         max_bytes: 10_000,

@@ -21,7 +21,8 @@ pub(crate) const MAX_ALLOC: &str = "268435456";
 /// Only the fields the acceptance rules need: tags and other free text stay out of the
 /// output, so its size does not depend on what a file carries.
 const ENTRIES: &str = "stream=index,codec_type,codec_name,profile,sample_rate,channels,bit_rate,\
-duration,width,height:stream_disposition=attached_pic:format=duration,bit_rate";
+bits_per_raw_sample,duration,width,height:stream_disposition=attached_pic:format=duration,\
+bit_rate";
 const MAX_OUTPUT: usize = 256 << 10;
 const MAX_ERRORS: usize = 64 << 10;
 
@@ -40,6 +41,8 @@ pub(crate) struct Stream {
     pub(crate) profile: Option<String>,
     pub(crate) sample_rate: Option<u32>,
     pub(crate) channels: Option<u32>,
+    /// Significant bits per sample, where the codec states them.
+    pub(crate) bits: Option<u32>,
     pub(crate) duration: Option<Duration>,
     pub(crate) width: Option<u32>,
     pub(crate) height: Option<u32>,
@@ -149,6 +152,7 @@ struct StreamJson {
     profile: Option<String>,
     sample_rate: Option<String>,
     channels: Option<u32>,
+    bits_per_raw_sample: Option<String>,
     duration: Option<String>,
     width: Option<u32>,
     height: Option<u32>,
@@ -183,6 +187,9 @@ pub(crate) fn parse(json: &[u8]) -> Option<Probe> {
             profile: stream.profile,
             sample_rate: stream.sample_rate.and_then(|value| value.parse().ok()),
             channels: stream.channels,
+            bits: stream
+                .bits_per_raw_sample
+                .and_then(|value| value.parse().ok()),
             duration: stream.duration.as_deref().and_then(seconds),
             width: stream.width,
             height: stream.height,
@@ -219,7 +226,7 @@ mod tests {
         "stream_groups": [],
         "streams": [
             {"index": 0, "codec_name": "mp3", "codec_type": "audio", "sample_rate": "44100",
-             "channels": 2, "bit_rate": "192000", "duration": "61.5",
+             "channels": 2, "bit_rate": "192000", "duration": "61.5", "bits_per_raw_sample": "24",
              "disposition": {"attached_pic": 0}},
             {"index": 1, "codec_name": "png", "codec_type": "video", "width": 600,
              "height": 600, "disposition": {"attached_pic": 1}}
@@ -236,6 +243,7 @@ mod tests {
         assert_eq!(audio.codec, "mp3");
         assert_eq!(audio.sample_rate, Some(44_100));
         assert_eq!(audio.channels, Some(2));
+        assert_eq!(audio.bits, Some(24));
         assert_eq!(audio.duration, Some(Duration::from_millis(61_500)));
         let cover = &probe.streams[1];
         assert_eq!(cover.kind, StreamKind::Video);

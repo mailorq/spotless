@@ -146,6 +146,13 @@ impl Ingest {
         if stored.output != plan.output || stored.transcode || written.streams.len() != 1 {
             return Err(Rejection::Unreadable.into());
         }
+        // The lossless re-encode must not drop bits the source had.
+        if !plan.transcode
+            && let Some(bits) = plan.bits
+            && stored.bits.is_none_or(|stored| stored < bits)
+        {
+            return Err(Rejection::Unreadable.into());
+        }
 
         let decoded = self
             .check
@@ -437,6 +444,7 @@ mod tests {
             declared: Some(Duration::from_secs(1)),
             sample_rate: 44_100,
             channels: 1,
+            bits: Some(16),
         };
         let result = ingest.convert(
             &input,
