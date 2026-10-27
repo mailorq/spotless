@@ -49,8 +49,13 @@ pub struct Detected {
 
 /// Bytes read at the start of a file and again after an ID3 tag.
 const HEAD: usize = 16 * 1024;
-/// How much zero padding may precede the first MPEG frame.
+/// How much zero padding may precede the first MPEG frame of a file without a tag.
 const MPEG_SEARCH: usize = 4096;
+/// Zero padding after an ID3 tag must be shorter than this; ffmpeg's MP3 demuxer looks for
+/// the first frame only that far.
+const MAX_PADDING: u64 = 64 * 1024;
+/// ID3v2 tags in a row that are skipped.
+const MAX_TAGS: usize = 8;
 /// MPEG frames in a row that must parse before a file counts as MP3.
 const MPEG_FRAMES: usize = 3;
 const EBML: [u8; 4] = [0x1A, 0x45, 0xDF, 0xA3];
@@ -99,14 +104,43 @@ pub fn detect(file: &mut (impl Read + Seek)) -> io::Result<Option<Detected>> {
     if head.starts_with(&EBML) {
         return Ok(detected(SourceFormat::Matroska, true));
     }
-    if let Some(tag_len) = id3_len(&head) {
-        let rest = read_at(file, tag_len, HEAD)?;
+    if id3_len(&head).is_some() {
+        // A tagger may put a new tag in front of the old one instead of replacing it.
+        let mut offset = 0;
+        let mut rest = head;
+        for _ in 0..MAX_TAGS {
+            let Some(tag_len) = id3_len(&rest) else {
+                break;
+            };
+            offset += tag_len;
+            rest = read_at(file, offset, HEAD)?;
+        }
         if rest.starts_with(b"fLaC") {
             return Ok(Some(flac(&rest)));
         }
-        return Ok(mpeg(&rest));
+        let Some(offset) = skip_zeros(file, offset)? else {
+            return Ok(None);
+        };
+        return Ok(mpeg(&read_at(file, offset, HEAD)?));
     }
     Ok(mpeg(&head))
+}
+
+/// The offset of the first byte at or after `offset` that is not zero, if fewer than
+/// `MAX_PADDING` zeros come first.
+fn skip_zeros(file: &mut (impl Read + Seek), offset: u64) -> io::Result<Option<u64>> {
+    let mut at = offset;
+    loop {
+        let chunk = read_at(file, at, HEAD)?;
+        let zeros = chunk.iter().take_while(|byte| **byte == 0).count();
+        at += zeros as u64;
+        if at - offset >= MAX_PADDING {
+            return Ok(None);
+        }
+        if zeros < chunk.len() || chunk.is_empty() {
+            return Ok(Some(at));
+        }
+    }
 }
 
 fn read_at(file: &mut (impl Read + Seek), offset: u64, len: usize) -> io::Result<Vec<u8>> {
@@ -324,6 +358,31 @@ mod tests {
         padded.extend(vec![0u8; 300]);
         padded.extend(frames(4));
         assert_eq!(format_of(&padded), Some(SourceFormat::Mp3));
+    }
+
+    #[test]
+    fn tags_in_a_row_and_padding_under_64_kib_may_precede_the_frames() {
+        let mut tags = id3(100, false);
+        tags.extend(id3(20_000, true));
+        tags.extend(frames(4));
+        assert_eq!(format_of(&tags), Some(SourceFormat::Mp3));
+
+        for (zeros, expected) in [
+            (5_000, Some(SourceFormat::Mp3)),
+            (65_535, Some(SourceFormat::Mp3)),
+            (65_536, None),
+        ] {
+            let mut padded = id3(100, false);
+            padded.extend(vec![0u8; zeros]);
+            padded.extend(frames(4));
+            assert_eq!(format_of(&padded), expected, "{zeros}");
+        }
+
+        let mut junk = id3(100, false);
+        junk.extend(vec![0u8; 5_000]);
+        junk.extend(b"<html>");
+        junk.extend(frames(4));
+        assert_eq!(format_of(&junk), None);
     }
 
     #[test]

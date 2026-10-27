@@ -441,6 +441,29 @@ fn an_mp3_that_changes_its_channel_count_or_rate_inside_is_refused() {
 }
 
 #[test]
+fn an_mp3_with_two_tags_or_zeros_after_its_tag_is_accepted() {
+    let Some(setup) = setup() else { return };
+    let source = setup.tone("tagged.mp3", 10, &["-c:a", "libmp3lame"]);
+    let bytes = fs::read(&source).unwrap();
+    assert_eq!(&bytes[..3], b"ID3");
+    let tag = 10
+        + bytes[6..10]
+            .iter()
+            .fold(0usize, |size, byte| (size << 7) | usize::from(*byte));
+    let mut two_tags = bytes[..tag].to_vec();
+    two_tags.extend(&bytes);
+    let mut padded = bytes[..tag].to_vec();
+    padded.extend(vec![0u8; 5_000]);
+    padded.extend(&bytes[tag..]);
+    for (name, file) in [("two-tags.mp3", two_tags), ("padded.mp3", padded)] {
+        let path = setup.path(name);
+        fs::write(&path, file).unwrap();
+        let ingested = ingest(&setup, &path).unwrap_or_else(|error| panic!("{name}: {error}"));
+        assert_close(ingested.duration, 10.0);
+    }
+}
+
+#[test]
 fn a_stored_result_passes_the_pipeline_again() {
     let Some(setup) = setup() else { return };
     for (name, args) in [
