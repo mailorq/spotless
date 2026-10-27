@@ -131,7 +131,7 @@ impl Ingest {
         if fs4::available_space(parent).map_err(io_error(parent))? < budget.saturating_mul(2) {
             return Err(IngestError::NoSpace);
         }
-        self.convert(&input, detected.format, &output, &plan, budget, cancel)?;
+        let demux_failed = self.convert(&input, detected.format, &output, &plan, budget, cancel)?;
 
         // The result is checked as if it had arrived from outside: one plain stream in the
         // expected container that needs no further conversion.
@@ -195,10 +195,17 @@ impl Ingest {
             return Err(Rejection::TooLong.into());
         }
         let stated = detected
-            .recorded_length
+            .recorded_end
+            .map(|end| end.saturating_sub(plan.start))
             .or(plan.declared.filter(|_| detected.exact_length));
         if stated.is_some_and(|stated| decoded.duration + TRUNCATION_TOLERANCE < stated) {
             return Err(Rejection::Truncated.into());
+        }
+        // ffmpeg ends an input whose demuxer fails part way (a damaged Ogg page, a chained
+        // stream that changes its rate, data appended after the last page) as if it were
+        // complete and still exits with 0. Only a stated length shows that nothing was lost.
+        if demux_failed && stated.is_none() {
+            return Err(Rejection::Unreadable.into());
         }
         // The result must not claim more than it holds, whatever the source stated.
         if written
@@ -314,6 +321,7 @@ impl Ingest {
             .min(self.limits.max_bytes)
     }
 
+    /// Writes the result and returns whether ffmpeg stopped reading the input on an error.
     fn convert(
         &self,
         input: &Path,
@@ -322,7 +330,7 @@ impl Ingest {
         plan: &Plan,
         budget: u64,
         cancel: &Cancel,
-    ) -> Result<(), IngestError> {
+    ) -> Result<bool, IngestError> {
         let temp = output.parent().unwrap_or(output);
         let mut args: Vec<OsString> = ["-nostdin", "-hide_banner", "-loglevel", "error", "-n"]
             .iter()
@@ -368,22 +376,13 @@ impl Ingest {
         };
         let result = run(&self.tools.ffmpeg, &args, temp, &limits, cancel).map_err(run_error)?;
         if result.status.success() {
-            // ffmpeg ends an input whose demuxer fails part way (a damaged Ogg page, a chained
-            // stream that changes its rate) as if it were complete and still exits with 0.
-            // `-xerror` would also stop at the decode error of a cut final frame, which the
-            // length checks handle.
-            if result
-                .stderr
-                .windows(DEMUX_ERROR.len())
-                .any(|window| window == DEMUX_ERROR)
-            {
-                return Err(Rejection::Unreadable.into());
-            }
             let written = fs::metadata(output).map_or(0, |metadata| metadata.len());
             if written > budget {
                 return Err(Rejection::TooLarge.into());
             }
-            return Ok(());
+            // `-xerror` would turn a demuxer failure into an exit code, but it also stops at
+            // the decode error of a cut final frame, which the length checks handle.
+            return Ok(contains(&result.stderr, DEMUX_ERROR));
         }
         // A full disk makes ffmpeg fail like a broken file would; the space left tells them
         // apart.
@@ -392,6 +391,12 @@ impl Ingest {
         }
         Err(Rejection::Unreadable.into())
     }
+}
+
+fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack
+        .windows(needle.len())
+        .any(|window| window == needle)
 }
 
 fn codec_args(plan: &Plan) -> Vec<String> {
@@ -517,6 +522,7 @@ mod tests {
             output: AudioContainer::Wav,
             transcode: false,
             declared: Some(Duration::from_secs(1)),
+            start: Duration::ZERO,
             sample_rate: 44_100,
             channels: 1,
             bits: Some(16),

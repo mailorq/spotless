@@ -11,9 +11,15 @@ use spotless_ingest::{IngestError, Limits, Rejection, StorageMode};
 use spotless_sidecar::Cancel;
 
 fn ingest(setup: &Setup, source: &Path) -> Result<spotless_ingest::Ingested, IngestError> {
-    setup
-        .ingest
-        .ingest_file(source, None, StorageMode::Original, &Cancel::new())
+    ingest_in(setup, source, StorageMode::Original)
+}
+
+fn ingest_in(
+    setup: &Setup,
+    source: &Path,
+    mode: StorageMode,
+) -> Result<spotless_ingest::Ingested, IngestError> {
+    setup.ingest.ingest_file(source, None, mode, &Cancel::new())
 }
 
 fn rejection(setup: &Setup, source: &Path) -> Rejection {
@@ -81,6 +87,61 @@ fn an_ogg_file_damaged_in_the_middle_is_not_stored_cut_short() {
             Rejection::Undecodable,
         ],
     );
+}
+
+#[test]
+fn an_ogg_file_with_bytes_missing_or_a_damaged_page_is_not_stored_short() {
+    let Some(setup) = setup() else { return };
+    let vorbis = noise(&setup, "long.ogg", 60, &["-c:a", "libvorbis"]);
+    let opus = noise(&setup, "long.opus", 60, &["-c:a", "libopus", "-b:a", "96k"]);
+    for source in [vorbis, opus] {
+        let bytes = fs::read(&source).unwrap();
+        // A resumed download that went on at the wrong offset: the demuxer finds the next
+        // page and logs nothing.
+        let start = bytes.len() * 3 / 10 + 1234;
+        let mut holed = bytes[..start].to_vec();
+        holed.extend(&bytes[start + 100_000..]);
+        // A few damaged pages are skipped with a checksum warning only.
+        let mut zeroed = bytes.clone();
+        zeroed[start..start + (8 << 10)].fill(0);
+        for (kind, damaged) in [("holed", holed), ("zeroed", zeroed)] {
+            let path = setup.path(&format!("{kind}-{}", file_name(&source)));
+            fs::write(&path, damaged).unwrap();
+            for mode in [StorageMode::Original, StorageMode::Mp3] {
+                let result = ingest_in(&setup, &path, mode);
+                assert!(
+                    matches!(
+                        result,
+                        Err(IngestError::Rejected(
+                            Rejection::Truncated | Rejection::Unreadable | Rejection::Undecodable
+                        ))
+                    ),
+                    "{} {mode:?}: {result:?}",
+                    file_name(&path)
+                );
+            }
+        }
+    }
+    assert!(setup.leftovers().is_empty());
+}
+
+#[test]
+fn data_appended_to_an_ogg_file_is_cut_away_however_long() {
+    let Some(setup) = setup() else { return };
+    let vorbis = noise(&setup, "tone.ogg", 10, &["-c:a", "libvorbis"]);
+    let opus = noise(&setup, "tone.opus", 10, &["-c:a", "libopus"]);
+    for source in [vorbis, opus] {
+        // From about 60 KiB on, ffmpeg reports the appended data as a demuxer error.
+        for appended in [64 << 10, 2 << 20] {
+            let mut bytes = fs::read(&source).unwrap();
+            bytes.extend((0..=255u8).cycle().take(appended));
+            let path = setup.path(&format!("appended-{appended}-{}", file_name(&source)));
+            fs::write(&path, bytes).unwrap();
+            let ingested = ingest(&setup, &path)
+                .unwrap_or_else(|error| panic!("{}: {error}", file_name(&path)));
+            assert_close(ingested.duration, 10.0);
+        }
+    }
 }
 
 #[test]

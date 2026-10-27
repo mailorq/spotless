@@ -37,10 +37,11 @@ pub struct Detected {
     /// damaged file. ffprobe reports no length for Matroska without that element; for Ogg it
     /// estimates one from the bit rate when the last page is not found.
     pub exact_length: bool,
-    /// The length an MP3 Xing, Info or VBRI frame records. It is read here because ffmpeg
-    /// ignores the frame and estimates a length from the bit rate once the file is more than
-    /// a sixteenth larger than the frame states, as appended data makes it.
-    pub recorded_length: Option<Duration>,
+    /// Where the stream ends by its own record: the frame count of an MP3 Xing, Info or VBRI
+    /// frame, the granule position of the last Ogg page. These are read here because ffmpeg
+    /// estimates a length from the bit rate instead once data is appended to the file (more
+    /// than a sixteenth of an MP3, more than 64 KiB after the last Ogg page).
+    pub recorded_end: Option<Duration>,
     /// The file size the header states (the RIFF size of a WAV file); a smaller file was
     /// cut. ffprobe measures a WAV file by its actual size and cannot tell.
     pub expected_len: Option<u64>,
@@ -61,7 +62,7 @@ pub fn detect(file: &mut (impl Read + Seek)) -> io::Result<Option<Detected>> {
         Some(Detected {
             format,
             exact_length,
-            recorded_length: None,
+            recorded_end: None,
             expected_len: None,
         })
     };
@@ -69,7 +70,12 @@ pub fn detect(file: &mut (impl Read + Seek)) -> io::Result<Option<Detected>> {
         return Ok(Some(flac(&head)));
     }
     if head.starts_with(b"OggS") {
-        return Ok(detected(SourceFormat::Ogg, false));
+        return Ok(Some(Detected {
+            format: SourceFormat::Ogg,
+            exact_length: false,
+            recorded_end: crate::ogg::recorded_end(file, &head)?,
+            expected_len: None,
+        }));
     }
     if head.len() >= 12
         && (head.starts_with(b"RIFF") || head.starts_with(b"RF64"))
@@ -83,7 +89,7 @@ pub fn detect(file: &mut (impl Read + Seek)) -> io::Result<Option<Detected>> {
         return Ok(Some(Detected {
             format: SourceFormat::Wav,
             exact_length: true,
-            recorded_length: None,
+            recorded_end: None,
             expected_len,
         }));
     }
@@ -137,7 +143,7 @@ fn flac(head: &[u8]) -> Detected {
     Detected {
         format: SourceFormat::Flac,
         exact_length: samples > 0,
-        recorded_length: None,
+        recorded_end: None,
         expected_len: None,
     }
 }
@@ -200,7 +206,7 @@ fn mpeg(bytes: &[u8]) -> Option<Detected> {
     Some(Detected {
         format: SourceFormat::Mp3,
         exact_length: false,
-        recorded_length: recorded_length(&bytes[start..], first),
+        recorded_end: recorded_length(&bytes[start..], first),
         expected_len: None,
     })
 }
@@ -322,7 +328,7 @@ mod tests {
 
     #[test]
     fn an_mp3_length_frame_records_the_length() {
-        assert_eq!(detect_bytes(&frames(4)).unwrap().recorded_length, None);
+        assert_eq!(detect_bytes(&frames(4)).unwrap().recorded_end, None);
         // 1000 frames of 1152 samples at 44.1 kHz.
         let length = Some(Duration::from_micros(26_122_448));
         for tag in [b"Xing", b"Info"] {
@@ -331,18 +337,18 @@ mod tests {
             bytes[40..44].copy_from_slice(&1u32.to_be_bytes());
             bytes[44..48].copy_from_slice(&1000u32.to_be_bytes());
             let detected = detect_bytes(&bytes).unwrap();
-            assert_eq!(detected.recorded_length, length, "{tag:?}");
+            assert_eq!(detected.recorded_end, length, "{tag:?}");
             assert!(!detected.exact_length);
             // Without the frame count flag the frame states no length.
             bytes[40..44].copy_from_slice(&6u32.to_be_bytes());
-            assert_eq!(detect_bytes(&bytes).unwrap().recorded_length, None);
+            assert_eq!(detect_bytes(&bytes).unwrap().recorded_end, None);
         }
         let mut vbri = frames(4);
         vbri[36..40].copy_from_slice(b"VBRI");
         vbri[50..54].copy_from_slice(&1000u32.to_be_bytes());
-        assert_eq!(detect_bytes(&vbri).unwrap().recorded_length, length);
+        assert_eq!(detect_bytes(&vbri).unwrap().recorded_end, length);
         vbri[50..54].fill(0);
-        assert_eq!(detect_bytes(&vbri).unwrap().recorded_length, None);
+        assert_eq!(detect_bytes(&vbri).unwrap().recorded_end, None);
     }
 
     #[test]

@@ -68,6 +68,8 @@ pub(crate) struct Plan {
     pub(crate) transcode: bool,
     /// The length the input claims, when it states one.
     pub(crate) declared: Option<Duration>,
+    /// The timestamp of the first sample of the stream.
+    pub(crate) start: Duration,
     pub(crate) sample_rate: u32,
     pub(crate) channels: u32,
     pub(crate) bits: Option<u32>,
@@ -199,6 +201,7 @@ pub(crate) fn plan(
         output,
         transcode,
         declared,
+        start: stream.start.unwrap_or_default(),
         sample_rate,
         channels,
         bits: stream.bits,
@@ -234,6 +237,7 @@ mod tests {
             sample_rate: Some(44_100),
             channels: Some(2),
             bits: None,
+            start: None,
             duration: Some(Duration::from_secs(180)),
             width: None,
             height: None,
@@ -250,6 +254,7 @@ mod tests {
             sample_rate: None,
             channels: None,
             bits: None,
+            start: None,
             duration: None,
             width: Some(width),
             height: Some(height),

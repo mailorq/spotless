@@ -2,6 +2,7 @@
 mod detect;
 mod error;
 mod mp3;
+mod ogg;
 mod pipeline;
 mod policy;
 mod probe;

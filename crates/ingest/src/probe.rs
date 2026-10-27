@@ -21,7 +21,7 @@ pub(crate) const MAX_ALLOC: &str = "268435456";
 /// Only the fields the acceptance rules need: tags and other free text stay out of the
 /// output, so its size does not depend on what a file carries.
 const ENTRIES: &str = "stream=index,codec_type,codec_name,profile,sample_rate,channels,bit_rate,\
-bits_per_raw_sample,duration,width,height:stream_disposition=attached_pic:format=duration,\
+bits_per_raw_sample,start_time,duration,width,height:stream_disposition=attached_pic:format=duration,\
 bit_rate";
 const MAX_OUTPUT: usize = 256 << 10;
 const MAX_ERRORS: usize = 64 << 10;
@@ -43,6 +43,8 @@ pub(crate) struct Stream {
     pub(crate) channels: Option<u32>,
     /// Significant bits per sample, where the codec states them.
     pub(crate) bits: Option<u32>,
+    /// The timestamp of the first sample, where it is positive.
+    pub(crate) start: Option<Duration>,
     pub(crate) duration: Option<Duration>,
     pub(crate) width: Option<u32>,
     pub(crate) height: Option<u32>,
@@ -153,6 +155,7 @@ struct StreamJson {
     sample_rate: Option<String>,
     channels: Option<u32>,
     bits_per_raw_sample: Option<String>,
+    start_time: Option<String>,
     duration: Option<String>,
     width: Option<u32>,
     height: Option<u32>,
@@ -190,6 +193,7 @@ pub(crate) fn parse(json: &[u8]) -> Option<Probe> {
             bits: stream
                 .bits_per_raw_sample
                 .and_then(|value| value.parse().ok()),
+            start: stream.start_time.as_deref().and_then(seconds),
             duration: stream.duration.as_deref().and_then(seconds),
             width: stream.width,
             height: stream.height,
@@ -227,6 +231,7 @@ mod tests {
         "streams": [
             {"index": 0, "codec_name": "mp3", "codec_type": "audio", "sample_rate": "44100",
              "channels": 2, "bit_rate": "192000", "duration": "61.5", "bits_per_raw_sample": "24",
+             "start_time": "0.025057",
              "disposition": {"attached_pic": 0}},
             {"index": 1, "codec_name": "png", "codec_type": "video", "width": 600,
              "height": 600, "disposition": {"attached_pic": 1}}
@@ -245,6 +250,7 @@ mod tests {
         assert_eq!(audio.channels, Some(2));
         assert_eq!(audio.bits, Some(24));
         assert_eq!(audio.duration, Some(Duration::from_millis(61_500)));
+        assert_eq!(audio.start, Some(Duration::from_micros(25_057)));
         let cover = &probe.streams[1];
         assert_eq!(cover.kind, StreamKind::Video);
         assert!(cover.attached_picture);
@@ -257,6 +263,7 @@ mod tests {
     fn missing_and_unusable_values_are_unknown() {
         let probe = parse(
             br#"{"streams": [{"index": 0, "codec_type": "data", "duration": "-3",
+                "start_time": "-0.0065",
                 "sample_rate": "N/A"}],
                 "format": {"duration": "inf", "bit_rate": "N/A"}}"#,
         )
@@ -265,6 +272,7 @@ mod tests {
         assert_eq!(stream.kind, StreamKind::Other);
         assert_eq!(stream.codec, "");
         assert_eq!((stream.duration, stream.sample_rate), (None, None));
+        assert_eq!(stream.start, None);
         assert!(!stream.attached_picture);
         assert_eq!((probe.duration, probe.bit_rate), (None, None));
         assert_eq!(parse(b"{}").unwrap().streams, Vec::new());
