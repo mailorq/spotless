@@ -291,6 +291,42 @@ fn two_mp3_files_joined_together_are_kept_whole() {
 }
 
 #[test]
+fn an_mp3_that_changes_its_channel_count_or_rate_inside_is_refused() {
+    let Some(setup) = setup() else { return };
+    // The middle part lies between the windows the decode check reads.
+    for (name, channels, rate) in [("mono.mp3", "1", "44100"), ("rate.mp3", "2", "48000")] {
+        let mut joined = Vec::new();
+        for (part, seconds, channels, rate) in [
+            ("a.mp3", 10, "2", "44100"),
+            ("b.mp3", 5, channels, rate),
+            ("c.mp3", 25, "2", "44100"),
+        ] {
+            let path = setup.path(part);
+            let source = format!("sine=frequency=440:sample_rate={rate}:duration={seconds}");
+            setup.ffmpeg(&[
+                "-f",
+                "lavfi",
+                "-i",
+                &source,
+                "-ac",
+                channels,
+                "-c:a",
+                "libmp3lame",
+                "-id3v2_version",
+                "0",
+                "-write_xing",
+                "0",
+                path.to_str().unwrap(),
+            ]);
+            joined.extend(fs::read(path).unwrap());
+        }
+        let path = setup.path(name);
+        fs::write(&path, joined).unwrap();
+        assert_refused_as(&setup, &path, &[Rejection::UnsupportedAudio]);
+    }
+}
+
+#[test]
 fn a_stored_result_passes_the_pipeline_again() {
     let Some(setup) = setup() else { return };
     for (name, args) in [

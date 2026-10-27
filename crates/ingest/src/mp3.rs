@@ -13,13 +13,22 @@ const CHUNK: usize = 1 << 16;
 /// Positions examined between two looks at the cancellation flag.
 const CANCEL_STEP: u32 = 1 << 16;
 
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Frames {
+    /// Only the frames of the stream remain; this many bytes were dropped.
+    Kept(u64),
+    /// Consecutive frames of another sample rate or channel count follow: a second stream,
+    /// which the player cannot go on into. The file is left as it was.
+    Mixed,
+}
+
 /// Rewrites the MP3 file at `path` with its leading ID3 tag and the complete MPEG frames of
 /// its stream only. ffmpeg's `-c copy` keeps bytes that are not frames: data between frames
 /// goes into the next packet and data after the last frame becomes a packet of its own. Such
 /// bytes are dropped wherever they are; a frame is taken up again only where two consistent
 /// frames follow each other, so data that merely looks like a frame header is not kept.
-/// Returns the number of bytes dropped; the file is left untouched when there were none.
-pub(crate) fn keep_frames_only(path: &Path, cancel: &Cancel) -> io::Result<u64> {
+/// The file is left untouched when nothing was dropped.
+pub(crate) fn keep_frames_only(path: &Path, cancel: &Cancel) -> io::Result<Frames> {
     let mut reader = Reader {
         file: File::open(path)?,
         buffer: Vec::with_capacity(CHUNK + AHEAD),
@@ -40,14 +49,14 @@ pub(crate) fn keep_frames_only(path: &Path, cancel: &Cancel) -> io::Result<u64> 
     });
     drop(writer);
     match result {
-        Ok(0) => {
+        Ok(frames @ (Frames::Kept(0) | Frames::Mixed)) => {
             fs::remove_file(&temp)?;
-            Ok(0)
+            Ok(frames)
         }
-        Ok(dropped) => {
+        Ok(frames) => {
             drop(reader);
             fs::rename(&temp, path)?;
-            Ok(dropped)
+            Ok(frames)
         }
         Err(error) => {
             let _ = fs::remove_file(&temp);
@@ -91,7 +100,7 @@ impl Reader {
     }
 }
 
-fn rewrite(reader: &mut Reader, writer: &mut impl Write, cancel: &Cancel) -> io::Result<u64> {
+fn rewrite(reader: &mut Reader, writer: &mut impl Write, cancel: &Cancel) -> io::Result<Frames> {
     let mut tag = id3_len(reader.ahead()?).unwrap_or(0);
     while tag > 0 {
         let ahead = reader.ahead()?;
@@ -115,25 +124,17 @@ fn rewrite(reader: &mut Reader, writer: &mut impl Write, cancel: &Cancel) -> io:
         }
         let ahead = reader.ahead()?;
         if ahead.is_empty() {
-            return Ok(dropped);
+            return Ok(Frames::Kept(dropped));
         }
-        let belongs = |candidate: &Frame| {
-            stream.is_none_or(|first| {
-                first.mpeg1 == candidate.mpeg1 && first.sample_rate == candidate.sample_rate
-            })
+        let found = frame(ahead).filter(|found| found.len <= ahead.len());
+        let followed = |found: &Frame| {
+            frame(&ahead[found.len..]).is_some_and(|next| same_stream(found, &next))
         };
-        let candidate = frame(ahead).filter(|found| found.len <= ahead.len() && belongs(found));
-        let keep = candidate.filter(|found| {
-            if in_sync {
-                return true;
-            }
-            // Unless the file has ended, at least `AHEAD` bytes are available, so an empty
-            // rest means the frame ends the file.
-            let rest = &ahead[found.len..];
-            rest.is_empty()
-                || frame(rest).is_some_and(|next| {
-                    next.mpeg1 == found.mpeg1 && next.sample_rate == found.sample_rate
-                })
+        // Unless the file has ended, at least `AHEAD` bytes are available, so a frame that
+        // reaches the end of them ends the file.
+        let keep = found.filter(|found| {
+            stream.is_none_or(|first| same_stream(&first, found))
+                && (in_sync || found.len == ahead.len() || followed(found))
         });
         match keep {
             Some(found) => {
@@ -143,12 +144,25 @@ fn rewrite(reader: &mut Reader, writer: &mut impl Write, cancel: &Cancel) -> io:
                 in_sync = true;
             }
             None => {
+                if let (Some(first), Some(found)) = (stream, found)
+                    && !same_stream(&first, &found)
+                    && followed(&found)
+                {
+                    return Ok(Frames::Mixed);
+                }
                 reader.advance(1);
                 dropped += 1;
                 in_sync = false;
             }
         }
     }
+}
+
+/// The player stops at a change of sample rate or channel count inside a file, so frames
+/// that differ in either belong to another stream. Stereo, joint stereo and dual channel
+/// frames all carry two channels and may alternate.
+fn same_stream(first: &Frame, other: &Frame) -> bool {
+    first.mpeg1 == other.mpeg1 && first.sample_rate == other.sample_rate && first.mono == other.mono
 }
 
 #[cfg(test)]
@@ -159,6 +173,9 @@ mod tests {
     const HEADER: [u8; 4] = [0xFF, 0xFB, 0x90, 0x00];
     /// The same at 48 kHz: 384 bytes per frame.
     const OTHER_RATE: [u8; 4] = [0xFF, 0xFB, 0x94, 0x00];
+    /// The same in mono, and in joint stereo.
+    const MONO: [u8; 4] = [0xFF, 0xFB, 0x90, 0xC0];
+    const JOINT_STEREO: [u8; 4] = [0xFF, 0xFB, 0x90, 0x40];
 
     fn frame_bytes(header: [u8; 4], len: usize, fill: u8) -> Vec<u8> {
         let mut bytes = vec![fill; len];
@@ -172,13 +189,20 @@ mod tests {
             .collect()
     }
 
-    fn clean(bytes: &[u8]) -> (Vec<u8>, u64) {
+    fn rewritten(bytes: &[u8]) -> (Vec<u8>, Frames) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("output.mp3");
         fs::write(&path, bytes).unwrap();
-        let dropped = keep_frames_only(&path, &Cancel::new()).unwrap();
+        let frames = keep_frames_only(&path, &Cancel::new()).unwrap();
         assert!(!dir.path().join("output.frames").exists());
-        (fs::read(&path).unwrap(), dropped)
+        (fs::read(&path).unwrap(), frames)
+    }
+
+    fn clean(bytes: &[u8]) -> (Vec<u8>, u64) {
+        match rewritten(bytes) {
+            (kept, Frames::Kept(dropped)) => (kept, dropped),
+            (_, Frames::Mixed) => panic!("taken for two streams"),
+        }
     }
 
     #[test]
@@ -226,16 +250,31 @@ mod tests {
     }
 
     #[test]
-    fn frames_of_another_stream_and_a_cut_last_frame_are_dropped() {
+    fn a_lone_frame_of_another_format_and_a_cut_last_frame_are_dropped() {
         let mut bytes = frames(3);
         bytes.extend(frame_bytes(OTHER_RATE, 384, 7));
-        bytes.extend(frame_bytes(OTHER_RATE, 384, 8));
+        bytes.extend(frame_bytes(MONO, 417, 8));
+        bytes.extend(frame_bytes(JOINT_STEREO, 417, 9));
         bytes.extend(frames(2));
         bytes.extend(&frames(1)[..200]);
-        let (kept, _) = clean(&bytes);
+        let (kept, dropped) = clean(&bytes);
         let mut expected = frames(3);
+        expected.extend(frame_bytes(JOINT_STEREO, 417, 9));
         expected.extend(frames(2));
         assert!(kept == expected, "kept {} bytes", kept.len());
+        assert_eq!(dropped, 384 + 417 + 200);
+    }
+
+    #[test]
+    fn consecutive_frames_of_another_rate_or_channel_count_are_a_second_stream() {
+        for other in [frame_bytes(OTHER_RATE, 384, 7), frame_bytes(MONO, 417, 7)] {
+            let mut bytes = frames(3);
+            bytes.extend(b"junk");
+            bytes.extend(&other);
+            bytes.extend(&other);
+            bytes.extend(frames(2));
+            assert_eq!(rewritten(&bytes), (bytes, Frames::Mixed));
+        }
     }
 
     #[test]

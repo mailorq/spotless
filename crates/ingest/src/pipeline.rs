@@ -11,7 +11,7 @@ use spotless_sidecar::{Cancel, RunLimits, Toolset, run};
 
 use crate::detect::{SourceFormat, detect};
 use crate::error::{IngestError, Rejection, io_error};
-use crate::mp3::keep_frames_only;
+use crate::mp3::{Frames, keep_frames_only};
 use crate::policy::{Limits, Plan, StorageMode, lossless, plan, source_format};
 use crate::probe::{file_url, input_args, probe, run_error};
 use crate::quarantine::{JobDir, Quarantine};
@@ -140,13 +140,16 @@ impl Ingest {
             return Err(Rejection::Unreadable.into());
         }
         if plan.output == AudioContainer::Mp3 && !plan.transcode {
-            keep_frames_only(&output, cancel).map_err(|error| {
+            let frames = keep_frames_only(&output, cancel).map_err(|error| {
                 if error.kind() == io::ErrorKind::Interrupted {
                     IngestError::Cancelled
                 } else {
                     io_error(&output)(error)
                 }
             })?;
+            if frames == Frames::Mixed {
+                return Err(Rejection::UnsupportedAudio.into());
+            }
         }
         let written = probe(
             &self.tools.ffprobe,
