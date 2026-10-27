@@ -212,6 +212,45 @@ fn a_held_binary_still_runs() {
 
 #[cfg(unix)]
 #[test]
+fn a_binary_rewritten_in_place_with_its_old_time_is_not_started() {
+    use std::io::{Seek, SeekFrom, Write};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = copy_child(dir.path(), ToolKind::Ffmpeg);
+    let tool = Tool::open(ToolKind::Ffmpeg, &path, None).unwrap();
+    let modified = fs::metadata(&path).unwrap().modified().unwrap();
+    // Status change times can be coarse; a pause keeps the rewrite in a later tick.
+    thread::sleep(Duration::from_millis(50));
+    let mut file = fs::OpenOptions::new().write(true).open(&path).unwrap();
+    let len = file.metadata().unwrap().len();
+    file.seek(SeekFrom::Start(len - 1)).unwrap();
+    file.write_all(&[0]).unwrap();
+    file.set_modified(modified).unwrap();
+    drop(file);
+    assert_eq!(fs::metadata(&path).unwrap().len(), len);
+    assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
+
+    let work = tempfile::tempdir().unwrap();
+    let result = run(
+        &tool,
+        &[OsStr::new("echo")],
+        work.path(),
+        &LIMITS,
+        &Cancel::new(),
+    );
+    assert!(
+        matches!(
+            result,
+            Err(RunError::Tool(spotless_sidecar::ToolError::Changed(
+                ToolKind::Ffmpeg
+            )))
+        ),
+        "{result:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn a_binary_replaced_after_the_check_is_not_started() {
     let dir = tempfile::tempdir().unwrap();
     let path = copy_child(dir.path(), ToolKind::Ffmpeg);

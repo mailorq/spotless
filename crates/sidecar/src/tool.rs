@@ -192,6 +192,8 @@ impl Guard {
     }
 }
 
+/// The modification time can be set back by anyone who can write the file; the status change
+/// time cannot, and every write moves it.
 #[cfg(unix)]
 #[derive(Debug, PartialEq, Eq)]
 struct Identity {
@@ -199,6 +201,7 @@ struct Identity {
     inode: u64,
     len: u64,
     modified: Option<std::time::SystemTime>,
+    changed: (i64, i64),
 }
 
 #[cfg(unix)]
@@ -210,6 +213,7 @@ impl Identity {
             inode: metadata.ino(),
             len: metadata.len(),
             modified: metadata.modified().ok(),
+            changed: (metadata.ctime(), metadata.ctime_nsec()),
         }
     }
 }
