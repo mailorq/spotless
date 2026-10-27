@@ -36,6 +36,21 @@ fn main() -> ExitCode {
         },
         Some("exit") => return ExitCode::from(u8::try_from(number(&args, 1)).unwrap_or(1)),
         Some("sleep") => thread::sleep(Duration::from_millis(number(&args, 1))),
+        // Leaves a sleeping child behind that keeps the inherited output pipes open.
+        Some("orphan") => {
+            let Ok(exe) = std::env::current_exe() else {
+                return ExitCode::FAILURE;
+            };
+            let sleep = number(&args, 1).to_string();
+            if std::process::Command::new(exe)
+                .args(["sleep", &sleep])
+                .spawn()
+                .is_err()
+            {
+                return ExitCode::FAILURE;
+            }
+            println!("parent");
+        }
         Some("flood") => return flood(std::io::stdout().lock()),
         Some("flood-stderr") => return flood(std::io::stderr().lock()),
         _ => return ExitCode::from(2),

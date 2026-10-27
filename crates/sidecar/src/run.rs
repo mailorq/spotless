@@ -5,6 +5,7 @@ use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -14,6 +15,8 @@ use crate::tool::Tool;
 /// How often a running process is checked for exit, cancellation, the deadline and output
 /// overflow.
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
+/// How long the output of an ended process may take to be read to its end.
+const DRAIN_TIME: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Copy, Debug)]
 pub struct RunLimits {
@@ -88,48 +91,65 @@ pub fn run(
     let mut running = Running(Some(command.spawn().map_err(RunError::Spawn)?));
     let child = running.0.as_mut().ok_or(RunError::Cancelled)?;
 
-    let stdout = child.stdout.take();
-    let stderr = child.stderr.take();
-    let overflow = AtomicBool::new(false);
+    let overflow = Arc::new(AtomicBool::new(false));
+    let out = reader(child.stdout.take(), limits.max_stdout, &overflow);
+    let err = reader(child.stderr.take(), limits.max_stderr, &overflow);
     let started = Instant::now();
-    thread::scope(|scope| {
-        let out = scope.spawn(|| collect(stdout, limits.max_stdout, &overflow));
-        let err = scope.spawn(|| collect(stderr, limits.max_stderr, &overflow));
-        let status = loop {
-            match child.try_wait() {
-                Ok(Some(status)) => break Ok(status),
-                Ok(None) => {}
-                Err(error) => break Err(RunError::Wait(error)),
-            }
-            let stop = if cancel.is_cancelled() {
-                Some(RunError::Cancelled)
-            } else if overflow.load(Ordering::SeqCst) {
-                Some(RunError::OutputTooLarge)
-            } else if started.elapsed() >= limits.timeout {
-                Some(RunError::TimedOut)
-            } else {
-                None
-            };
-            if let Some(reason) = stop {
-                let _ = child.kill();
-                let _ = child.wait();
-                break Err(reason);
-            }
-            thread::sleep(POLL_INTERVAL);
-        };
-        // The pipes close once the process is gone, which ends both readers.
-        let stdout = out.join().unwrap_or_default();
-        let stderr = err.join().unwrap_or_default();
-        let status = status?;
-        if overflow.load(Ordering::SeqCst) {
-            return Err(RunError::OutputTooLarge);
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Ok(status),
+            Ok(None) => {}
+            Err(error) => break Err(RunError::Wait(error)),
         }
-        Ok(Output {
-            status,
-            stdout,
-            stderr,
-        })
+        let stop = if cancel.is_cancelled() {
+            Some(RunError::Cancelled)
+        } else if overflow.load(Ordering::SeqCst) {
+            Some(RunError::OutputTooLarge)
+        } else if started.elapsed() >= limits.timeout {
+            Some(RunError::TimedOut)
+        } else {
+            None
+        };
+        if let Some(reason) = stop {
+            let _ = child.kill();
+            let _ = child.wait();
+            break Err(reason);
+        }
+        thread::sleep(POLL_INTERVAL);
+    };
+    // The pipes close once the process is gone, unless a process it started holds them; the
+    // readers are then left to end with that process.
+    let drained = Instant::now() + DRAIN_TIME;
+    let stdout = out.recv_timeout(drained.saturating_duration_since(Instant::now()));
+    let stderr = err.recv_timeout(drained.saturating_duration_since(Instant::now()));
+    let status = status?;
+    let pending = |received: &Result<Vec<u8>, RecvTimeoutError>| {
+        matches!(received, Err(RecvTimeoutError::Timeout))
+    };
+    if pending(&stdout) || pending(&stderr) {
+        return Err(RunError::TimedOut);
+    }
+    if overflow.load(Ordering::SeqCst) {
+        return Err(RunError::OutputTooLarge);
+    }
+    Ok(Output {
+        status,
+        stdout: stdout.unwrap_or_default(),
+        stderr: stderr.unwrap_or_default(),
     })
+}
+
+fn reader(
+    pipe: Option<impl Read + Send + 'static>,
+    limit: usize,
+    overflow: &Arc<AtomicBool>,
+) -> Receiver<Vec<u8>> {
+    let (sender, receiver) = mpsc::channel();
+    let overflow = Arc::clone(overflow);
+    thread::spawn(move || {
+        let _ = sender.send(collect(pipe, limit, &overflow));
+    });
+    receiver
 }
 
 /// Reads a pipe to its end, keeping at most `limit` bytes; more than that raises `overflow`.

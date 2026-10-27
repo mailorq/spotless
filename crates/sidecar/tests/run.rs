@@ -141,6 +141,14 @@ fn a_process_that_runs_too_long_is_killed() {
 }
 
 #[test]
+fn a_process_left_behind_with_the_output_open_does_not_hold_the_run() {
+    let started = Instant::now();
+    let result = run_child(&["orphan", "20000"], &LIMITS);
+    assert!(matches!(result, Err(RunError::TimedOut)), "{result:?}");
+    assert!(started.elapsed() < Duration::from_secs(10));
+}
+
+#[test]
 fn cancellation_stops_the_process() {
     let dir = tempfile::tempdir().unwrap();
     let cancel = Cancel::new();
