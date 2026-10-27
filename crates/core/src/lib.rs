@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+mod check;
 mod error;
 mod ids;
 mod media;
 mod model;
 mod player;
 
+pub use check::{AudioCheck, AudioCheckError, DecodedAudio};
 pub use error::DomainError;
 pub use ids::{AlbumId, ArtistId, ContentHash, PlaylistId, PlaylistItemId, TrackId};
 pub use media::{AudioContainer, AudioProperties};
