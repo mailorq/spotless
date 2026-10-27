@@ -2,7 +2,7 @@
 
 Lightweight open-source desktop audio player and importer for a local, offline-first music library.
 
-Status: early development. Implemented: the workspace and CI, the library storage layer (database, file pool, playlists), the audio engine (decoding of FLAC, MP3, AAC, ALAC and Vorbis, queue, shuffle and repeat, seek, volume, output device handling) and a player interface (track list, queue, transport controls, light and dark themes, Russian and English). There is no import yet, so the library is filled only through the storage API. Everything else under "Design goals" is not implemented yet.
+Status: early development. Implemented: the workspace and CI, the library storage layer (database, file pool, playlists), the audio engine (decoding of FLAC, MP3, AAC, ALAC and Vorbis, queue, shuffle and repeat, seek, volume, output device handling), a player interface (track list, queue, transport controls, light and dark themes, Russian and English), and the checking pipeline for incoming files (container detection, ffprobe rules, remux into a clean container, decode check). The pipeline is not connected to the interface yet, and no build of ffmpeg ships with the application, so the library is filled only through the storage API. Everything else under "Design goals" is not implemented yet.
 
 ## Design goals (mostly not implemented yet)
 
@@ -13,7 +13,7 @@ Status: early development. Implemented: the workspace and CI, the library storag
 
 ## Stack
 
-Tauri v2, Rust workspace, React and TypeScript frontend. `ffmpeg`, `ffprobe` and `yt-dlp` are planned as independent sidecar binaries.
+Tauri v2, Rust workspace, React and TypeScript frontend. `ffmpeg` and `ffprobe` run as independent sidecar binaries that are checked against pinned hashes before they start; `yt-dlp` is planned the same way.
 
 ## Layout
 
@@ -21,8 +21,9 @@ Tauri v2, Rust workspace, React and TypeScript frontend. `ffmpeg`, `ffprobe` and
 |---|---|
 | `crates/core` | Domain types and validation, no I/O |
 | `crates/audio` | Playback engine, queue, decoding, resampling, output device |
-| `crates/ingest` | Download, quarantine, validation, normalization (empty) |
+| `crates/ingest` | Quarantine, container detection, ffprobe rules, remux or conversion, result checks |
 | `crates/metadata` | Source resolving, track matching, tags, cover art (empty) |
+| `crates/sidecar` | Lookup, hash check and constrained execution of ffmpeg and ffprobe |
 | `crates/storage` | SQLite library database, content-addressed file pool, playlists, library lock |
 | `src-tauri` | Tauri adapter: commands, events, window, navigation guard, media keys (Windows) |
 | `src` | React frontend: track list, queue, player bar, themes, translations |
@@ -62,7 +63,7 @@ cargo test --workspace --locked
 cargo deny check
 ```
 
-The codec tests encode their fixtures with `ffmpeg` from `PATH` and are skipped when it is missing; with `SPOTLESS_REQUIRE_FFMPEG=1` a missing `ffmpeg` fails them, as on the Linux CI job.
+The codec and ingest tests run `ffmpeg` and `ffprobe` from `PATH` and are skipped when they are missing; with `SPOTLESS_REQUIRE_FFMPEG=1` a missing tool fails them, as on the Linux CI job.
 
 The development server (`npm run tauri dev`) is served by Vite without a Content Security Policy; the strict policy applies to production builds.
 
