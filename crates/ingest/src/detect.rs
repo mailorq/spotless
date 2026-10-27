@@ -31,8 +31,10 @@ impl SourceFormat {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Detected {
     pub format: SourceFormat,
-    /// The container records the exact length of the stream (an MP3 Xing, Info or VBRI frame,
-    /// a FLAC sample count, the WAV and MP4 headers), so a shorter stream is a cut file.
+    /// A length the container states is exact (an MP3 Xing, Info or VBRI frame, a FLAC sample
+    /// count, the WAV and MP4 headers, the Matroska segment duration), so a shorter stream is
+    /// a cut or damaged file. ffprobe reports no length for Matroska without that element; for
+    /// Ogg it estimates one from the bit rate when the last page is not found.
     pub exact_length: bool,
     /// The file size the header states (the RIFF size of a WAV file); a smaller file was
     /// cut. ffprobe measures a WAV file by its actual size and cannot tell.
@@ -82,7 +84,7 @@ pub fn detect(file: &mut (impl Read + Seek)) -> io::Result<Option<Detected>> {
         return Ok(detected(SourceFormat::Mp4, true));
     }
     if head.starts_with(&EBML) {
-        return Ok(detected(SourceFormat::Matroska, false));
+        return Ok(detected(SourceFormat::Matroska, true));
     }
     if let Some(tag_len) = id3_len(&head) {
         let rest = read_at(file, tag_len, HEAD)?;

@@ -84,6 +84,22 @@ fn an_ogg_file_damaged_in_the_middle_is_not_stored_cut_short() {
 }
 
 #[test]
+fn a_matroska_file_damaged_in_the_middle_is_not_stored_with_a_gap() {
+    let Some(setup) = setup() else { return };
+    let webm = noise(&setup, "long.webm", 30, &["-c:a", "libopus"]);
+    let mka = noise(&setup, "long.mka", 30, &["-c:a", "flac"]);
+    for source in [webm, mka] {
+        ingest(&setup, &source).unwrap_or_else(|error| panic!("{}: {error}", file_name(&source)));
+        let mut bytes = fs::read(&source).unwrap();
+        let start = bytes.len() * 3 / 10;
+        bytes[start..start + (64 << 10)].fill(0);
+        let damaged = setup.path(&format!("damaged-{}", file_name(&source)));
+        fs::write(&damaged, bytes).unwrap();
+        assert_refused_as(&setup, &damaged, &[Rejection::Truncated]);
+    }
+}
+
+#[test]
 fn a_chained_ogg_file_that_changes_its_rate_is_not_stored_cut_short() {
     let Some(setup) = setup() else { return };
     let mut chained = Vec::new();
