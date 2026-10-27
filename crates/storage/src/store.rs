@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::str::FromStr;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Condvar, Mutex, PoisonError};
 
 use rusqlite::types::Type;
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
@@ -103,6 +103,40 @@ impl Drop for ClosedGate<'_> {
     }
 }
 
+/// A lock handed out in the order it was asked for. A plain mutex may pass from one reader
+/// to the next for as long as reads keep coming and leave a writer waiting all that time.
+#[derive(Default)]
+struct Turns {
+    /// The next ticket to hand out and the ticket whose turn it is.
+    state: Mutex<(u64, u64)>,
+    changed: Condvar,
+}
+
+struct Turn<'a>(&'a Turns);
+
+impl Turns {
+    fn take(&self) -> Turn<'_> {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let ticket = state.0;
+        state.0 += 1;
+        while state.1 != ticket {
+            state = self
+                .changed
+                .wait(state)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        Turn(self)
+    }
+}
+
+impl Drop for Turn<'_> {
+    fn drop(&mut self) {
+        let mut state = self.0.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.1 += 1;
+        self.0.changed.notify_all();
+    }
+}
+
 /// One serialized writer connection plus a small pool of read-only connections. SQLite in WAL
 /// mode allows one writer and concurrent readers; `BEGIN IMMEDIATE` takes the write lock up
 /// front so a transaction never fails half-way on lock upgrade.
@@ -114,7 +148,7 @@ pub(crate) struct Store {
     gate: ReaderGate,
     /// Present when SQLite locks the shared memory through one handle per process
     /// (`db::uses_shared_lock_handle`); every transaction then holds it.
-    serial: Option<Mutex<()>>,
+    serial: Option<Turns>,
 }
 
 impl Drop for Store {
@@ -131,7 +165,7 @@ impl Drop for Store {
 
 impl Store {
     pub(crate) fn new(writer: Connection, path: PathBuf) -> Self {
-        let serial = db::uses_shared_lock_handle(&path).then(|| Mutex::new(()));
+        let serial = db::uses_shared_lock_handle(&path).then(Turns::default);
         Self {
             readers: Mutex::new(Vec::new()),
             writer: Mutex::new(writer),
@@ -143,10 +177,8 @@ impl Store {
     }
 
     /// Lock order: the writer connection, then this, then the reader gate.
-    fn serialize(&self) -> Option<MutexGuard<'_, ()>> {
-        self.serial
-            .as_ref()
-            .map(|serial| serial.lock().unwrap_or_else(PoisonError::into_inner))
+    fn serialize(&self) -> Option<Turn<'_>> {
+        self.serial.as_ref().map(Turns::take)
     }
 
     pub(crate) fn write<T>(
@@ -970,6 +1002,45 @@ mod tests {
         }
         assert!(db::uses_shared_lock_handle(&deep.join("library.db")));
         assert_log_truncated_after_overlap(&deep, 150);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn one_transaction_at_a_time_still_lets_a_write_through_steady_reads() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut deep = dir.path().to_path_buf();
+        while deep.as_os_str().len() < 300 {
+            deep.push("a-rather-long-directory-name");
+        }
+        let store = store(&deep);
+        assert!(store.serial.is_some());
+        let done = Arc::new(AtomicBool::new(false));
+        let readers: Vec<_> = (0..8)
+            .map(|_| {
+                let (store, done) = (Arc::clone(&store), Arc::clone(&done));
+                thread::spawn(move || {
+                    while !done.load(Ordering::SeqCst) {
+                        slow_read(&store);
+                    }
+                })
+            })
+            .collect();
+        thread::sleep(Duration::from_millis(50));
+        let mut slowest = Duration::ZERO;
+        for _ in 0..20 {
+            let started = std::time::Instant::now();
+            insert(&store, 16);
+            slowest = slowest.max(started.elapsed());
+        }
+        done.store(true, Ordering::SeqCst);
+        for reader in readers {
+            reader.join().unwrap();
+        }
+        // Eight reads of a few milliseconds queued ahead of a write take well under this.
+        assert!(
+            slowest < Duration::from_millis(500),
+            "a write waited {slowest:?}"
+        );
     }
 
     #[test]
