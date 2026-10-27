@@ -3,12 +3,30 @@
 //! and nothing left in the quarantine.
 mod common;
 
+use std::path::Path;
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use common::{Setup, setup, setup_with};
+use common::{Setup, setup, setup_full, setup_with};
+use spotless_audio::DecodeCheck;
+use spotless_core::{AudioCheck, AudioCheckError, AudioContainer, DecodedAudio};
 use spotless_ingest::{IngestError, Limits, Rejection, StorageMode};
 use spotless_sidecar::Cancel;
+
+/// The player's decoder, with the user cancelling the import while it runs.
+struct CancelWhileDecoding(Cancel);
+
+impl AudioCheck for CancelWhileDecoding {
+    fn check(
+        &self,
+        path: &Path,
+        container: AudioContainer,
+    ) -> Result<DecodedAudio, AudioCheckError> {
+        self.0.cancel();
+        DecodeCheck.check(path, container)
+    }
+}
 
 fn assert_clean(setup: &Setup) {
     // On Windows a work directory cannot be removed while a process still holds a file in it,
@@ -48,6 +66,24 @@ fn cancelling_a_conversion_stops_ffmpeg_and_cleans_up() {
     canceller.join().unwrap();
     assert!(matches!(result, Err(IngestError::Cancelled)), "{result:?}");
     assert!(started.elapsed() < Duration::from_secs(10));
+    assert_clean(&setup);
+}
+
+#[test]
+fn a_cancellation_during_the_last_checks_is_not_ignored() {
+    let cancel = Cancel::new();
+    let Some(setup) = setup_full(
+        Limits::default(),
+        0,
+        Arc::new(CancelWhileDecoding(cancel.clone())),
+    ) else {
+        return;
+    };
+    let source = setup.tone("tone.mp3", 3, &["-c:a", "libmp3lame"]);
+    let result = setup
+        .ingest
+        .ingest_file(&source, None, StorageMode::Original, &cancel);
+    assert!(matches!(result, Err(IngestError::Cancelled)), "{result:?}");
     assert_clean(&setup);
 }
 

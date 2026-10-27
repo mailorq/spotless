@@ -9,6 +9,7 @@ use std::process::Command;
 use std::sync::Arc;
 
 use spotless_audio::DecodeCheck;
+use spotless_core::AudioCheck;
 use spotless_ingest::{Ingest, Limits, Quarantine};
 use spotless_sidecar::Toolset;
 use tempfile::TempDir;
@@ -102,6 +103,11 @@ pub fn setup_with(limits: Limits) -> Option<Setup> {
 
 /// Like `setup_with`, with the quarantine nested until its path is at least `depth` long.
 pub fn setup_at(limits: Limits, depth: usize) -> Option<Setup> {
+    setup_full(limits, depth, Arc::new(DecodeCheck))
+}
+
+/// Like `setup_at`, with `check` in place of the player's decoder.
+pub fn setup_full(limits: Limits, depth: usize, check: Arc<dyn AudioCheck>) -> Option<Setup> {
     let tools = tool_dir()?;
     let dir = tempfile::tempdir().unwrap();
     let mut parent = dir.path().to_path_buf();
@@ -113,7 +119,7 @@ pub fn setup_at(limits: Limits, depth: usize) -> Option<Setup> {
     let ingest = Ingest::new(
         Toolset::unpinned(&tools).unwrap(),
         Quarantine::open(quarantine.clone()).unwrap(),
-        Arc::new(DecodeCheck),
+        check,
         limits,
         2,
     );

@@ -161,6 +161,9 @@ impl Ingest {
             return Err(Rejection::Unreadable.into());
         }
 
+        if cancel.is_cancelled() {
+            return Err(IngestError::Cancelled);
+        }
         let decoded = self
             .check
             .check(&output, plan.output)
@@ -203,6 +206,11 @@ impl Ingest {
             channels: Some(decoded.channels),
             lossless: lossless(&stored.codec),
         };
+        // The decode check does not watch the flag; a cancellation that came while it ran
+        // still ends the import.
+        if cancel.is_cancelled() {
+            return Err(IngestError::Cancelled);
+        }
         Ok(Ingested {
             job,
             path: output,
