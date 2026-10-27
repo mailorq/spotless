@@ -1,4 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 mod detect;
+mod error;
+mod pipeline;
+mod policy;
+mod probe;
+mod quarantine;
 
 pub use detect::{Detected, SourceFormat, detect};
+pub use error::{IngestError, Rejection};
+pub use pipeline::{Ingest, Ingested};
+pub use policy::{Limits, StorageMode};
+pub use quarantine::Quarantine;

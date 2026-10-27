@@ -1,0 +1,278 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+use std::ffi::{OsStr, OsString};
+use std::path::Path;
+use std::time::Duration;
+
+use serde::Deserialize;
+use spotless_sidecar::{Cancel, RunError, RunLimits, Tool, run};
+
+use crate::detect::SourceFormat;
+use crate::error::{IngestError, Rejection};
+
+/// Decoders ffmpeg and ffprobe may open while they read a file: the audio codecs the library
+/// accepts and the image codecs of cover art. Every other decoder is out of reach of a
+/// hostile file.
+pub(crate) const DECODERS: &str = "mp3float,mp3,flac,vorbis,opus,aac,alac,pcm_s16le,pcm_s24le,\
+pcm_s32le,pcm_f32le,pcm_f64le,pcm_u8,png,mjpeg";
+/// The largest single block ffmpeg and ffprobe may allocate; a forged picture or frame size
+/// cannot make them reserve more.
+pub(crate) const MAX_ALLOC: &str = "268435456";
+/// Only the fields the acceptance rules need: tags and other free text stay out of the
+/// output, so its size does not depend on what a file carries.
+const ENTRIES: &str = "stream=index,codec_type,codec_name,profile,sample_rate,channels,bit_rate,\
+duration,width,height:stream_disposition=attached_pic:format=duration,bit_rate";
+const MAX_OUTPUT: usize = 256 << 10;
+const MAX_ERRORS: usize = 64 << 10;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StreamKind {
+    Audio,
+    Video,
+    Other,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Stream {
+    pub(crate) index: u32,
+    pub(crate) kind: StreamKind,
+    pub(crate) codec: String,
+    pub(crate) profile: Option<String>,
+    pub(crate) sample_rate: Option<u32>,
+    pub(crate) channels: Option<u32>,
+    pub(crate) duration: Option<Duration>,
+    pub(crate) width: Option<u32>,
+    pub(crate) height: Option<u32>,
+    pub(crate) attached_picture: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Probe {
+    pub(crate) streams: Vec<Stream>,
+    pub(crate) duration: Option<Duration>,
+    pub(crate) bit_rate: Option<u64>,
+}
+
+/// The ffmpeg input options shared by probing and remuxing: the demuxer is forced, only
+/// local files can be opened, only the listed decoders run, and allocations are bounded.
+pub(crate) fn input_args(path: &Path, format: SourceFormat) -> Vec<OsString> {
+    let demuxer = format.demuxer();
+    let mut args: Vec<OsString> = [
+        "-max_alloc",
+        MAX_ALLOC,
+        "-protocol_whitelist",
+        "file",
+        "-format_whitelist",
+        demuxer,
+        "-codec_whitelist",
+        DECODERS,
+        "-f",
+        demuxer,
+        "-i",
+    ]
+    .iter()
+    .map(OsString::from)
+    .collect();
+    args.push(file_url(path));
+    args
+}
+
+/// A path for ffmpeg's `file` protocol. Without the prefix ffmpeg would read a name that
+/// contains a colon as a protocol of its own.
+pub(crate) fn file_url(path: &Path) -> OsString {
+    let mut url = OsString::from("file:");
+    url.push(path.as_os_str());
+    url
+}
+
+pub(crate) fn probe(
+    ffprobe: &Tool,
+    path: &Path,
+    format: SourceFormat,
+    cwd: &Path,
+    timeout: Duration,
+    cancel: &Cancel,
+) -> Result<Probe, IngestError> {
+    let mut args: Vec<OsString> = ["-hide_banner", "-loglevel", "error"]
+        .iter()
+        .map(OsString::from)
+        .collect();
+    args.extend(input_args(path, format));
+    args.extend(
+        ["-of", "json", "-show_entries", ENTRIES]
+            .iter()
+            .map(OsString::from),
+    );
+    let args: Vec<&OsStr> = args.iter().map(OsString::as_os_str).collect();
+    let limits = RunLimits {
+        timeout,
+        max_stdout: MAX_OUTPUT,
+        max_stderr: MAX_ERRORS,
+    };
+    let output = run(ffprobe, &args, cwd, &limits, cancel).map_err(run_error)?;
+    if !output.status.success() {
+        return Err(Rejection::Unreadable.into());
+    }
+    parse(&output.stdout).ok_or(IngestError::Rejected(Rejection::Unreadable))
+}
+
+/// Maps a failed run: running out of time or output is the file's doing, the rest is not.
+pub(crate) fn run_error(error: RunError) -> IngestError {
+    match error {
+        RunError::TimedOut => Rejection::TimedOut.into(),
+        RunError::OutputTooLarge => Rejection::Unreadable.into(),
+        RunError::Cancelled => IngestError::Cancelled,
+        other => IngestError::Tool(other),
+    }
+}
+
+#[derive(Deserialize)]
+struct ProbeJson {
+    #[serde(default)]
+    streams: Vec<StreamJson>,
+    format: Option<FormatJson>,
+}
+
+#[derive(Deserialize)]
+struct StreamJson {
+    index: u32,
+    codec_type: Option<String>,
+    codec_name: Option<String>,
+    profile: Option<String>,
+    sample_rate: Option<String>,
+    channels: Option<u32>,
+    duration: Option<String>,
+    width: Option<u32>,
+    height: Option<u32>,
+    disposition: Option<DispositionJson>,
+}
+
+#[derive(Deserialize)]
+struct DispositionJson {
+    #[serde(default)]
+    attached_pic: u8,
+}
+
+#[derive(Deserialize)]
+struct FormatJson {
+    duration: Option<String>,
+    bit_rate: Option<String>,
+}
+
+pub(crate) fn parse(json: &[u8]) -> Option<Probe> {
+    let probe: ProbeJson = serde_json::from_slice(json).ok()?;
+    let streams = probe
+        .streams
+        .into_iter()
+        .map(|stream| Stream {
+            index: stream.index,
+            kind: match stream.codec_type.as_deref() {
+                Some("audio") => StreamKind::Audio,
+                Some("video") => StreamKind::Video,
+                _ => StreamKind::Other,
+            },
+            codec: stream.codec_name.unwrap_or_default(),
+            profile: stream.profile,
+            sample_rate: stream.sample_rate.and_then(|value| value.parse().ok()),
+            channels: stream.channels,
+            duration: stream.duration.as_deref().and_then(seconds),
+            width: stream.width,
+            height: stream.height,
+            attached_picture: stream
+                .disposition
+                .is_some_and(|disposition| disposition.attached_pic == 1),
+        })
+        .collect();
+    let format = probe.format;
+    Some(Probe {
+        streams,
+        duration: format
+            .as_ref()
+            .and_then(|format| format.duration.as_deref())
+            .and_then(seconds),
+        bit_rate: format
+            .and_then(|format| format.bit_rate)
+            .and_then(|value| value.parse().ok()),
+    })
+}
+
+/// Seconds as ffprobe prints them; negative, infinite and absurd values count as unknown.
+fn seconds(value: &str) -> Option<Duration> {
+    let seconds: f64 = value.parse().ok()?;
+    (seconds.is_finite() && (0.0..1e9).contains(&seconds)).then(|| Duration::from_secs_f64(seconds))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SAMPLE: &str = r#"{
+        "programs": [],
+        "stream_groups": [],
+        "streams": [
+            {"index": 0, "codec_name": "mp3", "codec_type": "audio", "sample_rate": "44100",
+             "channels": 2, "bit_rate": "192000", "duration": "61.5",
+             "disposition": {"attached_pic": 0}},
+            {"index": 1, "codec_name": "png", "codec_type": "video", "width": 600,
+             "height": 600, "disposition": {"attached_pic": 1}}
+        ],
+        "format": {"duration": "61.512", "bit_rate": "195000"}
+    }"#;
+
+    #[test]
+    fn streams_and_format_are_read() {
+        let probe = parse(SAMPLE.as_bytes()).unwrap();
+        assert_eq!(probe.streams.len(), 2);
+        let audio = &probe.streams[0];
+        assert_eq!(audio.kind, StreamKind::Audio);
+        assert_eq!(audio.codec, "mp3");
+        assert_eq!(audio.sample_rate, Some(44_100));
+        assert_eq!(audio.channels, Some(2));
+        assert_eq!(audio.duration, Some(Duration::from_millis(61_500)));
+        let cover = &probe.streams[1];
+        assert_eq!(cover.kind, StreamKind::Video);
+        assert!(cover.attached_picture);
+        assert_eq!((cover.width, cover.height), (Some(600), Some(600)));
+        assert_eq!(probe.duration, Some(Duration::from_millis(61_512)));
+        assert_eq!(probe.bit_rate, Some(195_000));
+    }
+
+    #[test]
+    fn missing_and_unusable_values_are_unknown() {
+        let probe = parse(
+            br#"{"streams": [{"index": 0, "codec_type": "data", "duration": "-3",
+                "sample_rate": "N/A"}],
+                "format": {"duration": "inf", "bit_rate": "N/A"}}"#,
+        )
+        .unwrap();
+        let stream = &probe.streams[0];
+        assert_eq!(stream.kind, StreamKind::Other);
+        assert_eq!(stream.codec, "");
+        assert_eq!((stream.duration, stream.sample_rate), (None, None));
+        assert!(!stream.attached_picture);
+        assert_eq!((probe.duration, probe.bit_rate), (None, None));
+        assert_eq!(parse(b"{}").unwrap().streams, Vec::new());
+    }
+
+    #[test]
+    fn output_that_is_not_json_is_refused() {
+        for bad in [&b""[..], b"[]", b"{\"streams\": 3}", b"<html>"] {
+            assert!(parse(bad).is_none(), "{}", String::from_utf8_lossy(bad));
+        }
+    }
+
+    #[test]
+    fn input_paths_go_through_the_file_protocol_with_a_forced_demuxer() {
+        let args = input_args(Path::new("concat:a|b"), SourceFormat::Mp4);
+        let text: Vec<String> = args
+            .iter()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(text.last().unwrap(), "file:concat:a|b");
+        let position = |flag: &str| text.iter().position(|arg| arg == flag).unwrap();
+        assert_eq!(text[position("-f") + 1], "mov");
+        assert_eq!(text[position("-format_whitelist") + 1], "mov");
+        assert_eq!(text[position("-protocol_whitelist") + 1], "file");
+        assert_eq!(text[position("-max_alloc") + 1], MAX_ALLOC);
+        assert!(position("-f") < position("-i"));
+    }
+}
