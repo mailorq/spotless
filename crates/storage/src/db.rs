@@ -26,35 +26,52 @@ pub(crate) fn now_ms() -> i64 {
         })
 }
 
-/// SQLite on Windows is limited to MAX_PATH unless the path uses the `\\?\` form, while std
-/// already handles long paths. The path must be absolute and normalized; it is rebuilt from its
-/// components without lossy text conversion.
+/// The longest name SQLite derives from the database path (`-journal`), and the path limit
+/// of its Windows VFS: `MAX_PATH` with the terminating null.
+#[cfg(windows)]
+const LONGEST_SUFFIX: usize = "-journal".len();
+#[cfg(windows)]
+const SQLITE_MAX_PATH: usize = 260;
+
+/// The path SQLite opens the database with. The path must be absolute; `.` and `..` are
+/// resolved here, without lossy text conversion. SQLite on Windows takes paths of up to
+/// `MAX_PATH` only, longer ones in the `\\?\` form, but it treats every path that starts with
+/// `\\` as a network path and then locks its shared memory through one handle per process
+/// (see `uses_shared_lock_handle`). So the plain form is used whenever it fits, and the
+/// verbatim form only for paths that need it.
 #[cfg(windows)]
 pub(crate) fn sqlite_path(path: &Path) -> PathBuf {
-    use std::ffi::OsString;
+    use std::ffi::{OsStr, OsString};
+    use std::os::windows::ffi::OsStrExt;
     use std::path::{Component, Prefix};
 
     let mut components = path.components();
     let Some(Component::Prefix(prefix)) = components.next() else {
         return path.to_path_buf();
     };
-    let mut verbatim = match prefix.kind() {
-        Prefix::Disk(_) => {
-            let mut text = OsString::from(r"\\?\");
-            text.push(prefix.as_os_str());
-            text
+    let drive = |name: OsString| {
+        let mut verbatim = OsString::from(r"\\?\");
+        verbatim.push(&name);
+        (name, verbatim)
+    };
+    let share = |server: &OsStr, share: &OsStr| {
+        let mut plain = OsString::from(r"\\");
+        plain.push(server);
+        plain.push(r"\");
+        plain.push(share);
+        let mut verbatim = OsString::from(r"\\?\UNC\");
+        verbatim.push(server);
+        verbatim.push(r"\");
+        verbatim.push(share);
+        (plain, verbatim)
+    };
+    let (mut plain, mut verbatim) = match prefix.kind() {
+        Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => {
+            drive(OsString::from(format!("{}:", char::from(letter))))
         }
-        Prefix::UNC(server, share) => {
-            let mut text = OsString::from(r"\\?\UNC\");
-            text.push(server);
-            text.push(r"\");
-            text.push(share);
-            text
-        }
-        Prefix::DeviceNS(device) => {
-            let mut text = OsString::from(r"\\?\");
-            text.push(device);
-            text
+        Prefix::UNC(server, name) | Prefix::VerbatimUNC(server, name) => share(server, name),
+        Prefix::DeviceNS(device) if device.to_string_lossy().ends_with(':') => {
+            drive(device.to_os_string())
         }
         _ => return path.to_path_buf(),
     };
@@ -71,18 +88,46 @@ pub(crate) fn sqlite_path(path: &Path) -> PathBuf {
         }
     }
     for part in &parts {
+        plain.push(r"\");
+        plain.push(part);
         verbatim.push(r"\");
         verbatim.push(part);
     }
     if parts.is_empty() {
+        plain.push(r"\");
         verbatim.push(r"\");
     }
-    PathBuf::from(verbatim)
+    if plain.encode_wide().count() + LONGEST_SUFFIX < SQLITE_MAX_PATH {
+        PathBuf::from(plain)
+    } else {
+        PathBuf::from(verbatim)
+    }
 }
 
 #[cfg(not(windows))]
 pub(crate) fn sqlite_path(path: &Path) -> PathBuf {
     path.to_path_buf()
+}
+
+/// Whether SQLite locks the shared memory of this database through one handle for the whole
+/// process. It does so for every path that starts with `\\` (a network share, or a path in
+/// the `\\?\` form). In that mode it checks the locks other connections of the process hold
+/// before it takes the operating system lock, but does not hold its mutex across both: two
+/// transactions that start at once take a shared lock twice and release it once, and the lock
+/// left behind stops every later checkpoint at that point of the log. The library therefore
+/// runs one transaction at a time in this mode.
+#[cfg(windows)]
+pub(crate) fn uses_shared_lock_handle(path: &Path) -> bool {
+    use std::os::windows::ffi::OsStrExt;
+    let path = sqlite_path(path);
+    let mut units = path.as_os_str().encode_wide();
+    let backslash = u16::from(b'\\');
+    units.next() == Some(backslash) && units.next() == Some(backslash)
+}
+
+#[cfg(not(windows))]
+pub(crate) fn uses_shared_lock_handle(_path: &Path) -> bool {
+    false
 }
 
 const WRITER_FLAGS: OpenFlags =
@@ -438,22 +483,22 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn sqlite_paths_use_the_verbatim_form_on_windows() {
+    fn sqlite_paths_are_normalized_and_plain_when_they_fit() {
         for (input, expected) in [
-            (r"C:\music\lib\library.db", r"\\?\C:\music\lib\library.db"),
-            (r"C:\", r"\\?\C:\"),
+            (r"C:\music\lib\library.db", r"C:\music\lib\library.db"),
+            (r"C:\", r"C:\"),
             (
                 r"\\server\share\lib\library.db",
-                r"\\?\UNC\server\share\lib\library.db",
+                r"\\server\share\lib\library.db",
             ),
-            (r"\\?\C:\lib\library.db", r"\\?\C:\lib\library.db"),
+            (r"\\?\C:\lib\library.db", r"C:\lib\library.db"),
             (
                 r"C:\music\lib\..\other\library.db",
-                r"\\?\C:\music\other\library.db",
+                r"C:\music\other\library.db",
             ),
-            (r"C:\music\.\library.db", r"\\?\C:\music\library.db"),
-            (r"C:\music\..", r"\\?\C:\"),
-            (r"\\.\C:\lib\library.db", r"\\?\C:\lib\library.db"),
+            (r"C:\music\.\library.db", r"C:\music\library.db"),
+            (r"C:\music\..", r"C:\"),
+            (r"\\.\C:\lib\library.db", r"C:\lib\library.db"),
         ] {
             assert_eq!(
                 sqlite_path(Path::new(input)),
@@ -461,6 +506,47 @@ mod tests {
                 "{input}"
             );
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn paths_beyond_max_path_use_the_verbatim_form() {
+        let deep = format!(r"C:\{}\library.db", "a".repeat(250));
+        assert_eq!(
+            sqlite_path(Path::new(&deep)),
+            PathBuf::from(format!(r"\\?\{deep}"))
+        );
+        let with_parent = format!(r"C:\{}\x\..\library.db", "a".repeat(250));
+        assert_eq!(
+            sqlite_path(Path::new(&with_parent)),
+            PathBuf::from(format!(r"\\?\{deep}"))
+        );
+        let share = format!(r"\\server\share\{}\library.db", "b".repeat(250));
+        assert!(
+            sqlite_path(Path::new(&share))
+                .to_string_lossy()
+                .starts_with(r"\\?\UNC\server\share\")
+        );
+        // A path whose `-journal` file would not fit is already too long.
+        let edge = format!(r"C:\{}", "c".repeat(260 - 3 - "-journal".len()));
+        assert!(
+            sqlite_path(Path::new(&edge))
+                .to_string_lossy()
+                .starts_with(r"\\?\")
+        );
+        let fits = format!(r"C:\{}", "c".repeat(260 - 4 - "-journal".len()));
+        assert_eq!(sqlite_path(Path::new(&fits)), PathBuf::from(&fits));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn only_network_and_verbatim_paths_share_one_lock_handle() {
+        assert!(!uses_shared_lock_handle(Path::new(r"C:\music\library.db")));
+        assert!(uses_shared_lock_handle(Path::new(
+            r"\\server\share\library.db"
+        )));
+        let deep = format!(r"C:\{}\library.db", "a".repeat(250));
+        assert!(uses_shared_lock_handle(Path::new(&deep)));
     }
 
     #[test]

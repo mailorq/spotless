@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+mod check;
 mod error;
 mod ids;
 mod media;
 mod model;
 mod player;
+mod url_policy;
 
+pub use check::{AudioCheck, AudioCheckError, DecodedAudio};
 pub use error::DomainError;
 pub use ids::{AlbumId, ArtistId, ContentHash, PlaylistId, PlaylistItemId, TrackId};
 pub use media::{AudioContainer, AudioProperties};
@@ -12,3 +15,4 @@ pub use model::{
     AlbumRef, NewAlbum, NewTrack, Playlist, PlaylistItem, Track, normalize_playlist_name,
 };
 pub use player::{PlaybackStatus, RepeatMode, Volume};
+pub use url_policy::{MAX_URL_LEN, UrlError, check_url, is_public_address};

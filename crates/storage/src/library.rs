@@ -19,8 +19,9 @@ use crate::store::{self, PooledFile, Store};
 const DATABASE_FILE: &str = "library.db";
 const LOCK_FILE: &str = "library.lock";
 const BACKUPS_DIR: &str = "backups";
+const QUARANTINE_DIR: &str = "quarantine";
 /// Directories the library creates itself; `create` accepts them while they are empty.
-const OWN_DIRECTORIES: [&str; 4] = ["tracks", "staging", "pending", BACKUPS_DIR];
+const OWN_DIRECTORIES: [&str; 5] = ["tracks", "staging", "pending", BACKUPS_DIR, QUARANTINE_DIR];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ImportOutcome {
@@ -236,6 +237,14 @@ impl Library {
 
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// The directory for files that are checked before import. It is on the volume of the
+    /// pool and is created on first use; a link or junction in its place is refused.
+    pub fn quarantine_dir(&self) -> Result<PathBuf> {
+        let dir = self.root.join(QUARANTINE_DIR);
+        crate::pool::ensure_plain_directory(&dir)?;
+        Ok(dir)
     }
 
     pub fn open_report(&self) -> &OpenReport {

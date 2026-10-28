@@ -1146,6 +1146,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "fs4"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7e72ed92b67c146290f88e9c89d60ca163ea417a446f61ffd7b72df3e7f1dfd5"
+dependencies = [
+ "rustix",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "futures-channel"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3623,6 +3633,7 @@ name = "spotless-core"
 version = "0.1.0"
 dependencies = [
  "thiserror 2.0.21",
+ "url",
  "uuid",
 ]
 
@@ -3630,7 +3641,16 @@ dependencies = [
 name = "spotless-ingest"
 version = "0.1.0"
 dependencies = [
+ "fs4",
+ "serde",
+ "serde_json",
+ "spotless-audio",
  "spotless-core",
+ "spotless-sidecar",
+ "spotless-storage",
+ "tempfile",
+ "thiserror 2.0.21",
+ "uuid",
 ]
 
 [[package]]
@@ -3638,6 +3658,15 @@ name = "spotless-metadata"
 version = "0.1.0"
 dependencies = [
  "spotless-core",
+]
+
+[[package]]
+name = "spotless-sidecar"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "tempfile",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

@@ -153,6 +153,30 @@ impl Decoder {
         }
     }
 
+    /// Reads every packet of the track from the start and returns their summed duration,
+    /// which is the length that plays whatever the header claims. The decoder is at the end
+    /// of the stream afterwards.
+    pub(crate) fn measure(&mut self) -> Result<Duration, PlaybackError> {
+        let base = self.time_base.ok_or(PlaybackError::UnsupportedFormat)?;
+        self.seek(Duration::ZERO)?;
+        let mut total: u64 = 0;
+        loop {
+            match self.reader.next_packet() {
+                Ok(Some(packet)) if packet.track_id == self.track_id => {
+                    total = total.saturating_add(packet.dur.get());
+                }
+                Ok(Some(_)) => {}
+                Ok(None) => break,
+                Err(Error::IoError(error)) if error.kind() == ErrorKind::UnexpectedEof => break,
+                Err(_) => return Err(PlaybackError::DecodeFailed),
+            }
+        }
+        self.ended = true;
+        base.calc_duration(symphonia::core::units::Duration::new(total))
+            .and_then(time_to_duration)
+            .ok_or(PlaybackError::DecodeFailed)
+    }
+
     /// Replaces `out` with the next decoded frames. Returns `false` at the end of the stream.
     pub(crate) fn decode_next(&mut self, out: &mut Vec<f32>) -> Result<bool, PlaybackError> {
         if !self.pending.is_empty() {

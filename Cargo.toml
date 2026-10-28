@@ -14,6 +14,7 @@ spotless-core = { path = "crates/core" }
 spotless-audio = { path = "crates/audio" }
 spotless-ingest = { path = "crates/ingest" }
 spotless-metadata = { path = "crates/metadata" }
+spotless-sidecar = { path = "crates/sidecar" }
 spotless-storage = { path = "crates/storage" }
 blake3 = "1.8.7"
 proptest = "1.12.0"
