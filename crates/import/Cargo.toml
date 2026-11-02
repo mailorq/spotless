@@ -8,11 +8,14 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+spotless-core.workspace = true
 spotless-ingest.workspace = true
 spotless-sidecar.workspace = true
+spotless-storage.workspace = true
 walkdir = "2.5.0"
 
 [dev-dependencies]
+spotless-audio.workspace = true
 tempfile.workspace = true
 
 [lints]

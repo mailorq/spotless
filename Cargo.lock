@@ -3642,8 +3642,11 @@ dependencies = [
 name = "spotless-import"
 version = "0.1.0"
 dependencies = [
+ "spotless-audio",
+ "spotless-core",
  "spotless-ingest",
  "spotless-sidecar",
+ "spotless-storage",
  "tempfile",
  "walkdir",
 ]
