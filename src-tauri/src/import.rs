@@ -67,6 +67,16 @@ impl Imports {
         }
     }
 
+    /// Keeps `path` as the folder to scan and import and returns its id. Only the latest
+    /// choice is kept, with its scan; an import that runs holds its own scan.
+    fn remember(&self, path: PathBuf) -> u64 {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let mut folders = self.folders.lock().unwrap_or_else(PoisonError::into_inner);
+        folders.clear();
+        folders.insert(id, Folder { path, scan: None });
+        id
+    }
+
     fn folder_path(&self, id: u64) -> Result<PathBuf, CommandError> {
         self.folders
             .lock()
@@ -127,13 +137,7 @@ pub async fn import_choose_folder(
         .file_name()
         .map_or_else(|| path.to_string_lossy(), |name| name.to_string_lossy())
         .into_owned();
-    let imports = &state.imports;
-    let id = imports.next_id.fetch_add(1, Ordering::Relaxed);
-    imports
-        .folders
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .insert(id, Folder { path, scan: None });
+    let id = state.imports.remember(path);
     Ok(Some(ipc::FolderChoice { id, name }))
 }
 
@@ -223,5 +227,23 @@ pub fn import_cancel(state: State<'_, AppState>) {
         .as_ref()
     {
         cancel.cancel();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_latest_folder_choice_is_kept() {
+        let imports = Imports::new(None);
+        let first = imports.remember(PathBuf::from("one"));
+        let second = imports.remember(PathBuf::from("two"));
+        assert_ne!(first, second);
+        assert!(matches!(
+            imports.folder_path(first),
+            Err(CommandError::InvalidInput)
+        ));
+        assert_eq!(imports.folder_path(second).unwrap(), PathBuf::from("two"));
     }
 }
