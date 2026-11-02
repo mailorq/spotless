@@ -16,11 +16,14 @@ tauri-build = { version = "2.7.3", features = [] }
 
 [dependencies]
 tauri = { version = "2.12.4", features = [] }
+rfd = { version = "0.17.2", default-features = false, features = ["gtk3"] }
 serde.workspace = true
 spotless-core.workspace = true
 spotless-audio.workspace = true
+spotless-import.workspace = true
 spotless-ingest.workspace = true
 spotless-metadata.workspace = true
+spotless-sidecar.workspace = true
 spotless-storage.workspace = true
 
 [target.'cfg(windows)'.dependencies]

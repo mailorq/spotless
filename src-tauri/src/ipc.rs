@@ -5,7 +5,11 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use spotless_audio::{MAX_QUEUE_LEN, PlaybackError, PlayerState, QueueEntry, QueueView};
-use spotless_core::{PlaybackStatus, RepeatMode, Track, TrackId, Volume};
+use spotless_core::{
+    AlbumSummary, ArtistSummary, PlaybackStatus, RepeatMode, Track, TrackId, Volume,
+};
+use spotless_import::{Failure, ImportReport, Progress, Scan, Stop};
+use spotless_ingest::{Rejection, SourceFormat, StorageMode};
 
 /// Upper bound on one page of the track list.
 pub const MAX_PAGE: u32 = 500;
@@ -21,6 +25,13 @@ pub enum CommandError {
     /// A newer version of the application wrote the library.
     LibraryTooNew,
     StorageFailed,
+    /// ffmpeg and ffprobe are not available, so nothing can be imported.
+    ImportUnavailable,
+    /// Another scan or import is running.
+    ImportRunning,
+    /// The chosen folder is gone or cannot be read.
+    FolderUnavailable,
+    ScanCancelled,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -109,6 +120,9 @@ pub struct TrackSummary {
     pub title: String,
     pub artists: Vec<String>,
     pub album: Option<String>,
+    pub album_id: Option<String>,
+    pub track_number: Option<u32>,
+    pub disc_number: Option<u32>,
     pub duration_ms: Option<u64>,
     pub container: &'static str,
     pub codec: String,
@@ -172,6 +186,9 @@ pub fn track_summary(track: &Track) -> TrackSummary {
         title: track.title.clone(),
         artists: track.artists.clone(),
         album: track.album.as_ref().map(|album| album.title.clone()),
+        album_id: track.album.as_ref().map(|album| album.id.to_string()),
+        track_number: track.track_number,
+        disc_number: track.disc_number,
         duration_ms: track.duration_ms,
         container: track.audio.container.extension(),
         codec: track.audio.codec.clone(),
@@ -192,6 +209,275 @@ pub fn track_ids(ids: &[String]) -> Result<Vec<TrackId>, CommandError> {
 
 pub fn volume(level: f32) -> Result<Volume, CommandError> {
     Volume::new(level).map_err(|_| CommandError::InvalidInput)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AlbumItem {
+    pub id: String,
+    pub title: String,
+    pub artist: Option<String>,
+    pub year: Option<i32>,
+    pub track_count: u32,
+}
+
+pub fn album_item(album: &AlbumSummary) -> AlbumItem {
+    AlbumItem {
+        id: album.id.to_string(),
+        title: album.title.clone(),
+        artist: album.artist.clone(),
+        year: album.year,
+        track_count: album.track_count,
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArtistItem {
+    pub id: String,
+    pub name: String,
+    pub track_count: u32,
+}
+
+pub fn artist_item(artist: &ArtistSummary) -> ArtistItem {
+    ArtistItem {
+        id: artist.id.to_string(),
+        name: artist.name.clone(),
+        track_count: artist.track_count,
+    }
+}
+
+/// A folder the user picked. Its path stays on this side; the webview refers to it by id.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderChoice {
+    pub id: u64,
+    pub name: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Container {
+    Mp3,
+    Flac,
+    Ogg,
+    Wav,
+    Mp4,
+    Matroska,
+}
+
+impl From<SourceFormat> for Container {
+    fn from(format: SourceFormat) -> Self {
+        match format {
+            SourceFormat::Mp3 => Self::Mp3,
+            SourceFormat::Flac => Self::Flac,
+            SourceFormat::Ogg => Self::Ogg,
+            SourceFormat::Wav => Self::Wav,
+            SourceFormat::Mp4 => Self::Mp4,
+            SourceFormat::Matroska => Self::Matroska,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FormatCount {
+    pub container: Container,
+    pub files: u64,
+}
+
+/// What a scan found, before anything is imported.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScanPreview {
+    pub audio_files: u64,
+    pub audio_bytes: u64,
+    pub formats: Vec<FormatCount>,
+    pub not_audio: u64,
+    pub links: u64,
+    pub too_large: u64,
+    pub not_files: u64,
+    pub unreadable: Vec<String>,
+    pub truncated: bool,
+}
+
+pub fn scan_preview(scan: &Scan) -> ScanPreview {
+    let mut formats: Vec<FormatCount> = Vec::new();
+    for candidate in &scan.candidates {
+        let container = Container::from(candidate.format);
+        match formats
+            .iter_mut()
+            .find(|count| count.container == container)
+        {
+            Some(count) => count.files += 1,
+            None => formats.push(FormatCount {
+                container,
+                files: 1,
+            }),
+        }
+    }
+    ScanPreview {
+        audio_files: scan.candidates.len() as u64,
+        audio_bytes: scan.candidates.iter().map(|candidate| candidate.len).sum(),
+        formats,
+        not_audio: scan.not_audio,
+        links: scan.links,
+        too_large: scan.too_large,
+        not_files: scan.not_files,
+        unreadable: scan
+            .unreadable
+            .iter()
+            .map(|path| path.to_string_lossy().into_owned())
+            .collect(),
+        truncated: scan.truncated,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Storage {
+    Original,
+    Mp3,
+}
+
+impl From<Storage> for StorageMode {
+    fn from(storage: Storage) -> Self {
+        match storage {
+            Storage::Original => Self::Original,
+            Storage::Mp3 => Self::Mp3,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportProgress {
+    pub total: usize,
+    pub done: usize,
+    pub imported: usize,
+    pub duplicates: usize,
+    pub refused: usize,
+    pub failed: usize,
+}
+
+impl From<Progress> for ImportProgress {
+    fn from(progress: Progress) -> Self {
+        Self {
+            total: progress.total,
+            done: progress.done,
+            imported: progress.imported,
+            duplicates: progress.duplicates,
+            refused: progress.refused,
+            failed: progress.failed,
+        }
+    }
+}
+
+/// Why a file was refused, one stable code per ingest rejection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RefusalCode {
+    TooLarge,
+    UnknownFormat,
+    FormatMismatch,
+    Unreadable,
+    NoAudio,
+    MultipleAudioStreams,
+    ExtraStreams,
+    UnsupportedCodec,
+    UnsupportedAudio,
+    CoverTooLarge,
+    TooShort,
+    TooLong,
+    BitrateOutOfRange,
+    Truncated,
+    Undecodable,
+    TimedOut,
+}
+
+impl From<Rejection> for RefusalCode {
+    fn from(rejection: Rejection) -> Self {
+        match rejection {
+            Rejection::TooLarge => Self::TooLarge,
+            Rejection::UnknownFormat => Self::UnknownFormat,
+            Rejection::FormatMismatch => Self::FormatMismatch,
+            Rejection::Unreadable => Self::Unreadable,
+            Rejection::NoAudio => Self::NoAudio,
+            Rejection::MultipleAudioStreams => Self::MultipleAudioStreams,
+            Rejection::ExtraStreams => Self::ExtraStreams,
+            Rejection::UnsupportedCodec => Self::UnsupportedCodec,
+            Rejection::UnsupportedAudio => Self::UnsupportedAudio,
+            Rejection::CoverTooLarge => Self::CoverTooLarge,
+            Rejection::TooShort => Self::TooShort,
+            Rejection::TooLong => Self::TooLong,
+            Rejection::BitrateOutOfRange => Self::BitrateOutOfRange,
+            Rejection::Truncated => Self::Truncated,
+            Rejection::Undecodable => Self::Undecodable,
+            Rejection::TimedOut => Self::TimedOut,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FailureCode {
+    Tool,
+    Io,
+    Storage,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum StopCode {
+    Cancelled,
+    NoSpace,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileProblem<T> {
+    pub path: String,
+    pub reason: T,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportFinished {
+    pub progress: ImportProgress,
+    pub refused: Vec<FileProblem<RefusalCode>>,
+    pub failed: Vec<FileProblem<FailureCode>>,
+    pub stopped: Option<StopCode>,
+}
+
+pub fn import_finished(report: &ImportReport) -> ImportFinished {
+    let path = |path: &std::path::Path| path.to_string_lossy().into_owned();
+    ImportFinished {
+        progress: report.progress.into(),
+        refused: report
+            .refused
+            .iter()
+            .map(|(file, rejection)| FileProblem {
+                path: path(file),
+                reason: (*rejection).into(),
+            })
+            .collect(),
+        failed: report
+            .failed
+            .iter()
+            .map(|(file, failure)| FileProblem {
+                path: path(file),
+                reason: match failure {
+                    Failure::Tool => FailureCode::Tool,
+                    Failure::Io => FailureCode::Io,
+                    Failure::Storage => FailureCode::Storage,
+                },
+            })
+            .collect(),
+        stopped: report.stopped.map(|stop| match stop {
+            Stop::Cancelled => StopCode::Cancelled,
+            Stop::NoSpace => StopCode::NoSpace,
+        }),
+    }
 }
 
 pub fn page(limit: u32) -> Result<u32, CommandError> {
@@ -275,5 +561,83 @@ mod tests {
         let repeat: Repeat = serde_json::from_str("\"one\"").unwrap();
         assert_eq!(RepeatMode::from(repeat), RepeatMode::One);
         assert!(serde_json::from_str::<Repeat>("\"forever\"").is_err());
+    }
+
+    #[test]
+    fn a_scan_is_summed_up_per_container() {
+        use std::path::PathBuf;
+
+        let candidate = |name: &str, len, format| spotless_import::Candidate {
+            path: PathBuf::from(name),
+            relative: PathBuf::from(name),
+            len,
+            format,
+        };
+        let scan = Scan {
+            candidates: vec![
+                candidate("a.flac", 10, SourceFormat::Flac),
+                candidate("b.mp3", 5, SourceFormat::Mp3),
+                candidate("c.flac", 1, SourceFormat::Flac),
+            ],
+            not_audio: 2,
+            links: 1,
+            unreadable: vec![PathBuf::from("closed")],
+            ..Scan::default()
+        };
+        assert_eq!(
+            serde_json::to_value(scan_preview(&scan)).unwrap(),
+            serde_json::json!({
+                "audioFiles": 3,
+                "audioBytes": 16,
+                "formats": [
+                    { "container": "flac", "files": 2 },
+                    { "container": "mp3", "files": 1 },
+                ],
+                "notAudio": 2,
+                "links": 1,
+                "tooLarge": 0,
+                "notFiles": 0,
+                "unreadable": ["closed"],
+                "truncated": false,
+            })
+        );
+    }
+
+    #[test]
+    fn an_import_report_crosses_as_codes() {
+        use std::path::PathBuf;
+
+        let report = ImportReport {
+            progress: Progress {
+                total: 3,
+                done: 2,
+                imported: 1,
+                duplicates: 0,
+                refused: 1,
+                failed: 0,
+            },
+            refused: vec![(PathBuf::from("cut.flac"), Rejection::Truncated)],
+            failed: vec![(PathBuf::from("gone.mp3"), Failure::Io)],
+            stopped: Some(Stop::NoSpace),
+        };
+        assert_eq!(
+            serde_json::to_value(import_finished(&report)).unwrap(),
+            serde_json::json!({
+                "progress": {
+                    "total": 3, "done": 2, "imported": 1,
+                    "duplicates": 0, "refused": 1, "failed": 0,
+                },
+                "refused": [{ "path": "cut.flac", "reason": "truncated" }],
+                "failed": [{ "path": "gone.mp3", "reason": "io" }],
+                "stopped": "noSpace",
+            })
+        );
+        let storage: Storage = serde_json::from_str("\"mp3\"").unwrap();
+        assert_eq!(StorageMode::from(storage), StorageMode::Mp3);
+        assert!(serde_json::from_str::<Storage>("\"flac\"").is_err());
+        assert_eq!(
+            serde_json::to_value(CommandError::ImportRunning).unwrap(),
+            "importRunning"
+        );
     }
 }

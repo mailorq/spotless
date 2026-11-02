@@ -1,0 +1,227 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Import of folders the user picks. The path of a picked folder stays on this side; the
+//! webview refers to it by an id, so it can never point the import at a path of its own.
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
+use std::thread;
+
+use spotless_audio::DecodeCheck;
+use spotless_import::{Scan, ScanError, ScanLimits, import, scan};
+use spotless_ingest::{Ingest, Limits, Quarantine};
+use spotless_sidecar::{Cancel, Toolset};
+use spotless_storage::Library;
+use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
+
+use crate::commands::AppState;
+use crate::ipc::{self, CommandError};
+
+/// A folder with ffmpeg and ffprobe for development builds, which use them without a hash
+/// check. Release builds only run the pinned binaries next to the executable.
+const DEV_TOOLS_VAR: &str = "SPOTLESS_TOOLS_DIR";
+/// Files checked at once, each with its own ffmpeg and ffprobe processes.
+const MAX_WORKERS: usize = 4;
+
+struct Folder {
+    path: PathBuf,
+    scan: Option<Arc<Scan>>,
+}
+
+pub struct Imports {
+    ingest: Option<Arc<Ingest>>,
+    workers: usize,
+    folders: Mutex<HashMap<u64, Folder>>,
+    next_id: AtomicU64,
+    /// The cancellation of the scan or import that runs; one runs at a time.
+    running: Mutex<Option<Cancel>>,
+}
+
+impl Imports {
+    pub fn new(library: Option<&Library>) -> Self {
+        let workers = thread::available_parallelism()
+            .map_or(1, usize::from)
+            .clamp(1, MAX_WORKERS);
+        let ingest = library.and_then(|library| {
+            let tools = tools()?;
+            let quarantine = library
+                .quarantine_dir()
+                .map_err(|error| error.to_string())
+                .and_then(|dir| Quarantine::open(dir).map_err(|error| error.to_string()))
+                .inspect_err(|error| eprintln!("the quarantine could not be opened: {error}"))
+                .ok()?;
+            Some(Arc::new(Ingest::new(
+                tools,
+                quarantine,
+                Arc::new(DecodeCheck),
+                Limits::default(),
+                workers,
+            )))
+        });
+        Self {
+            ingest,
+            workers,
+            folders: Mutex::new(HashMap::new()),
+            next_id: AtomicU64::new(1),
+            running: Mutex::new(None),
+        }
+    }
+
+    fn folder_path(&self, id: u64) -> Result<PathBuf, CommandError> {
+        self.folders
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&id)
+            .map(|folder| folder.path.clone())
+            .ok_or(CommandError::InvalidInput)
+    }
+
+    /// Marks an operation as running and returns its cancellation.
+    fn begin(&self) -> Result<Cancel, CommandError> {
+        let mut running = self.running.lock().unwrap_or_else(PoisonError::into_inner);
+        if running.is_some() {
+            return Err(CommandError::ImportRunning);
+        }
+        let cancel = Cancel::new();
+        *running = Some(cancel.clone());
+        Ok(cancel)
+    }
+
+    fn end(&self) {
+        *self.running.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+}
+
+fn tools() -> Option<Toolset> {
+    let found = match std::env::var_os(DEV_TOOLS_VAR) {
+        Some(dir) if cfg!(debug_assertions) => Toolset::unpinned(Path::new(&dir)),
+        _ => Toolset::bundled(),
+    };
+    found
+        .inspect_err(|error| eprintln!("ffmpeg and ffprobe are not available: {error}"))
+        .ok()
+}
+
+#[tauri::command]
+pub async fn import_choose_folder(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<Option<ipc::FolderChoice>, CommandError> {
+    let (sender, receiver) = mpsc::channel();
+    let parent = window.clone();
+    // macOS shows panels only from the main thread; the other platforms accept it too.
+    window
+        .run_on_main_thread(move || {
+            let picked = rfd::FileDialog::new().set_parent(&parent).pick_folder();
+            let _ = sender.send(picked);
+        })
+        .map_err(|_| CommandError::FolderUnavailable)?;
+    let picked = tauri::async_runtime::spawn_blocking(move || receiver.recv().ok().flatten())
+        .await
+        .ok()
+        .flatten();
+    let Some(path) = picked else {
+        return Ok(None);
+    };
+    let name = path
+        .file_name()
+        .map_or_else(|| path.to_string_lossy(), |name| name.to_string_lossy())
+        .into_owned();
+    let imports = &state.imports;
+    let id = imports.next_id.fetch_add(1, Ordering::Relaxed);
+    imports
+        .folders
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(id, Folder { path, scan: None });
+    Ok(Some(ipc::FolderChoice { id, name }))
+}
+
+#[tauri::command]
+pub async fn import_scan(
+    state: State<'_, AppState>,
+    folder: u64,
+) -> Result<ipc::ScanPreview, CommandError> {
+    let imports = &state.imports;
+    let path = imports.folder_path(folder)?;
+    let cancel = imports.begin()?;
+    let limits = ScanLimits {
+        max_file_bytes: Limits::default().max_bytes,
+        ..ScanLimits::default()
+    };
+    let scanned = tauri::async_runtime::spawn_blocking(move || scan(&path, &limits, &cancel)).await;
+    imports.end();
+    let scanned = match scanned {
+        Ok(Ok(scanned)) => Arc::new(scanned),
+        Ok(Err(ScanError::Cancelled)) => return Err(CommandError::ScanCancelled),
+        Ok(Err(ScanError::NotAFolder)) | Err(_) => return Err(CommandError::FolderUnavailable),
+    };
+    let preview = ipc::scan_preview(&scanned);
+    if let Some(entry) = imports
+        .folders
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get_mut(&folder)
+    {
+        entry.scan = Some(scanned);
+    }
+    Ok(preview)
+}
+
+/// Starts importing what the last scan of `folder` found. Progress arrives as
+/// `import://progress` events, the report as `import://finished`, and `library://changed`
+/// follows.
+#[tauri::command]
+pub fn import_start(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    folder: u64,
+    storage: ipc::Storage,
+) -> Result<(), CommandError> {
+    let library = Arc::clone(state.library.as_ref().map_err(|error| *error)?);
+    let imports = &state.imports;
+    let ingest = imports
+        .ingest
+        .clone()
+        .ok_or(CommandError::ImportUnavailable)?;
+    let scanned = imports
+        .folders
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(&folder)
+        .and_then(|folder| folder.scan.clone())
+        .ok_or(CommandError::InvalidInput)?;
+    let cancel = imports.begin()?;
+    let workers = imports.workers;
+    thread::spawn(move || {
+        let report = import(
+            &scanned.candidates,
+            &ingest,
+            &library,
+            storage.into(),
+            workers,
+            &cancel,
+            &|progress| {
+                let _ = app.emit("import://progress", ipc::ImportProgress::from(progress));
+            },
+        );
+        app.state::<AppState>().imports.end();
+        let _ = app.emit("import://finished", ipc::import_finished(&report));
+        let _ = app.emit("library://changed", ());
+    });
+    Ok(())
+}
+
+/// Stops the scan or import that runs, if any.
+#[tauri::command]
+pub fn import_cancel(state: State<'_, AppState>) {
+    if let Some(cancel) = state
+        .imports
+        .running
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()
+    {
+        cancel.cancel();
+    }
+}

@@ -13,7 +13,7 @@ const manifestCommands = [...(read("src-tauri/build.rs").match(/const COMMANDS[^
   (match) => match[1],
 );
 const registeredCommands = [
-  ...(read("src-tauri/src/lib.rs").match(/generate_handler!\[([\s\S]*?)\]/)?.[1] ?? "").matchAll(/commands::([a-z_]+)/g),
+  ...(read("src-tauri/src/lib.rs").match(/generate_handler!\[([\s\S]*?)\]/)?.[1] ?? "").matchAll(/\b[a-z_]+::([a-z_]+)/g),
 ].map((match) => match[1]);
 
 // The CSP and the permission list are security decisions: changing them must change this test.

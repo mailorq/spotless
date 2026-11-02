@@ -20,6 +20,14 @@ const COMMANDS: &[&str] = &[
     "player_move",
     "player_clear",
     "library_tracks",
+    "library_albums",
+    "library_artists",
+    "library_album_tracks",
+    "library_artist_tracks",
+    "import_choose_folder",
+    "import_scan",
+    "import_start",
+    "import_cancel",
 ];
 
 fn main() {

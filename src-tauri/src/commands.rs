@@ -5,10 +5,12 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use spotless_audio::{Command, EntryId, Player};
+use spotless_core::{AlbumId, ArtistId};
 use spotless_storage::Library;
 use tauri::State;
 
-use crate::ipc::{self, CommandError, Repeat, Snapshot, TrackSummary};
+use crate::import::Imports;
+use crate::ipc::{self, AlbumItem, ArtistItem, CommandError, Repeat, Snapshot, TrackSummary};
 
 /// How long the exit waits for the engine thread before it gives up on it.
 const PLAYER_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
@@ -18,6 +20,7 @@ pub struct AppState {
     /// The reason is the code the webview shows when the library could not be opened.
     pub library: Result<Arc<Library>, CommandError>,
     pub snapshot: Arc<Mutex<Snapshot>>,
+    pub imports: Imports,
 }
 
 impl AppState {
@@ -25,11 +28,13 @@ impl AppState {
         player: Option<Player>,
         library: Result<Arc<Library>, CommandError>,
         snapshot: Arc<Mutex<Snapshot>>,
+        imports: Imports,
     ) -> Self {
         Self {
             player: Mutex::new(player),
             library,
             snapshot,
+            imports,
         }
     }
 
@@ -190,6 +195,62 @@ pub fn library_tracks(
     let library = state.library.as_ref().map_err(|error| *error)?;
     let tracks = library
         .tracks(limit, offset)
+        .map_err(|_| CommandError::StorageFailed)?;
+    Ok(tracks.iter().map(ipc::track_summary).collect())
+}
+
+fn library(state: &AppState) -> Result<&Library, CommandError> {
+    state.library.as_deref().map_err(|error| *error)
+}
+
+#[tauri::command]
+pub fn library_albums(
+    state: State<'_, AppState>,
+    limit: u32,
+    offset: u32,
+) -> Result<Vec<AlbumItem>, CommandError> {
+    let albums = library(&state)?
+        .albums(ipc::page(limit)?, offset)
+        .map_err(|_| CommandError::StorageFailed)?;
+    Ok(albums.iter().map(ipc::album_item).collect())
+}
+
+#[tauri::command]
+pub fn library_artists(
+    state: State<'_, AppState>,
+    limit: u32,
+    offset: u32,
+) -> Result<Vec<ArtistItem>, CommandError> {
+    let artists = library(&state)?
+        .artists(ipc::page(limit)?, offset)
+        .map_err(|_| CommandError::StorageFailed)?;
+    Ok(artists.iter().map(ipc::artist_item).collect())
+}
+
+#[tauri::command]
+pub fn library_album_tracks(
+    state: State<'_, AppState>,
+    album: String,
+    limit: u32,
+    offset: u32,
+) -> Result<Vec<TrackSummary>, CommandError> {
+    let album: AlbumId = album.parse().map_err(|_| CommandError::InvalidInput)?;
+    let tracks = library(&state)?
+        .album_tracks(album, ipc::page(limit)?, offset)
+        .map_err(|_| CommandError::StorageFailed)?;
+    Ok(tracks.iter().map(ipc::track_summary).collect())
+}
+
+#[tauri::command]
+pub fn library_artist_tracks(
+    state: State<'_, AppState>,
+    artist: String,
+    limit: u32,
+    offset: u32,
+) -> Result<Vec<TrackSummary>, CommandError> {
+    let artist: ArtistId = artist.parse().map_err(|_| CommandError::InvalidInput)?;
+    let tracks = library(&state)?
+        .artist_tracks(artist, ipc::page(limit)?, offset)
         .map_err(|_| CommandError::StorageFailed)?;
     Ok(tracks.iter().map(ipc::track_summary).collect())
 }

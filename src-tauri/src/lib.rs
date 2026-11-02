@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 mod commands;
+mod import;
 mod ipc;
 mod media_keys;
 
@@ -14,6 +15,7 @@ use tauri::webview::{PermissionResponse, WebviewWindowBuilder};
 use tauri::{AppHandle, Emitter, Manager, Url};
 
 use crate::commands::AppState;
+use crate::import::Imports;
 use crate::ipc::{CommandError, Snapshot};
 use crate::media_keys::MediaKeys;
 
@@ -174,7 +176,8 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     )
     .inspect_err(|error| eprintln!("the player could not be started: {error}"))
     .ok();
-    app.manage(AppState::new(player, library, snapshot));
+    let imports = Imports::new(library.as_deref().ok());
+    app.manage(AppState::new(player, library, snapshot, imports));
     Ok(())
 }
 
@@ -201,6 +204,14 @@ pub fn run() {
             commands::player_move,
             commands::player_clear,
             commands::library_tracks,
+            commands::library_albums,
+            commands::library_artists,
+            commands::library_album_tracks,
+            commands::library_artist_tracks,
+            import::import_choose_folder,
+            import::import_scan,
+            import::import_start,
+            import::import_cancel,
         ])
         .build(tauri::generate_context!())
         .expect("failed to start the application");
@@ -266,6 +277,7 @@ mod tests {
             Some(player),
             Ok(Arc::clone(&library)),
             Arc::new(Mutex::new(Snapshot::default())),
+            Imports::new(None),
         );
         assert_eq!(state.send(spotless_audio::Command::Pause), Ok(()));
         state.shutdown();
