@@ -14,6 +14,8 @@ use crate::ipc::{self, AlbumItem, ArtistItem, CommandError, Repeat, Snapshot, Tr
 
 /// How long the exit waits for the engine thread before it gives up on it.
 const PLAYER_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
+/// How long the exit waits for a running import to stop its processes.
+const IMPORT_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
 
 pub struct AppState {
     player: Mutex<Option<Player>>,
@@ -56,6 +58,9 @@ impl AppState {
     /// event loop ends the process without running destructors, so the managed state is never
     /// dropped and this has to run from the exit event.
     pub(crate) fn shutdown(&self) {
+        if !self.imports.stop(IMPORT_SHUTDOWN_TIMEOUT) {
+            eprintln!("the import did not stop in time");
+        }
         let player = self
             .player
             .lock()

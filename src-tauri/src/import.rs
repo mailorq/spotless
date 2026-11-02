@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::thread;
+use std::time::{Duration, Instant};
 
 use spotless_audio::DecodeCheck;
 use spotless_import::{Scan, ScanError, ScanLimits, import, scan};
@@ -106,6 +107,38 @@ impl Imports {
         } else {
             Err(CommandError::ImportUnavailable)
         }
+    }
+
+    /// Asks the scan or import that runs, if any, to stop.
+    fn cancel(&self) {
+        if let Some(cancel) = self
+            .running
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+        {
+            cancel.cancel();
+        }
+    }
+
+    /// Cancels what runs and waits up to `timeout` for it to end, which also stops its ffmpeg
+    /// and ffprobe processes: the exit of the application does not wait for other threads.
+    /// Returns whether it ended in time.
+    pub fn stop(&self, timeout: Duration) -> bool {
+        self.cancel();
+        let deadline = Instant::now() + timeout;
+        while self
+            .running
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_some()
+        {
+            if Instant::now() >= deadline {
+                return false;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        true
     }
 
     /// Marks an operation as running until the returned value is dropped.
@@ -242,15 +275,7 @@ pub fn import_start(
 /// Stops the scan or import that runs, if any.
 #[tauri::command]
 pub fn import_cancel(state: State<'_, AppState>) {
-    if let Some(cancel) = state
-        .imports
-        .running
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .as_ref()
-    {
-        cancel.cancel();
-    }
+    state.imports.cancel();
 }
 
 #[cfg(test)]
@@ -276,6 +301,31 @@ mod tests {
             Err(CommandError::InvalidInput)
         ));
         assert_eq!(imports.folder_path(second).unwrap(), PathBuf::from("two"));
+    }
+
+    #[test]
+    fn stopping_cancels_what_runs_and_waits_for_it() {
+        let imports = Imports::new(None);
+        assert!(imports.stop(Duration::ZERO));
+
+        let running = imports.begin().unwrap();
+        let worker = thread::spawn(move || {
+            while !running.cancel.is_cancelled() {
+                thread::sleep(Duration::from_millis(5));
+            }
+            thread::sleep(Duration::from_millis(50));
+            drop(running);
+        });
+        assert!(imports.stop(Duration::from_secs(5)));
+        worker.join().unwrap();
+        assert!(imports.begin().is_ok());
+    }
+
+    #[test]
+    fn stopping_gives_up_on_an_operation_that_does_not_end() {
+        let imports = Imports::new(None);
+        let _held = imports.begin().unwrap();
+        assert!(!imports.stop(Duration::from_millis(50)));
     }
 
     #[test]
