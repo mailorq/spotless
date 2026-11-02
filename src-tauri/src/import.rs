@@ -12,7 +12,7 @@ use spotless_import::{Scan, ScanError, ScanLimits, import, scan};
 use spotless_ingest::{Ingest, Limits, Quarantine};
 use spotless_sidecar::{Cancel, Toolset};
 use spotless_storage::Library;
-use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
+use tauri::{AppHandle, Emitter, State, WebviewWindow};
 
 use crate::commands::AppState;
 use crate::ipc::{self, CommandError};
@@ -34,7 +34,20 @@ pub struct Imports {
     folders: Mutex<HashMap<u64, Folder>>,
     next_id: AtomicU64,
     /// The cancellation of the scan or import that runs; one runs at a time.
-    running: Mutex<Option<Cancel>>,
+    running: Arc<Mutex<Option<Cancel>>>,
+}
+
+/// A scan or import that runs. Dropping it, also when its thread panics, lets the next one
+/// start.
+struct Running {
+    cancel: Cancel,
+    slot: Arc<Mutex<Option<Cancel>>>,
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        *self.slot.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
 }
 
 impl Imports {
@@ -63,7 +76,7 @@ impl Imports {
             workers,
             folders: Mutex::new(HashMap::new()),
             next_id: AtomicU64::new(1),
-            running: Mutex::new(None),
+            running: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -86,19 +99,18 @@ impl Imports {
             .ok_or(CommandError::InvalidInput)
     }
 
-    /// Marks an operation as running and returns its cancellation.
-    fn begin(&self) -> Result<Cancel, CommandError> {
+    /// Marks an operation as running until the returned value is dropped.
+    fn begin(&self) -> Result<Running, CommandError> {
         let mut running = self.running.lock().unwrap_or_else(PoisonError::into_inner);
         if running.is_some() {
             return Err(CommandError::ImportRunning);
         }
         let cancel = Cancel::new();
         *running = Some(cancel.clone());
-        Ok(cancel)
-    }
-
-    fn end(&self) {
-        *self.running.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        Ok(Running {
+            cancel,
+            slot: Arc::clone(&self.running),
+        })
     }
 }
 
@@ -148,13 +160,13 @@ pub async fn import_scan(
 ) -> Result<ipc::ScanPreview, CommandError> {
     let imports = &state.imports;
     let path = imports.folder_path(folder)?;
-    let cancel = imports.begin()?;
+    let running = imports.begin()?;
     let limits = ScanLimits {
         max_file_bytes: Limits::default().max_bytes,
         ..ScanLimits::default()
     };
-    let scanned = tauri::async_runtime::spawn_blocking(move || scan(&path, &limits, &cancel)).await;
-    imports.end();
+    let scanned =
+        tauri::async_runtime::spawn_blocking(move || scan(&path, &limits, &running.cancel)).await;
     let scanned = match scanned {
         Ok(Ok(scanned)) => Arc::new(scanned),
         Ok(Err(ScanError::Cancelled)) => return Err(CommandError::ScanCancelled),
@@ -195,7 +207,7 @@ pub fn import_start(
         .get(&folder)
         .and_then(|folder| folder.scan.clone())
         .ok_or(CommandError::InvalidInput)?;
-    let cancel = imports.begin()?;
+    let running = imports.begin()?;
     let workers = imports.workers;
     thread::spawn(move || {
         let report = import(
@@ -204,12 +216,12 @@ pub fn import_start(
             &library,
             storage.into(),
             workers,
-            &cancel,
+            &running.cancel,
             &|progress| {
                 let _ = app.emit("import://progress", ipc::ImportProgress::from(progress));
             },
         );
-        app.state::<AppState>().imports.end();
+        drop(running);
         let _ = app.emit("import://finished", ipc::import_finished(&report));
         let _ = app.emit("library://changed", ());
     });
@@ -245,5 +257,21 @@ mod tests {
             Err(CommandError::InvalidInput)
         ));
         assert_eq!(imports.folder_path(second).unwrap(), PathBuf::from("two"));
+    }
+
+    #[test]
+    fn one_operation_runs_at_a_time_and_a_panic_ends_it() {
+        let imports = Imports::new(None);
+        let running = imports.begin().unwrap();
+        assert!(matches!(imports.begin(), Err(CommandError::ImportRunning)));
+        drop(running);
+        let running = imports.begin().unwrap();
+        let panicked = thread::spawn(move || {
+            let _running = running;
+            panic!("the import failed");
+        })
+        .join();
+        assert!(panicked.is_err());
+        assert!(imports.begin().is_ok());
     }
 }
