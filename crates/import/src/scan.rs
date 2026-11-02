@@ -72,8 +72,7 @@ pub fn scan(root: &Path, limits: &ScanLimits, cancel: &Cancel) -> Result<Scan, S
     let mut scan = Scan::default();
     let walk = WalkDir::new(root)
         .follow_links(false)
-        .max_depth(limits.max_depth)
-        .sort_by_file_name();
+        .max_depth(limits.max_depth);
     for (seen, entry) in walk.into_iter().enumerate() {
         if cancel.is_cancelled() {
             return Err(ScanError::Cancelled);
@@ -105,6 +104,10 @@ pub fn scan(root: &Path, limits: &ScanLimits, cancel: &Cancel) -> Result<Scan, S
             classify(root, entry.path(), limits, &mut scan);
         }
     }
+    // walkdir sorts a folder only after reading all of it, which a folder with millions of
+    // entries would cost before the limits apply; the results are sorted here instead.
+    scan.candidates.sort_by(|a, b| a.relative.cmp(&b.relative));
+    scan.unreadable.sort();
     Ok(scan)
 }
 
