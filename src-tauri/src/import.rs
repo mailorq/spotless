@@ -99,6 +99,15 @@ impl Imports {
             .ok_or(CommandError::InvalidInput)
     }
 
+    /// Without ffmpeg and ffprobe nothing can be imported, so a folder is not even picked.
+    fn ensure_available(&self) -> Result<(), CommandError> {
+        if self.ingest.is_some() {
+            Ok(())
+        } else {
+            Err(CommandError::ImportUnavailable)
+        }
+    }
+
     /// Marks an operation as running until the returned value is dropped.
     fn begin(&self) -> Result<Running, CommandError> {
         let mut running = self.running.lock().unwrap_or_else(PoisonError::into_inner);
@@ -129,6 +138,7 @@ pub async fn import_choose_folder(
     window: WebviewWindow,
     state: State<'_, AppState>,
 ) -> Result<Option<ipc::FolderChoice>, CommandError> {
+    state.imports.ensure_available()?;
     let (sender, receiver) = mpsc::channel();
     let parent = window.clone();
     // macOS shows panels only from the main thread; the other platforms accept it too.
@@ -159,6 +169,7 @@ pub async fn import_scan(
     folder: u64,
 ) -> Result<ipc::ScanPreview, CommandError> {
     let imports = &state.imports;
+    imports.ensure_available()?;
     let path = imports.folder_path(folder)?;
     let running = imports.begin()?;
     let limits = ScanLimits {
@@ -245,6 +256,14 @@ pub fn import_cancel(state: State<'_, AppState>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn without_ffmpeg_no_folder_is_picked_or_scanned() {
+        assert!(matches!(
+            Imports::new(None).ensure_available(),
+            Err(CommandError::ImportUnavailable)
+        ));
+    }
 
     #[test]
     fn only_the_latest_folder_choice_is_kept() {

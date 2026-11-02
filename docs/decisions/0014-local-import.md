@@ -22,7 +22,7 @@ Date verified: 2026-11-02 (crates.io API; lofty 0.25.4 and 0.25.5 sources; BtbN 
 
 - Folder choice: the application opens the system folder dialog itself with rfd 0.17.2 (MIT; on Linux the GTK dialog Tauri links anyway) on the main thread, which macOS requires, and keeps the chosen path. The webview gets an id and the folder name and can only scan or import a folder the user picked. tauri-plugin-dialog 2.8 was not taken: it registers `open`, `save` and `message` commands for the webview and injects a script that replaces `window.alert` and `window.confirm`; picking a folder from Rust needs neither.
 - One scan or import runs at a time; `import_cancel` stops it. The import reports progress as `import://progress` events, the report as `import://finished`, then `library://changed`.
-- Tools: a release build runs only the pinned binaries next to the executable (decision 0012), so import stays unavailable (`importUnavailable`) until a build of ffmpeg is chosen for distribution. A development build takes ffmpeg and ffprobe without a hash check from the folder in `SPOTLESS_TOOLS_DIR`.
+- Tools: a release build runs only the pinned binaries next to the executable (decision 0012), so import stays unavailable (`importUnavailable`, before the folder dialog opens) until a build of ffmpeg is chosen for distribution. A development build takes ffmpeg and ffprobe without a hash check from the folder in `SPOTLESS_TOOLS_DIR`.
 
 ## Sources
 
