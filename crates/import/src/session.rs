@@ -164,6 +164,7 @@ fn import_one(
     match library.import_file(ingested.path(), &track) {
         Ok(outcome) if outcome.created => Outcome::Imported,
         Ok(_) => Outcome::Duplicate,
+        Err(error) if error.is_disk_full() => Outcome::Stopped(Stop::NoSpace),
         Err(_) => Outcome::Failed(Failure::Storage),
     }
 }

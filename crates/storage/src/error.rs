@@ -52,6 +52,19 @@ pub enum StorageError {
     },
 }
 
+impl StorageError {
+    /// The volume of the library is full, either for the pool or for the database.
+    pub fn is_disk_full(&self) -> bool {
+        match self {
+            Self::Io { source, .. } => source.kind() == io::ErrorKind::StorageFull,
+            Self::Sqlite(rusqlite::Error::SqliteFailure(error, _)) => {
+                error.code == rusqlite::ErrorCode::DiskFull
+            }
+            _ => false,
+        }
+    }
+}
+
 pub(crate) fn io_error(path: &Path) -> impl FnOnce(io::Error) -> StorageError + '_ {
     move |source| StorageError::Io {
         path: path.to_path_buf(),
@@ -60,3 +73,21 @@ pub(crate) fn io_error(path: &Path) -> impl FnOnce(io::Error) -> StorageError + 
 }
 
 pub(crate) type Result<T> = std::result::Result<T, StorageError>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_full_volume_is_recognized_from_the_pool_and_the_database() {
+        let pool = io_error(Path::new("x"))(io::ErrorKind::StorageFull.into());
+        assert!(pool.is_disk_full());
+        let database = StorageError::Sqlite(rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_FULL),
+            None,
+        ));
+        assert!(database.is_disk_full());
+        assert!(!io_error(Path::new("x"))(io::ErrorKind::NotFound.into()).is_disk_full());
+        assert!(!StorageError::LibraryLocked.is_disk_full());
+    }
+}
