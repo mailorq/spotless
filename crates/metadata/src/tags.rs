@@ -27,28 +27,36 @@ pub struct FileTags {
 }
 
 /// Reads tag entries as ffprobe reports them, the container's first and then the audio
-/// stream's (Ogg keeps its comments on the stream). Keys compare without case, the first
-/// value of a key wins, and anything that cannot be stored is left out.
+/// stream's (Ogg keeps its comments on the stream). Keys compare without case, and the
+/// first value of a key that can be stored wins; a value that cannot does not hide a later one.
 pub fn interpret<'a>(entries: impl IntoIterator<Item = (&'a str, &'a str)>) -> FileTags {
     let entries: Vec<(&str, &str)> = entries.into_iter().collect();
-    let value = |key: &str| {
-        entries
-            .iter()
-            .find(|(name, value)| name.eq_ignore_ascii_case(key) && !value.trim().is_empty())
-            .map(|(_, value)| *value)
-    };
+    let listed = |value: &str| Some(artists(value)).filter(|names| !names.is_empty());
     FileTags {
-        title: value("title").and_then(|title| storable_text(title, TextKind::Title)),
-        artists: value("artists")
-            .or_else(|| value("artist"))
-            .map(artists)
+        title: first(&entries, "title", |title| {
+            storable_text(title, TextKind::Title)
+        }),
+        artists: first(&entries, "artists", listed)
+            .or_else(|| first(&entries, "artist", listed))
             .unwrap_or_default(),
-        album: value("album").and_then(|album| storable_text(album, TextKind::Title)),
-        album_artist: value("album_artist").and_then(|name| storable_text(name, TextKind::Name)),
-        year: value("date").and_then(year),
-        track_number: value("track").and_then(position),
-        disc_number: value("disc").and_then(position),
+        album: first(&entries, "album", |album| {
+            storable_text(album, TextKind::Title)
+        }),
+        album_artist: first(&entries, "album_artist", |name| {
+            storable_text(name, TextKind::Name)
+        }),
+        year: first(&entries, "date", year),
+        track_number: first(&entries, "track", position),
+        disc_number: first(&entries, "disc", position),
     }
+}
+
+/// The first value of `key` that `read` accepts.
+fn first<T>(entries: &[(&str, &str)], key: &str, read: impl Fn(&str) -> Option<T>) -> Option<T> {
+    entries
+        .iter()
+        .filter(|(name, _)| name.eq_ignore_ascii_case(key))
+        .find_map(|(_, value)| read(value))
 }
 
 /// ffprobe joins the values of a repeated key with `;`, as Vorbis comments repeat `ARTIST`
@@ -131,6 +139,21 @@ mod tests {
             ("title", "Late"),
         ]);
         assert_eq!(tags.title.as_deref(), Some("From the stream"));
+    }
+
+    #[test]
+    fn a_value_that_cannot_be_stored_does_not_hide_a_later_one() {
+        let tags = interpret([
+            ("title", "\u{200B}"),
+            ("title", "From the stream"),
+            ("artists", "\u{202E};;"),
+            ("artist", "One"),
+            ("track", "x"),
+            ("track", "4"),
+        ]);
+        assert_eq!(tags.title.as_deref(), Some("From the stream"));
+        assert_eq!(tags.artists, ["One"]);
+        assert_eq!(tags.track_number, Some(4));
     }
 
     #[test]
