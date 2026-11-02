@@ -1,114 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-use std::env;
+mod common;
+
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 use std::time::SystemTime;
 
-use spotless_audio::DecodeCheck;
-use spotless_import::{Progress, Scan, ScanLimits, Stop, import, scan};
-use spotless_ingest::{Ingest, Limits, Quarantine, Rejection, StorageMode};
-use spotless_sidecar::{Cancel, Toolset};
-use spotless_storage::Library;
-
-struct Setup {
-    _dir: tempfile::TempDir,
-    music: PathBuf,
-    tools: PathBuf,
-    library: Library,
-    ingest: Ingest,
-}
-
-fn tool_dir() -> Option<PathBuf> {
-    let names = ["ffmpeg", "ffprobe"].map(|name| format!("{name}{}", env::consts::EXE_SUFFIX));
-    let found = env::var_os("PATH").and_then(|path| {
-        env::split_paths(&path).find(|dir| names.iter().all(|name| dir.join(name).is_file()))
-    });
-    if found.is_none() {
-        assert_ne!(
-            env::var("SPOTLESS_REQUIRE_FFMPEG").as_deref(),
-            Ok("1"),
-            "ffmpeg and ffprobe are required but not on PATH"
-        );
-        eprintln!("skipped: ffmpeg and ffprobe are not installed");
-    }
-    found
-}
-
-fn setup() -> Option<Setup> {
-    let tools = tool_dir()?;
-    let dir = tempfile::tempdir().unwrap();
-    let music = dir.path().join("music");
-    fs::create_dir(&music).unwrap();
-    let library = Library::create(dir.path().join("library")).unwrap();
-    let ingest = Ingest::new(
-        Toolset::unpinned(&tools).unwrap(),
-        Quarantine::open(library.quarantine_dir().unwrap()).unwrap(),
-        Arc::new(DecodeCheck),
-        Limits::default(),
-        4,
-    );
-    Some(Setup {
-        _dir: dir,
-        music,
-        tools,
-        library,
-        ingest,
-    })
-}
-
-impl Setup {
-    /// Writes a tone with `args` (codec, tags) to `relative` below the music folder.
-    fn tone(&self, relative: &str, args: &[&str]) -> PathBuf {
-        let path = self.music.join(relative);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        let ffmpeg = self
-            .tools
-            .join(format!("ffmpeg{}", env::consts::EXE_SUFFIX));
-        let status = Command::new(ffmpeg)
-            .args([
-                "-v",
-                "error",
-                "-y",
-                "-f",
-                "lavfi",
-                "-i",
-                "sine=duration=3",
-                "-ac",
-                "2",
-            ])
-            .args(args)
-            .arg(&path)
-            .status()
-            .unwrap();
-        assert!(status.success(), "{relative}");
-        path
-    }
-
-    fn scan(&self) -> Scan {
-        scan(&self.music, &ScanLimits::default(), &Cancel::new()).unwrap()
-    }
-
-    fn run(&self, scan: &Scan, cancel: &Cancel) -> spotless_import::ImportReport {
-        import(
-            &scan.candidates,
-            &self.ingest,
-            &self.library,
-            StorageMode::Original,
-            4,
-            cancel,
-            &|_| {},
-        )
-    }
-
-    fn quarantine_is_empty(&self) -> bool {
-        fs::read_dir(self.library.quarantine_dir().unwrap())
-            .unwrap()
-            .next()
-            .is_none()
-    }
-}
+use common::setup;
+use spotless_import::{Progress, Stop, import};
+use spotless_ingest::{Rejection, StorageMode};
+use spotless_sidecar::Cancel;
 
 fn snapshot(root: &Path) -> Vec<(PathBuf, Vec<u8>, SystemTime)> {
     let mut files: Vec<_> = walk(root)
