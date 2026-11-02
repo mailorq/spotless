@@ -280,10 +280,59 @@ fn tags_and_cover_art_do_not_reach_the_result() {
         .ingest
         .ingest_file(&tagged, None, StorageMode::Original, &Cancel::new())
         .unwrap();
+    assert_eq!(ingested.tags.title.as_deref(), Some("SECRET-TITLE-MARKER"));
     let stored = fs::read(ingested.path()).unwrap();
     assert!(!contains(&stored, b"SECRET-TITLE-MARKER"));
     assert!(!contains(&stored, b"<script>"));
     assert!(!contains(&stored, b"\x89PNG"));
+}
+
+#[test]
+fn the_tags_of_every_container_are_read() {
+    let Some(setup) = setup() else { return };
+    let tags = [
+        "-metadata",
+        "title=Song",
+        "-metadata",
+        "artist=One",
+        "-metadata",
+        "album=Disc",
+        "-metadata",
+        "album_artist=Band",
+        "-metadata",
+        "date=2004-05-01",
+        "-metadata",
+        "track=3/12",
+        "-metadata",
+        "disc=2/2",
+    ];
+    for (name, codec) in [
+        ("tagged.mp3", "libmp3lame"),
+        ("tagged.flac", "flac"),
+        ("tagged.ogg", "libvorbis"),
+        ("tagged.opus", "libopus"),
+        ("tagged.m4a", "aac"),
+        ("tagged.mka", "flac"),
+    ] {
+        let mut args = vec!["-c:a", codec];
+        args.extend(tags);
+        let source = setup.tone(name, 2, &args);
+        let ingested = setup
+            .ingest
+            .ingest_file(&source, None, StorageMode::Original, &Cancel::new())
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+        let read = &ingested.tags;
+        assert_eq!(read.title.as_deref(), Some("Song"), "{name}");
+        assert_eq!(read.artists, ["One"], "{name}");
+        assert_eq!(read.album.as_deref(), Some("Disc"), "{name}");
+        assert_eq!(read.album_artist.as_deref(), Some("Band"), "{name}");
+        assert_eq!(read.year, Some(2004), "{name}");
+        assert_eq!(
+            (read.track_number, read.disc_number),
+            (Some(3), Some(2)),
+            "{name}"
+        );
+    }
 }
 
 #[test]

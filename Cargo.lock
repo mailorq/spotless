@@ -3647,6 +3647,7 @@ dependencies = [
  "serde_json",
  "spotless-audio",
  "spotless-core",
+ "spotless-metadata",
  "spotless-sidecar",
  "spotless-storage",
  "tempfile",

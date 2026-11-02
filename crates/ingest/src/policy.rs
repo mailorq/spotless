@@ -247,6 +247,7 @@ mod tests {
             width: None,
             height: None,
             attached_picture: false,
+            tags: Vec::new(),
         }
     }
 
@@ -264,6 +265,7 @@ mod tests {
             width: Some(width),
             height: Some(height),
             attached_picture: true,
+            tags: Vec::new(),
         }
     }
 
@@ -272,6 +274,7 @@ mod tests {
             streams,
             duration: Some(Duration::from_secs(180)),
             bit_rate: Some(256_000),
+            tags: Vec::new(),
         }
     }
 

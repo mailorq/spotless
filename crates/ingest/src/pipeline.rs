@@ -7,6 +7,7 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::Duration;
 
 use spotless_core::{AudioCheck, AudioCheckError, AudioContainer, AudioProperties};
+use spotless_metadata::{FileTags, interpret};
 use spotless_sidecar::{Cancel, RunLimits, Toolset, run};
 
 use crate::detect::{SourceFormat, detect};
@@ -41,6 +42,8 @@ pub struct Ingested {
     pub duration: Duration,
     /// The stream was converted to MP3, which loses quality; the interface says so.
     pub transcoded: bool,
+    /// The tags of the source, which the result does not carry.
+    pub tags: FileTags,
 }
 
 impl Ingested {
@@ -123,6 +126,18 @@ impl Ingest {
             cancel,
         )?;
         let plan = plan(detected.format, &probed, &self.limits, mode)?;
+        let stream_tags = probed
+            .streams
+            .iter()
+            .filter(|stream| stream.index == plan.stream)
+            .flat_map(|stream| &stream.tags);
+        let tags = interpret(
+            probed
+                .tags
+                .iter()
+                .chain(stream_tags)
+                .map(|(key, value)| (key.as_str(), value.as_str())),
+        );
 
         let output = job
             .path()
@@ -247,6 +262,7 @@ impl Ingest {
             audio,
             duration: decoded.duration,
             transcoded: plan.transcode,
+            tags,
         })
     }
 
