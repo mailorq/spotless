@@ -197,7 +197,12 @@ fn a_folder_is_imported_with_its_tags_and_a_report() {
     let song = tracks.iter().find(|track| track.title == "Song").unwrap();
     assert_eq!(song.artists, ["One", "Two"]);
     assert_eq!(song.track_number, Some(1));
-    assert!(tracks.iter().any(|track| track.title == "Untagged Name"));
+    // Both untagged files hold the same audio; whichever is imported first names the track.
+    assert!(
+        tracks
+            .iter()
+            .any(|track| track.title == "Untagged Name" || track.title == "copy")
+    );
 
     assert_eq!(snapshot(&setup.music), before);
     assert!(setup.quarantine_is_empty());
