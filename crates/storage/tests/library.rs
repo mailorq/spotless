@@ -174,6 +174,58 @@ fn albums_are_identified_by_title_artist_and_year() {
 }
 
 #[test]
+fn albums_and_artists_are_listed_with_their_tracks() {
+    let (_dir, library) = create();
+    let add = |bytes: &[u8], title: &str, artists: &[&str], album: Option<(&str, u32)>| {
+        let mut track = new_track(title, artists);
+        track.album = album.map(|(title, _)| NewAlbum {
+            title: title.into(),
+            artist: Some("Band".into()),
+            year: Some(2024),
+        });
+        track.track_number = album.map(|(_, number)| number);
+        library.import(&mut &bytes[..], &track).unwrap().track_id
+    };
+    add(b"1", "Two", &["One"], Some(("Album", 2)));
+    add(b"2", "Single", &["Two"], None);
+    add(b"3", "One", &["One", "Two"], Some(("Album", 1)));
+    add(b"4", "Loose", &["One"], None);
+    add(b"5", "Other", &["Three"], Some(("Second", 1)));
+
+    let albums = library.albums(10, 0).unwrap();
+    let summary: Vec<(&str, Option<&str>, u32)> = albums
+        .iter()
+        .map(|album| {
+            (
+                album.title.as_str(),
+                album.artist.as_deref(),
+                album.track_count,
+            )
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        [("Album", Some("Band"), 2), ("Second", Some("Band"), 1)]
+    );
+    let tracks = library.album_tracks(albums[0].id, 10, 0).unwrap();
+    let titles: Vec<&str> = tracks.iter().map(|track| track.title.as_str()).collect();
+    assert_eq!(titles, ["One", "Two"]);
+    assert_eq!(tracks[0].artists, ["One", "Two"]);
+
+    let artists = library.artists(10, 0).unwrap();
+    let summary: Vec<(&str, u32)> = artists
+        .iter()
+        .map(|artist| (artist.name.as_str(), artist.track_count))
+        .collect();
+    assert_eq!(summary, [("One", 3), ("Two", 2), ("Three", 1)]);
+    let tracks = library.artist_tracks(artists[1].id, 10, 0).unwrap();
+    let titles: Vec<&str> = tracks.iter().map(|track| track.title.as_str()).collect();
+    assert_eq!(titles, ["Single", "One"]);
+    assert_eq!(library.artists(1, 1).unwrap()[0].name, "Two");
+    assert!(library.albums(10, 2).unwrap().is_empty());
+}
+
+#[test]
 fn invalid_metadata_is_rejected_before_any_file_is_written() {
     let (_dir, library) = create();
     let mut track = new_track("   ", &["A"]);

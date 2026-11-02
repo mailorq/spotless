@@ -2,7 +2,8 @@
 use std::collections::HashSet;
 
 use crate::{
-    AlbumId, AudioProperties, ContentHash, DomainError, PlaylistId, PlaylistItemId, TrackId,
+    AlbumId, ArtistId, AudioProperties, ContentHash, DomainError, PlaylistId, PlaylistItemId,
+    TrackId,
 };
 
 const MAX_TITLE_CHARS: usize = 1000;
@@ -131,6 +132,24 @@ pub struct Track {
     pub content_hash: ContentHash,
     pub size_bytes: u64,
     pub added_at_ms: i64,
+}
+
+/// An album with the number of its tracks in the library.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AlbumSummary {
+    pub id: AlbumId,
+    pub title: String,
+    pub artist: Option<String>,
+    pub year: Option<i32>,
+    pub track_count: u32,
+}
+
+/// An artist of at least one track, with the number of those tracks.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ArtistSummary {
+    pub id: ArtistId,
+    pub name: String,
+    pub track_count: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

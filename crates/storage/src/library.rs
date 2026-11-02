@@ -6,8 +6,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{PoisonError, RwLock};
 
 use spotless_core::{
-    AudioContainer, ContentHash, DomainError, NewTrack, Playlist, PlaylistId, PlaylistItem,
-    PlaylistItemId, Track, TrackId, normalize_playlist_name,
+    AlbumId, AlbumSummary, ArtistId, ArtistSummary, AudioContainer, ContentHash, DomainError,
+    NewTrack, Playlist, PlaylistId, PlaylistItem, PlaylistItemId, Track, TrackId,
+    normalize_playlist_name,
 };
 
 use crate::db;
@@ -369,6 +370,28 @@ impl Library {
     pub fn tracks(&self, limit: u32, offset: u32) -> Result<Vec<Track>> {
         self.store
             .read(|connection| store::list_tracks(connection, limit, offset))
+    }
+
+    /// Albums with tracks, in the order their first track was added.
+    pub fn albums(&self, limit: u32, offset: u32) -> Result<Vec<AlbumSummary>> {
+        self.store
+            .read(|connection| store::list_albums(connection, limit, offset))
+    }
+
+    /// Artists with tracks, in the order their first track was added.
+    pub fn artists(&self, limit: u32, offset: u32) -> Result<Vec<ArtistSummary>> {
+        self.store
+            .read(|connection| store::list_artists(connection, limit, offset))
+    }
+
+    pub fn album_tracks(&self, album: AlbumId, limit: u32, offset: u32) -> Result<Vec<Track>> {
+        self.store
+            .read(|connection| store::album_tracks(connection, album, limit, offset))
+    }
+
+    pub fn artist_tracks(&self, artist: ArtistId, limit: u32, offset: u32) -> Result<Vec<Track>> {
+        self.store
+            .read(|connection| store::artist_tracks(connection, artist, limit, offset))
     }
 
     pub fn track_path(&self, id: TrackId) -> Result<Option<PathBuf>> {
