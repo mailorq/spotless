@@ -3639,6 +3639,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "spotless-import"
+version = "0.1.0"
+dependencies = [
+ "spotless-ingest",
+ "spotless-sidecar",
+ "tempfile",
+ "walkdir",
+]
+
+[[package]]
 name = "spotless-ingest"
 version = "0.1.0"
 dependencies = [

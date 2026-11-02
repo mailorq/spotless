@@ -1,0 +1,19 @@
+[package]
+name = "spotless-import"
+description = "Import of folders from the user's disk into the library"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+spotless-ingest.workspace = true
+spotless-sidecar.workspace = true
+walkdir = "2.5.0"
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

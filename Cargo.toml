@@ -12,6 +12,7 @@ publish = false
 [workspace.dependencies]
 spotless-core = { path = "crates/core" }
 spotless-audio = { path = "crates/audio" }
+spotless-import = { path = "crates/import" }
 spotless-ingest = { path = "crates/ingest" }
 spotless-metadata = { path = "crates/metadata" }
 spotless-sidecar = { path = "crates/sidecar" }

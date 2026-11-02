@@ -17,6 +17,7 @@ Date verified: 2026-11-02 (crates.io API; lofty 0.25.4 and 0.25.5 sources; BtbN 
 - Year: the first four digits of `date` (1 to 9999). Track and disc: the number before `/`, positive.
 - Every text value goes through `storable_text` (core): control characters become spaces, direction overrides, private use characters and other characters that never belong to a name are dropped, the rest is trimmed and cut to the length limit, and a value with nothing visible left is dropped. A property test checks that the result always passes the validation of `NewTrack`.
 - A file whose kept tags make the ffprobe output exceed 4 MiB is refused like any other output overflow.
+- Scan (`crates/import`, walkdir 2.5.0, Unlicense OR MIT): links are not followed (std reports Windows junctions as links too, covered by a test with a junction loop), so the scan stays inside the chosen folder. Only regular files are opened, read-only, and the type of each comes from its first bytes through the ingest detection, never from its name. Limits: 32 directory levels, 500000 entries (the scan stops and says so), files above the ingest size limit are skipped unread. Unreadable folders and files are listed by their path below the chosen folder. A process of the same user that swaps a listed file for a link or a named pipe before it is opened can still redirect or stall that one read.
 
 ## Sources
 
