@@ -3632,6 +3632,7 @@ dependencies = [
 name = "spotless-core"
 version = "0.1.0"
 dependencies = [
+ "proptest",
  "thiserror 2.0.21",
  "url",
  "uuid",

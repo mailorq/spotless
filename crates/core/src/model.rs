@@ -154,6 +154,41 @@ pub fn normalize_playlist_name(name: &str) -> Result<String, DomainError> {
     clean_text(name, "playlist name", MAX_PLAYLIST_NAME_CHARS)
 }
 
+/// Free text of a track, each kind with its own length limit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextKind {
+    /// A track or album title.
+    Title,
+    /// An artist name.
+    Name,
+}
+
+impl TextKind {
+    const fn max_chars(self) -> usize {
+        match self {
+            Self::Title => MAX_TITLE_CHARS,
+            Self::Name => MAX_NAME_CHARS,
+        }
+    }
+}
+
+/// Turns untrusted text, such as a tag or a file name, into text that `NewTrack::normalized`
+/// accepts: control characters become spaces, characters that are never part of a name are
+/// dropped, and the rest is trimmed and cut to the limit. `None` when nothing visible is left.
+pub fn storable_text(value: &str, kind: TextKind) -> Option<String> {
+    let kept: String = value
+        .chars()
+        .filter(|c| !is_disallowed_format_char(*c))
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let cut: String = kept.trim().chars().take(kind.max_chars()).collect();
+    let cut = cut.trim_end();
+    (!cut.chars().all(is_invisible)).then(|| cut.to_owned())
+}
+
+/// The most artists a track keeps.
+pub const MAX_TRACK_ARTISTS: usize = MAX_ARTISTS;
+
 /// Characters that are never part of a name: direction overrides and isolates (they can make a
 /// name display as something else), line and paragraph separators, annotation and object
 /// replacement characters, private use and noncharacters.
@@ -338,5 +373,38 @@ mod tests {
         assert!(normalize_playlist_name("").is_err());
         assert!(normalize_playlist_name("a\nb").is_err());
         assert!(normalize_playlist_name(&"x".repeat(201)).is_err());
+    }
+
+    #[test]
+    fn untrusted_text_is_made_storable() {
+        assert_eq!(
+            storable_text("  Song\nTitle\t", TextKind::Title).as_deref(),
+            Some("Song Title")
+        );
+        assert_eq!(
+            storable_text("evil\u{202E}name", TextKind::Name).as_deref(),
+            Some("evilname")
+        );
+        assert_eq!(storable_text(" \u{200B}\u{FEFF} ", TextKind::Name), None);
+        assert_eq!(storable_text("", TextKind::Title), None);
+        let long = storable_text(&"y".repeat(5_000), TextKind::Name).unwrap();
+        assert_eq!(long.chars().count(), MAX_NAME_CHARS);
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn storable_text_always_passes_validation(
+            value in proptest::collection::vec(proptest::char::any(), 0..1_200)
+        ) {
+            let value: String = value.into_iter().collect();
+            for (kind, field) in [(TextKind::Title, "title"), (TextKind::Name, "artist")] {
+                if let Some(text) = storable_text(&value, kind) {
+                    proptest::prop_assert!(
+                        clean_text(&text, field, kind.max_chars()).is_ok(),
+                        "{text:?}"
+                    );
+                }
+            }
+        }
     }
 }
