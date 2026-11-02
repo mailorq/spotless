@@ -13,6 +13,7 @@ function useTitle(phase: ImportPhase): string {
     case "finished":
       if (phase.report.stopped === "cancelled") return t("import.stopped.cancelled");
       if (phase.report.stopped === "noSpace") return t("import.stopped.noSpace");
+      if (phase.report.stopped === "failed") return t("import.stopped.failed");
       return t("import.finished");
     default:
       return t("import.title");

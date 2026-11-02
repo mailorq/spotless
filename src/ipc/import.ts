@@ -65,7 +65,7 @@ export type RefusalCode = (typeof REFUSAL_CODES)[number];
 export const FAILURE_CODES = ["tool", "io", "storage"] as const;
 export type FailureCode = (typeof FAILURE_CODES)[number];
 
-export type StopCode = "cancelled" | "noSpace";
+export type StopCode = "cancelled" | "noSpace" | "failed";
 
 export interface FileProblem<T> {
   /** The path below the chosen folder. */

@@ -182,6 +182,22 @@ describe("import dialog", () => {
     expect(screen.getByRole("button", { name: "Import a folder" })).toBeInTheDocument();
   });
 
+  it("leaves the import and says so when it ended on an internal error", () => {
+    renderImport();
+    act(() =>
+      useImportStore.getState().onFinished({
+        progress: { total: 5, done: 2, imported: 2, duplicates: 0, refused: 0, failed: 0 },
+        refused: [],
+        failed: [],
+        stopped: "failed",
+      }),
+    );
+    act(() => useImportStore.getState().show());
+    const dialog = screen.getByRole("dialog", { name: "Import stopped by an internal error" });
+    expect(dialog).toHaveTextContent("3 files were not tried.");
+    expect(screen.queryByRole("button", { name: "Stop import" })).not.toBeInTheDocument();
+  });
+
   it("names a cancelled import as stopped", () => {
     renderImport();
     act(() =>

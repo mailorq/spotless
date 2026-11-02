@@ -2,6 +2,7 @@
 //! Import of folders the user picks. The path of a picked folder stays on this side; the
 //! webview refers to it by an id, so it can never point the import at a path of its own.
 use std::collections::HashMap;
+use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
@@ -9,7 +10,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use spotless_audio::DecodeCheck;
-use spotless_import::{Scan, ScanError, ScanLimits, import, scan};
+use spotless_import::{ImportReport, Progress, Scan, ScanError, ScanLimits, import, scan};
 use spotless_ingest::{Ingest, Limits, Quarantine};
 use spotless_sidecar::{Cancel, Toolset};
 use spotless_storage::Library;
@@ -254,22 +255,37 @@ pub fn import_start(
     let running = imports.begin()?;
     let workers = imports.workers;
     thread::spawn(move || {
-        let report = import(
-            &scanned.candidates,
-            &ingest,
-            &library,
-            storage.into(),
-            workers,
-            &running.cancel,
-            &|progress| {
-                let _ = app.emit("import://progress", ipc::ImportProgress::from(progress));
-            },
-        );
+        let last = Mutex::new(Progress::default());
+        // The interface leaves the import only on its report, so even a panic sends one.
+        let report = panic::catch_unwind(AssertUnwindSafe(|| {
+            import(
+                &scanned.candidates,
+                &ingest,
+                &library,
+                storage.into(),
+                workers,
+                &running.cancel,
+                &|progress| {
+                    *last.lock().unwrap_or_else(PoisonError::into_inner) = progress;
+                    let _ = app.emit("import://progress", ipc::ImportProgress::from(progress));
+                },
+            )
+        }));
         drop(running);
-        let _ = app.emit("import://finished", ipc::import_finished(&report));
+        let last = *last.lock().unwrap_or_else(PoisonError::into_inner);
+        let _ = app.emit("import://finished", finished(report, last));
         let _ = app.emit("library://changed", ());
     });
     Ok(())
+}
+
+/// The report the interface gets, also when the import panicked: the counts reported last
+/// and the internal error as the reason it stopped.
+fn finished(report: thread::Result<ImportReport>, last: Progress) -> ipc::ImportFinished {
+    match report {
+        Ok(report) => ipc::import_finished(&report),
+        Err(_) => ipc::import_failed(last),
+    }
 }
 
 /// Stops the scan or import that runs, if any.
@@ -281,6 +297,21 @@ pub fn import_cancel(state: State<'_, AppState>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_panicked_import_still_reports_how_far_it_came() {
+        let last = Progress {
+            total: 5,
+            done: 2,
+            imported: 2,
+            ..Progress::default()
+        };
+        let report = finished(Err(Box::new("the import failed")), last);
+        assert_eq!(report.stopped, Some(ipc::StopCode::Failed));
+        assert_eq!(report.progress, ipc::ImportProgress::from(last));
+        let report = finished(Ok(ImportReport::default()), last);
+        assert_eq!(report.stopped, None);
+    }
 
     #[test]
     fn without_ffmpeg_no_folder_is_picked_or_scanned() {

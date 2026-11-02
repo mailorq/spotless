@@ -135,6 +135,7 @@ const en = {
   "import.finished": "Import finished",
   "import.stopped.cancelled": "Import stopped",
   "import.stopped.noSpace": "Import stopped: the disk is full",
+  "import.stopped.failed": "Import stopped by an internal error",
   "import.noSpaceHint":
     "Free some space on the disk of the library, then import the folder again. Files already imported are skipped as duplicates.",
   "import.again": "Import another folder",
@@ -321,6 +322,7 @@ const ru: Messages = {
   "import.finished": "Импорт завершен",
   "import.stopped.cancelled": "Импорт остановлен",
   "import.stopped.noSpace": "Импорт остановлен: на диске нет места",
+  "import.stopped.failed": "Импорт остановлен из-за внутренней ошибки",
   "import.noSpaceHint":
     "Освободите место на диске медиатеки и импортируйте папку снова. Уже импортированные файлы будут пропущены как дубликаты.",
   "import.again": "Импортировать другую папку",

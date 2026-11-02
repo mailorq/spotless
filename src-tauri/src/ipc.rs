@@ -431,6 +431,8 @@ pub enum FailureCode {
 pub enum StopCode {
     Cancelled,
     NoSpace,
+    /// The import ended on an internal error; the counts are those reported last.
+    Failed,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -477,6 +479,16 @@ pub fn import_finished(report: &ImportReport) -> ImportFinished {
             Stop::Cancelled => StopCode::Cancelled,
             Stop::NoSpace => StopCode::NoSpace,
         }),
+    }
+}
+
+/// The report of an import that ended on an internal error before it could report.
+pub fn import_failed(progress: Progress) -> ImportFinished {
+    ImportFinished {
+        progress: progress.into(),
+        refused: Vec::new(),
+        failed: Vec::new(),
+        stopped: Some(StopCode::Failed),
     }
 }
 
@@ -638,6 +650,10 @@ mod tests {
         assert_eq!(
             serde_json::to_value(CommandError::ImportRunning).unwrap(),
             "importRunning"
+        );
+        assert_eq!(
+            serde_json::to_value(import_failed(report.progress)).unwrap()["stopped"],
+            "failed"
         );
     }
 }
