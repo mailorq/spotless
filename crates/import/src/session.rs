@@ -183,9 +183,15 @@ pub(crate) fn new_track(ingested: &Ingested, relative: &Path) -> NewTrack {
     NewTrack {
         title,
         artists: tags.artists.clone(),
+        // An album is known by its title and artist; without an album artist tag the track's
+        // first artist stands in, or two albums of the same name by different artists would
+        // become one.
         album: tags.album.clone().map(|title| NewAlbum {
             title,
-            artist: tags.album_artist.clone(),
+            artist: tags
+                .album_artist
+                .clone()
+                .or_else(|| tags.artists.first().cloned()),
             year: tags.year,
         }),
         track_number: tags.track_number,

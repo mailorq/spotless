@@ -183,3 +183,47 @@ fn files_with_broken_tags_are_imported_under_their_file_names() {
         assert!(track.title.starts_with("broken ") || track.title == "Original");
     }
 }
+
+#[test]
+fn albums_of_different_artists_with_the_same_title_stay_apart() {
+    let Some(setup) = setup() else { return };
+    // Different bit rates keep the two files from being one track.
+    for (artist, bitrate) in [("Queen", "128k"), ("ABBA", "192k")] {
+        let title = format!("title={artist} song");
+        let artist_tag = format!("artist={artist}");
+        setup.tone(
+            &format!("{artist}/Greatest Hits/01.mp3"),
+            &[
+                "-c:a",
+                "libmp3lame",
+                "-b:a",
+                bitrate,
+                "-metadata",
+                &title,
+                "-metadata",
+                &artist_tag,
+                "-metadata",
+                "album=Greatest Hits",
+                "-metadata",
+                "track=1",
+            ],
+        );
+    }
+    let report = setup.run(&setup.scan(), &Cancel::new());
+    assert_eq!(report.progress.imported, 2, "{report:?}");
+    let mut albums: Vec<(String, Option<String>, u32)> = setup
+        .library
+        .albums(10, 0)
+        .unwrap()
+        .into_iter()
+        .map(|album| (album.title, album.artist, album.track_count))
+        .collect();
+    albums.sort();
+    assert_eq!(
+        albums,
+        [
+            ("Greatest Hits".into(), Some("ABBA".into()), 1),
+            ("Greatest Hits".into(), Some("Queen".into()), 1),
+        ]
+    );
+}
