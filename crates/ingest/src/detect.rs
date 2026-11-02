@@ -60,8 +60,19 @@ const MAX_TAGS: usize = 8;
 const MPEG_FRAMES: usize = 3;
 const EBML: [u8; 4] = [0x1A, 0x45, 0xDF, 0xA3];
 
-/// Recognizes the container of a file from its first bytes (and those after an ID3 tag).
+/// Recognizes the container of a file from its first bytes (and those after an ID3 tag),
+/// and reads where an Ogg stream ends from its last page.
 pub fn detect(file: &mut (impl Read + Seek)) -> io::Result<Option<Detected>> {
+    detect_with(file, true)
+}
+
+/// Only the container: unlike `detect` it never looks at the end of an Ogg file, so finding
+/// the audio files of a folder costs the first bytes of each.
+pub fn detect_format(file: &mut (impl Read + Seek)) -> io::Result<Option<SourceFormat>> {
+    Ok(detect_with(file, false)?.map(|detected| detected.format))
+}
+
+fn detect_with(file: &mut (impl Read + Seek), find_end: bool) -> io::Result<Option<Detected>> {
     let head = read_at(file, 0, HEAD)?;
     let detected = |format, exact_length| {
         Some(Detected {
@@ -78,7 +89,11 @@ pub fn detect(file: &mut (impl Read + Seek)) -> io::Result<Option<Detected>> {
         return Ok(Some(Detected {
             format: SourceFormat::Ogg,
             exact_length: false,
-            recorded_end: crate::ogg::recorded_end(file, &head)?,
+            recorded_end: if find_end {
+                crate::ogg::recorded_end(file, &head)?
+            } else {
+                None
+            },
             expected_len: None,
         }));
     }
@@ -324,6 +339,51 @@ mod tests {
         }
         tag
     }
+
+    /// A reader that counts the bytes read through it.
+    struct Counting {
+        inner: Cursor<Vec<u8>>,
+        read: u64,
+    }
+
+    impl Read for Counting {
+        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            let read = self.inner.read(buffer)?;
+            self.read += read as u64;
+            Ok(read)
+        }
+    }
+
+    impl Seek for Counting {
+        fn seek(&mut self, position: SeekFrom) -> io::Result<u64> {
+            self.inner.seek(position)
+        }
+    }
+
+    #[test]
+    fn the_format_alone_costs_only_the_first_bytes_of_an_ogg_file() {
+        // The first page ffmpeg writes in bit-exact mode for Vorbis at 44.1 kHz.
+        let first: Vec<u8> = (0..OGG_VORBIS_FIRST.len())
+            .step_by(2)
+            .map(|at| u8::from_str_radix(&OGG_VORBIS_FIRST[at..at + 2], 16).unwrap())
+            .collect();
+        let mut file = first;
+        file.resize(10 << 20, 0x55);
+        let mut counting = Counting {
+            inner: Cursor::new(file),
+            read: 0,
+        };
+        assert_eq!(
+            detect_format(&mut counting).unwrap(),
+            Some(SourceFormat::Ogg)
+        );
+        assert!(counting.read <= HEAD as u64, "{} bytes", counting.read);
+        counting.read = 0;
+        detect(&mut counting).unwrap();
+        assert!(counting.read > 1 << 20, "{} bytes", counting.read);
+    }
+
+    const OGG_VORBIS_FIRST: &str = "4f6767530002000000000000000000000000000000006344b36b011e01766f72626973000000000144ac0000000000008038010000000000b801";
 
     fn detect_bytes(bytes: &[u8]) -> Option<Detected> {
         detect(&mut Cursor::new(bytes)).unwrap()

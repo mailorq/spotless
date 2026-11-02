@@ -2,7 +2,7 @@
 use std::fs::File;
 use std::path::{Path, PathBuf};
 
-use spotless_ingest::{SourceFormat, detect};
+use spotless_ingest::{SourceFormat, detect_format};
 use spotless_sidecar::Cancel;
 use walkdir::WalkDir;
 
@@ -126,12 +126,12 @@ fn classify(root: &Path, path: &Path, limits: &ScanLimits, scan: &mut Scan) {
         scan.too_large += 1;
         return;
     }
-    match detect(&mut file) {
-        Ok(Some(detected)) => scan.candidates.push(Candidate {
+    match detect_format(&mut file) {
+        Ok(Some(format)) => scan.candidates.push(Candidate {
             path: path.to_path_buf(),
             relative: relative(root, path),
             len: metadata.len(),
-            format: detected.format,
+            format,
         }),
         Ok(None) => scan.not_audio += 1,
         Err(_) => scan.unreadable.push(relative(root, path)),

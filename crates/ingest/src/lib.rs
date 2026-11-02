@@ -8,7 +8,7 @@ mod policy;
 mod probe;
 mod quarantine;
 
-pub use detect::{Detected, SourceFormat, detect};
+pub use detect::{Detected, SourceFormat, detect, detect_format};
 pub use error::{IngestError, Rejection};
 pub use pipeline::{Ingest, Ingested};
 pub use policy::{Limits, StorageMode};
