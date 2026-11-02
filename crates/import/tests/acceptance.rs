@@ -10,7 +10,8 @@ use std::time::Instant;
 use common::setup;
 use spotless_sidecar::Cancel;
 
-/// A WAV file of 0.6 s, 8 kHz mono 16-bit, whose samples depend on `seed`.
+/// A WAV file of 0.6 s, 8 kHz mono 16-bit, whose first sample is `seed`, so no two seeds
+/// give the same audio.
 fn wav(seed: u32) -> Vec<u8> {
     let samples = 4_800u32;
     let data = samples * 2;
@@ -26,7 +27,8 @@ fn wav(seed: u32) -> Vec<u8> {
     wav.extend(16u16.to_le_bytes());
     wav.extend(b"data");
     wav.extend(data.to_le_bytes());
-    for index in 0..samples {
+    wav.extend(u16::try_from(seed).unwrap().to_le_bytes());
+    for index in 1..samples {
         let value = (index.wrapping_mul(seed + 7) % 4_000) as i16 - 2_000;
         wav.extend(value.to_le_bytes());
     }
