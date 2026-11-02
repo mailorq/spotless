@@ -20,7 +20,8 @@ function useTitle() {
   };
 }
 
-export function QueuePanel() {
+/** `onDismiss` is set where the queue covers the list: Escape and the close button hide it. */
+export function QueuePanel({ onDismiss }: { onDismiss?: () => void }) {
   const { t, tn } = useT();
   const queue = usePlayerStore((store) => store.queue);
   const describe = useTitle();
@@ -29,10 +30,34 @@ export function QueuePanel() {
   const hidden = (queue?.upcomingTotal ?? 0) - upcoming.length;
 
   return (
-    <aside id="queue-panel" className="queue" aria-labelledby="queue-title">
-      <h2 id="queue-title" className="queue__title">
-        {t("queue.title")}
-      </h2>
+    <aside
+      id="queue-panel"
+      className={onDismiss ? "queue queue--overlay" : "queue"}
+      aria-labelledby="queue-title"
+      tabIndex={-1}
+      onKeyDown={(event) => {
+        if (onDismiss && event.key === "Escape") {
+          event.preventDefault();
+          onDismiss();
+        }
+      }}
+    >
+      <div className="queue__head">
+        <h2 id="queue-title" className="queue__title">
+          {t("queue.title")}
+        </h2>
+        {onDismiss && (
+          <button
+            type="button"
+            className="icon-button"
+            aria-label={t("queue.hide")}
+            title={t("queue.hide")}
+            onClick={onDismiss}
+          >
+            <Icon name="close" />
+          </button>
+        )}
+      </div>
       {!current && upcoming.length === 0 ? (
         <p className="empty-state">{t("queue.empty")}</p>
       ) : (

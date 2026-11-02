@@ -1,40 +1,50 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { create } from "zustand";
-import { library, type TrackSummary } from "../ipc/player";
+import type { CommandError } from "../ipc/invoke";
+import type { AlbumItem, ArtistItem, TrackSummary } from "../ipc/library";
+import { createPagedList } from "./paged";
 
-/** Number of tracks loaded at start; the list is not paged yet. */
-export const FIRST_PAGE = 500;
-
-export type LibraryStatus = "loading" | "ready" | "unavailable";
 /** Why the library is unavailable: held by another window, written by a newer version, or any other failure. */
 export type LibraryProblem = "locked" | "tooNew" | "other";
 
-function problemOf(reason: unknown): LibraryProblem {
-  if (reason === "libraryLocked") return "locked";
-  if (reason === "libraryTooNew") return "tooNew";
-  return "other";
+/** Errors that mean the library itself could not be opened, as opposed to one list failing. */
+export function libraryProblem(error: CommandError | null): LibraryProblem | null {
+  switch (error) {
+    case "libraryLocked":
+      return "locked";
+    case "libraryTooNew":
+      return "tooNew";
+    case "libraryUnavailable":
+      return "other";
+    default:
+      return null;
+  }
 }
 
 interface LibraryStore {
-  status: LibraryStatus;
-  problem: LibraryProblem | null;
-  tracks: TrackSummary[];
+  /**
+   * Every track any list has loaded, so the queue and the player bar can name tracks from
+   * lists that are no longer shown.
+   */
   byId: ReadonlyMap<string, TrackSummary>;
-  load: () => Promise<void>;
+  remember: (tracks: readonly TrackSummary[]) => void;
 }
 
 export const useLibraryStore = create<LibraryStore>((set) => ({
-  status: "loading",
-  problem: null,
-  tracks: [],
   byId: new Map(),
-  load: async () => {
-    set({ status: "loading", problem: null });
-    try {
-      const tracks = await library.tracks(FIRST_PAGE, 0);
-      set({ status: "ready", tracks, byId: new Map(tracks.map((track) => [track.id, track])) });
-    } catch (reason) {
-      set({ status: "unavailable", problem: problemOf(reason), tracks: [], byId: new Map() });
+  remember: (tracks) => {
+    if (tracks.length === 0) {
+      return;
     }
+    set((state) => {
+      const byId = new Map(state.byId);
+      for (const track of tracks) {
+        byId.set(track.id, track);
+      }
+      return { byId };
+    });
   },
 }));
+
+export const useAlbums = createPagedList<AlbumItem>();
+export const useArtists = createPagedList<ArtistItem>();

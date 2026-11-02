@@ -1,56 +1,141 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { useEffect, useState } from "react";
+import { type KeyboardEvent, useEffect, useRef, useState } from "react";
+import { type Layout, useLayout } from "./app/layout";
 import { Preferences } from "./app/Preferences";
 import { useShortcuts } from "./app/shortcuts";
 import { applyTheme, useThemeStore } from "./app/theme";
+import { ImportButton } from "./features/import/ImportButton";
+import { ImportDialog } from "./features/import/ImportDialog";
+import { LibraryPanel } from "./features/library/LibraryPanel";
 import { TrackList } from "./features/library/TrackList";
 import { PlayerBar } from "./features/player/PlayerBar";
 import { QueuePanel } from "./features/queue/QueuePanel";
 import { useLocaleStore, useT } from "./i18n";
-import { useLibraryStore } from "./state/library";
+import { connectLibrary } from "./state/browse";
+import { connectImport } from "./state/import";
 import { connectPlayer } from "./state/player";
+import { Icon } from "./ui/Icon";
+
+const CONNECTIONS = [connectPlayer, connectLibrary, connectImport];
+
+/** Follows the Rust side; a connection that resolves after the unmount is stopped at once. */
+function useConnections() {
+  useEffect(() => {
+    let cancelled = false;
+    const stops: Array<() => void> = [];
+    for (const connect of CONNECTIONS) {
+      connect()
+        .then((stop) => (cancelled ? stop() : stops.push(stop)))
+        .catch(() => {});
+    }
+    return () => {
+      cancelled = true;
+      stops.forEach((stop) => stop());
+    };
+  }, []);
+}
+
+function focusFirst(selector: string) {
+  document.querySelector<HTMLElement>(selector)?.focus();
+}
 
 export function App() {
   const { t } = useT();
-  const [queueOpen, setQueueOpen] = useState(true);
+  const layout = useLayout();
+  // A choice holds for the layout it was made in; the queue starts open only beside the list.
+  const [queueChoice, setQueueChoice] = useState<{ open: boolean; layout: Layout } | null>(null);
+  const queueOpen = queueChoice?.layout === layout ? queueChoice.open : layout === "wide";
+  const [drawerChoice, setDrawerChoice] = useState(false);
+  const drawerOpen = layout === "narrow" && drawerChoice;
+  const focusAfterOpen = useRef<string | null>(null);
   useShortcuts();
+  useConnections();
 
   useEffect(() => {
     applyTheme(useThemeStore.getState().theme);
     document.documentElement.lang = useLocaleStore.getState().locale;
-    let disconnect: (() => void) | undefined;
-    let cancelled = false;
-    connectPlayer()
-      .then((stop) => {
-        if (cancelled) {
-          stop();
-        } else {
-          disconnect = stop;
-        }
-      })
-      .catch(() => {});
-    void useLibraryStore.getState().load();
-    return () => {
-      cancelled = true;
-      disconnect?.();
-    };
   }, []);
 
+  useEffect(() => {
+    if (focusAfterOpen.current) {
+      focusFirst(focusAfterOpen.current);
+      focusAfterOpen.current = null;
+    }
+  });
+
+  const toggleQueue = () => {
+    if (!queueOpen && layout !== "wide") focusAfterOpen.current = "#queue-panel";
+    setQueueChoice({ open: !queueOpen, layout });
+  };
+  const closeQueue = () => {
+    setQueueChoice({ open: false, layout });
+    focusFirst("#queue-toggle");
+  };
+  const toggleDrawer = () => {
+    if (!drawerOpen) focusAfterOpen.current = '#library-panel [role="option"][tabindex="0"]';
+    setDrawerChoice(!drawerOpen);
+  };
+  const onPanelKey = (event: KeyboardEvent<HTMLElement>) => {
+    if (drawerOpen && event.key === "Escape") {
+      event.preventDefault();
+      setDrawerChoice(false);
+      focusFirst("#library-toggle");
+    }
+  };
+
   return (
-    <div className="shell">
+    <div className="shell" data-layout={layout}>
+      <a
+        className="skip-link"
+        href="#main"
+        onClick={(event) => {
+          event.preventDefault();
+          const row = document.querySelector<HTMLElement>('#main [role="row"][tabindex="0"]');
+          (row ?? document.getElementById("main"))?.focus();
+        }}
+      >
+        {t("app.skip")}
+      </a>
       <header className="shell__header">
+        {layout === "narrow" && (
+          <button
+            id="library-toggle"
+            type="button"
+            className="icon-button"
+            aria-label={drawerOpen ? t("nav.close") : t("nav.open")}
+            title={drawerOpen ? t("nav.close") : t("nav.open")}
+            aria-expanded={drawerOpen}
+            aria-controls="library-panel"
+            onClick={toggleDrawer}
+          >
+            <Icon name="library" />
+          </button>
+        )}
         <h1 className="shell__title">{t("app.title")}</h1>
-        <Preferences />
+        <div className="shell__actions">
+          <ImportButton compact={layout === "narrow"} />
+          <Preferences />
+        </div>
       </header>
-      <nav className="shell__nav" aria-label={t("nav.library")}>
-        <span aria-current="page">{t("nav.library")}</span>
+      <nav
+        id="library-panel"
+        className={drawerOpen ? "shell__nav shell__nav--open" : "shell__nav"}
+        aria-label={t("nav.library")}
+        inert={layout === "narrow" && !drawerOpen}
+        onKeyDown={onPanelKey}
+      >
+        <LibraryPanel
+          collapsed={layout === "medium"}
+          onNavigate={layout === "narrow" ? () => setDrawerChoice(false) : undefined}
+        />
       </nav>
-      <main className="shell__main">
-        <h2>{t("library.title")}</h2>
+      {drawerOpen && <div className="scrim" aria-hidden="true" onClick={() => setDrawerChoice(false)} />}
+      <main id="main" className="shell__main" tabIndex={-1}>
         <TrackList />
       </main>
-      {queueOpen && <QueuePanel />}
-      <PlayerBar queueOpen={queueOpen} onToggleQueue={() => setQueueOpen((open) => !open)} />
+      {queueOpen && <QueuePanel onDismiss={layout === "wide" ? undefined : closeQueue} />}
+      <PlayerBar queueOpen={queueOpen} onToggleQueue={toggleQueue} compact={layout === "narrow"} />
+      <ImportDialog />
     </div>
   );
 }

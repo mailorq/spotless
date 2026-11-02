@@ -4,6 +4,7 @@ import { player, type Repeat } from "../../ipc/player";
 import type { MessageKey } from "../../i18n/messages";
 import { useLibraryStore } from "../../state/library";
 import { usePlayerStore } from "../../state/player";
+import { Cover } from "../../ui/Cover";
 import { Icon } from "../../ui/Icon";
 import { ProgressBar } from "./ProgressBar";
 import { VolumeControl } from "./VolumeControl";
@@ -17,7 +18,14 @@ const REPEAT_LABEL: Record<Repeat, MessageKey> = {
 
 function ignore() {}
 
-export function PlayerBar({ queueOpen, onToggleQueue }: { queueOpen: boolean; onToggleQueue: () => void }) {
+interface PlayerBarProps {
+  queueOpen: boolean;
+  onToggleQueue: () => void;
+  /** Narrow windows: the volume slider moves into a popup. */
+  compact?: boolean;
+}
+
+export function PlayerBar({ queueOpen, onToggleQueue, compact = false }: PlayerBarProps) {
   const { t } = useT();
   const state = usePlayerStore((store) => store.state);
   const track = useLibraryStore((store) => (state?.current ? store.byId.get(state.current.trackId) : undefined));
@@ -32,19 +40,22 @@ export function PlayerBar({ queueOpen, onToggleQueue }: { queueOpen: boolean; on
   return (
     <section className="player" aria-label={t("player.label")}>
       <div className="player__now">
-        {hasTrack ? (
-          <>
-            <span className="player__title">{track?.title ?? t("track.unknownTitle")}</span>
-            <span className="player__artist">
-              {track && track.artists.length > 0 ? track.artists.join(", ") : t("track.unknownArtist")}
-            </span>
-          </>
-        ) : (
-          <span className="player__artist">{available ? t("player.nothingPlaying") : t("player.unavailable")}</span>
-        )}
-        <span className="player__error error-text" role="status" aria-live="polite">
-          {state?.error ? t(`player.error.${state.error}`) : ""}
-        </span>
+        {state?.current && <Cover seed={track?.albumId ?? state.current.trackId} size="card" />}
+        <div className="player__track">
+          {hasTrack ? (
+            <>
+              <span className="player__title">{track?.title || t("track.unknownTitle")}</span>
+              <span className="player__artist">
+                {track && track.artists.length > 0 ? track.artists.join(", ") : t("track.unknownArtist")}
+              </span>
+            </>
+          ) : (
+            <span className="player__artist">{available ? t("player.nothingPlaying") : t("player.unavailable")}</span>
+          )}
+          <span className="player__error error-text" role="status" aria-live="polite">
+            {state?.error ? t(`player.error.${state.error}`) : ""}
+          </span>
+        </div>
       </div>
 
       <div className="player__center">
@@ -53,6 +64,7 @@ export function PlayerBar({ queueOpen, onToggleQueue }: { queueOpen: boolean; on
             type="button"
             className="icon-button"
             aria-label={t("player.shuffle")}
+            title={t("player.shuffle")}
             aria-pressed={state?.shuffle ?? false}
             disabled={!available}
             onClick={() => player.setShuffle(!state?.shuffle).catch(ignore)}
@@ -63,6 +75,7 @@ export function PlayerBar({ queueOpen, onToggleQueue }: { queueOpen: boolean; on
             type="button"
             className="icon-button"
             aria-label={t("player.previous")}
+            title={t("player.previous")}
             disabled={!hasTrack}
             onClick={() => player.previous().catch(ignore)}
           >
@@ -72,6 +85,7 @@ export function PlayerBar({ queueOpen, onToggleQueue }: { queueOpen: boolean; on
             type="button"
             className="icon-button icon-button--primary"
             aria-label={playing ? t("player.pause") : t("player.play")}
+            title={playing ? t("player.pause") : t("player.play")}
             disabled={!hasEntries}
             onClick={() => player.toggle().catch(ignore)}
           >
@@ -81,6 +95,7 @@ export function PlayerBar({ queueOpen, onToggleQueue }: { queueOpen: boolean; on
             type="button"
             className="icon-button"
             aria-label={t("player.next")}
+            title={t("player.next")}
             disabled={!hasEntries}
             onClick={() => player.next().catch(ignore)}
           >
@@ -90,6 +105,7 @@ export function PlayerBar({ queueOpen, onToggleQueue }: { queueOpen: boolean; on
             type="button"
             className="icon-button"
             aria-label={t(REPEAT_LABEL[repeat])}
+            title={t(REPEAT_LABEL[repeat])}
             aria-pressed={repeat !== "off"}
             disabled={!available}
             onClick={() => player.setRepeat(NEXT_REPEAT[repeat]).catch(ignore)}
@@ -101,11 +117,13 @@ export function PlayerBar({ queueOpen, onToggleQueue }: { queueOpen: boolean; on
       </div>
 
       <div className="player__side">
-        <VolumeControl />
+        <VolumeControl compact={compact} />
         <button
+          id="queue-toggle"
           type="button"
           className="icon-button"
           aria-label={queueOpen ? t("queue.hide") : t("queue.show")}
+          title={queueOpen ? t("queue.hide") : t("queue.show")}
           aria-expanded={queueOpen}
           aria-controls="queue-panel"
           onClick={onToggleQueue}

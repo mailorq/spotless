@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { format, initialLocale, translate, translatePlural, useLocaleStore } from "./index";
+import { CONTAINERS, FAILURE_CODES, REFUSAL_CODES } from "../ipc/import";
+import { COMMAND_ERRORS } from "../ipc/invoke";
+import { ERROR_MESSAGE } from "./errors";
+import { format, formatNumber, initialLocale, translate, translatePlural, useLocaleStore } from "./index";
 import { catalogs, LOCALES } from "./messages";
 
 describe("translations", () => {
@@ -27,6 +30,26 @@ describe("translations", () => {
         placeholders(english),
       );
     }
+  });
+
+  it("name every code the Rust side sends", () => {
+    for (const locale of LOCALES) {
+      const { messages } = catalogs[locale];
+      for (const code of REFUSAL_CODES) expect(messages[`refusal.${code}`], code).toBeTruthy();
+      for (const code of FAILURE_CODES) expect(messages[`failure.${code}`], code).toBeTruthy();
+      for (const code of CONTAINERS) expect(messages[`container.${code}`], code).toBeTruthy();
+      for (const code of COMMAND_ERRORS) expect(messages[ERROR_MESSAGE[code]], code).toBeTruthy();
+    }
+    expect(new Set(Object.values(ERROR_MESSAGE)).size).toBe(COMMAND_ERRORS.length);
+  });
+
+  it("group the digits of counts the way each locale writes them", () => {
+    expect(formatNumber("en", 12_500)).toBe("12,500");
+    expect(formatNumber("ru", 12_500)).toBe("12 500");
+    expect(translatePlural("en", "tracks.count", 50_000)).toBe("50,000 tracks");
+    expect(translatePlural("ru", "tracks.count", 50_001)).toBe("50 001 трек");
+    expect(translatePlural("ru", "import.audioFiles", 3)).toBe("3 аудиофайла");
+    expect(translatePlural("ru", "import.notTried", 5)).toBe("5 файлов не проверялись.");
   });
 
   it("fill placeholders and leave unknown ones visible", () => {

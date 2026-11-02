@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import type { CommandError } from "../ipc/invoke";
+import type { MessageKey } from "./messages";
+
+/** The message for every command error code. Unknown rejections arrive as `playerUnavailable`. */
+export const ERROR_MESSAGE: Record<CommandError, MessageKey> = {
+  invalidInput: "error.invalidInput",
+  playerUnavailable: "error.unexpected",
+  libraryUnavailable: "library.unavailable",
+  libraryLocked: "library.locked",
+  libraryTooNew: "library.tooNew",
+  storageFailed: "error.storageFailed",
+  importUnavailable: "error.importUnavailable",
+  importRunning: "error.importRunning",
+  folderUnavailable: "error.folderUnavailable",
+  scanCancelled: "error.scanCancelled",
+};

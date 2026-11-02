@@ -18,10 +18,22 @@ export function translate(locale: Locale, key: MessageKey, values?: Values): str
   return format(catalogs[locale].messages[key], values);
 }
 
+const numberFormats = new Map<Locale, Intl.NumberFormat>();
+
+/** Digits grouped the way the locale writes them, such as 12,500 or 12 500. */
+export function formatNumber(locale: Locale, value: number): string {
+  let formatter = numberFormats.get(locale);
+  if (!formatter) {
+    formatter = new Intl.NumberFormat(locale);
+    numberFormats.set(locale, formatter);
+  }
+  return formatter.format(value);
+}
+
 export function translatePlural(locale: Locale, key: keyof PluralMessages, count: number): string {
   const forms = catalogs[locale].plurals[key];
   const category = new Intl.PluralRules(locale).select(count);
-  return format(forms[category] ?? forms.other, { count });
+  return format(forms[category] ?? forms.other, { count: formatNumber(locale, count) });
 }
 
 function isLocale(value: unknown): value is Locale {
@@ -64,5 +76,6 @@ export function useT() {
   const locale = useLocaleStore((store) => store.locale);
   const t = useCallback((key: MessageKey, values?: Values) => translate(locale, key, values), [locale]);
   const tn = useCallback((key: keyof PluralMessages, count: number) => translatePlural(locale, key, count), [locale]);
-  return { t, tn, locale };
+  const num = useCallback((value: number) => formatNumber(locale, value), [locale]);
+  return { t, tn, num, locale };
 }
