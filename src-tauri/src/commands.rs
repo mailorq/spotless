@@ -208,7 +208,8 @@ fn library(state: &AppState) -> Result<&Library, CommandError> {
     state.library.as_deref().map_err(|error| *error)
 }
 
-#[tauri::command]
+/// Runs on the async runtime, like `library_tracks`.
+#[tauri::command(async)]
 pub fn library_albums(
     state: State<'_, AppState>,
     limit: u32,
@@ -220,7 +221,8 @@ pub fn library_albums(
     Ok(albums.iter().map(ipc::album_item).collect())
 }
 
-#[tauri::command]
+/// Runs on the async runtime, like `library_tracks`.
+#[tauri::command(async)]
 pub fn library_artists(
     state: State<'_, AppState>,
     limit: u32,
@@ -232,7 +234,8 @@ pub fn library_artists(
     Ok(artists.iter().map(ipc::artist_item).collect())
 }
 
-#[tauri::command]
+/// Runs on the async runtime, like `library_tracks`.
+#[tauri::command(async)]
 pub fn library_album_tracks(
     state: State<'_, AppState>,
     album: String,
@@ -246,7 +249,8 @@ pub fn library_album_tracks(
     Ok(tracks.iter().map(ipc::track_summary).collect())
 }
 
-#[tauri::command]
+/// Runs on the async runtime, like `library_tracks`.
+#[tauri::command(async)]
 pub fn library_artist_tracks(
     state: State<'_, AppState>,
     artist: String,

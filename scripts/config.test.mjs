@@ -94,6 +94,16 @@ describe("Tauri security configuration", () => {
     expect([...registeredCommands].sort()).toEqual([...manifestCommands].sort());
   });
 
+  it("runs every library command off the main thread", () => {
+    const commands = read("src-tauri/src/commands.rs");
+    // Without `async` a command runs on the main thread and holds the window while it reads.
+    const library = [...commands.matchAll(/(#\[tauri::command[^\]]*\])\s*pub fn (library_[a-z_]+)/g)];
+    expect(library.length).toBeGreaterThanOrEqual(5);
+    for (const [, attribute, name] of library) {
+      expect(attribute, name).toBe("#[tauri::command(async)]");
+    }
+  });
+
   it("points the development server at the loopback address", () => {
     expect(tauriConfig.build.devUrl).toBe("http://127.0.0.1:1420");
   });
