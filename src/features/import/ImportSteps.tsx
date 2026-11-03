@@ -299,7 +299,7 @@ export function ProgressStep({ progress, stopping }: { progress: ImportProgress;
   );
 }
 
-export function ReportStep({ report }: { report: ImportFinished }) {
+export function ReportStep({ report, preview }: { report: ImportFinished; preview: ScanPreview | null }) {
   const { t, tn } = useT();
   const hide = useImportStore((store) => store.hide);
   const choose = useImportStore((store) => store.choose);
@@ -309,6 +309,7 @@ export function ReportStep({ report }: { report: ImportFinished }) {
     <>
       <Counts progress={progress} />
       {stopped !== null && notTried > 0 && <p className="dialog__summary">{tn("import.notTried", notTried)}</p>}
+      {preview !== null && <Skipped preview={preview} />}
       {stopped === "noSpace" && (
         <p className="notice notice--warning">
           <Icon name="warning" />

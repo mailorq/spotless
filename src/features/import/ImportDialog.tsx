@@ -47,7 +47,7 @@ export function ImportDialog() {
         <PreviewStep folder={phase.folder} preview={phase.preview} starting={phase.step === "starting"} />
       )}
       {phase.step === "importing" && <ProgressStep progress={phase.progress} stopping={phase.stopping} />}
-      {phase.step === "finished" && <ReportStep report={phase.report} />}
+      {phase.step === "finished" && <ReportStep report={phase.report} preview={phase.preview} />}
     </Dialog>
   );
 }

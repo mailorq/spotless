@@ -97,7 +97,8 @@ describe("import flow", () => {
     state().onProgress(progress);
     expect(state().phase).toMatchObject({ step: "importing", progress });
     state().onFinished(report);
-    expect(state().phase).toEqual({ step: "finished", folder, report });
+    // The report keeps what the scan skipped.
+    expect(state().phase).toEqual({ step: "finished", folder, preview, report });
   });
 
   it("keeps the report when it arrives before the start command returns", async () => {
@@ -134,7 +135,7 @@ describe("import flow", () => {
 
   it("follows an import it did not start, such as one that runs since before a reload", () => {
     state().onProgress(progress);
-    expect(state().phase).toEqual({ step: "importing", folder: null, progress, stopping: false });
+    expect(state().phase).toEqual({ step: "importing", folder: null, preview: null, progress, stopping: false });
   });
 
   it("keeps an import running while hidden and drops the report once it is closed", async () => {

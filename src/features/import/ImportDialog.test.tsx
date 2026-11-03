@@ -154,6 +154,25 @@ describe("import dialog", () => {
     expect(screen.getByRole("dialog")).toHaveTextContent("Stopping after the files in progress…");
   });
 
+  it("repeats in the report what the scan skipped", async () => {
+    const dialog = await toPreview();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Start import" }));
+    await flush();
+    act(() =>
+      useImportStore.getState().onFinished({
+        progress: { total: 1234, done: 1234, imported: 1234, duplicates: 0, refused: 0, failed: 0 },
+        refused: [],
+        failed: [],
+        stopped: null,
+      }),
+    );
+    const skipped = within(screen.getByRole("dialog", { name: "Import finished" })).getByRole("region", {
+      name: "Skipped",
+    });
+    expect(skipped).toHaveTextContent("Not audio12");
+    expect(skipped).toHaveTextContent("Could not be read2");
+  });
+
   it("reports refused and failed files with their reasons in words", async () => {
     const report: ImportFinished = {
       progress: { total: 10, done: 6, imported: 2, duplicates: 1, refused: 2, failed: 1 },

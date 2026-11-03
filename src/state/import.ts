@@ -17,8 +17,15 @@ export type ImportPhase =
   | { step: "scanning"; folder: FolderChoice }
   | { step: "preview"; folder: FolderChoice; preview: ScanPreview }
   | { step: "starting"; folder: FolderChoice; preview: ScanPreview }
-  | { step: "importing"; folder: FolderChoice | null; progress: ImportProgress; stopping: boolean }
-  | { step: "finished"; folder: FolderChoice | null; report: ImportFinished };
+  | {
+      step: "importing";
+      folder: FolderChoice | null;
+      /** What the scan skipped, which the report repeats; unknown when the import was not started here. */
+      preview: ScanPreview | null;
+      progress: ImportProgress;
+      stopping: boolean;
+    }
+  | { step: "finished"; folder: FolderChoice | null; preview: ScanPreview | null; report: ImportFinished };
 
 interface ImportStore {
   /** Whether the import dialog is shown; an import goes on while it is hidden. */
@@ -49,6 +56,10 @@ function ignore() {}
 
 function folderOf(phase: ImportPhase): FolderChoice | null {
   return "folder" in phase ? phase.folder : null;
+}
+
+function previewOf(phase: ImportPhase): ScanPreview | null {
+  return "preview" in phase ? phase.preview : null;
 }
 
 export const useImportStore = create<ImportStore>((set, get) => {
@@ -122,7 +133,7 @@ export const useImportStore = create<ImportStore>((set, get) => {
       // Progress or even the report can arrive before the command returns.
       if (get().phase.step === "starting") {
         const progress = { total: phase.preview.audioFiles, done: 0, imported: 0, duplicates: 0, refused: 0, failed: 0 };
-        set({ phase: { step: "importing", folder: phase.folder, progress, stopping: false } });
+        set({ phase: { step: "importing", folder: phase.folder, preview: phase.preview, progress, stopping: false } });
       }
     },
     stop: () => {
@@ -145,11 +156,15 @@ export const useImportStore = create<ImportStore>((set, get) => {
       if (phase.step === "importing") {
         set({ phase: { ...phase, progress } });
       } else {
-        set({ phase: { step: "importing", folder: folderOf(phase), progress, stopping: false }, error: null });
+        set({
+          phase: { step: "importing", folder: folderOf(phase), preview: previewOf(phase), progress, stopping: false },
+          error: null,
+        });
       }
     },
     onFinished: (report) => {
-      set({ phase: { step: "finished", folder: folderOf(get().phase), report }, error: null });
+      const { phase } = get();
+      set({ phase: { step: "finished", folder: folderOf(phase), preview: previewOf(phase), report }, error: null });
     },
   };
 });
