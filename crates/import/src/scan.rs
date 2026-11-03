@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-use std::fs::File;
+use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 
 use spotless_ingest::{SourceFormat, detect_format};
@@ -66,6 +66,12 @@ pub enum ScanError {
 /// chosen folder and cannot loop; the type of a file comes from its first bytes, not from
 /// its name. Files are only opened for reading.
 pub fn scan(root: &Path, limits: &ScanLimits, cancel: &Cancel) -> Result<Scan, ScanError> {
+    // Windows drops a trailing period or space from every part of a normal path, so a folder
+    // named "sub." would be read as its sibling "sub", which may be a link out of the chosen
+    // folder. The canonical form of the root is verbatim there, and so is every path the walk
+    // builds from it.
+    let root = fs::canonicalize(root).map_err(|_| ScanError::NotAFolder)?;
+    let root = root.as_path();
     if !root.is_dir() {
         return Err(ScanError::NotAFolder);
     }

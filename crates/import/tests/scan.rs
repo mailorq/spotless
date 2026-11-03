@@ -197,3 +197,46 @@ fn unreadable_folders_and_named_pipes_are_reported_without_waiting() {
         assert_eq!(found.unreadable, [PathBuf::from("closed")]);
     }
 }
+
+/// The same path in the form Windows takes literally, without dropping a trailing period.
+#[cfg(windows)]
+fn verbatim(path: &Path) -> PathBuf {
+    // `std::path::absolute` would drop the period as well; the test paths are absolute.
+    assert!(path.is_absolute());
+    let mut literal = std::ffi::OsString::from(r"\\?\");
+    literal.push(path);
+    PathBuf::from(literal)
+}
+
+#[cfg(windows)]
+#[test]
+fn a_folder_named_with_a_trailing_period_does_not_lead_out_through_a_link() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("music");
+    let outside = dir.path().join("outside");
+    write(&root, "song.flac", &flac());
+    write(&outside, "secret.flac", &flac());
+    link_folder(&root.join("sub"), &outside);
+    // Windows drops a trailing period from a normal path, so "sub." would open "sub".
+    let twin = verbatim(&root.join("sub."));
+    fs::create_dir(&twin).unwrap();
+    fs::write(twin.join("inside.flac"), flac()).unwrap();
+    let found = run(&root);
+    assert_eq!(relatives(&found), ["song.flac", "sub./inside.flac"]);
+    assert_eq!(found.links, 1);
+}
+
+#[cfg(windows)]
+#[test]
+fn trailing_period_twins_of_links_to_the_folder_make_no_loop() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("music");
+    write(&root, "song.flac", &flac());
+    for name in ["a", "b"] {
+        link_folder(&root.join(name), &root);
+        fs::create_dir(verbatim(&root.join(format!("{name}.")))).unwrap();
+    }
+    let found = run(&root);
+    assert_eq!(relatives(&found), ["song.flac"]);
+    assert!(!found.truncated);
+}
