@@ -16,7 +16,7 @@ Date verified: 2026-11-02 (npm registry through `npm view <name> time license de
 - `@tanstack/react-virtual` 3.14.22, pinned exactly in `package.json` and the lockfile.
 - One hook, `src/ui/useVirtualRows.ts`, is the only caller of `useVirtualizer`. It gives a list a single tab stop, moves the focus with the arrow, page, Home and End keys, and keeps the focused row rendered. The hook carries the `"use no memo"` directive, and the lint rule above is turned off for this one file.
 - Row heights are fixed per row kind and set in rem; the hook converts them with the root font size, so rows follow the text size.
-- Lists load pages of at most 500 entries (the backend limit) as the rendered range comes near the loaded end: within 60 rows for track lists, within 4 rows for the album and artist cards of the library panel. A page that repeats an entry already shown is merged by id.
+- Lists load pages of at most 500 entries (the backend limit) as the rendered range comes near the loaded end: within 60 rows for track lists, within 4 rows for the album and artist cards of the library panel. A page that repeats an entry already shown is merged by id. After an import a list loads again as many entries as it shows, at least one page, and replaces them at once, so counts that changed are updated and the rows on screen, with the keyboard focus, stay until the new ones arrive.
 
 ## Sources
 
