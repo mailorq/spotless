@@ -68,38 +68,64 @@ fn ten_thousand_files_are_imported_with_a_report() {
 }
 
 #[test]
-#[ignore = "imports 1000 files"]
-fn a_thousand_files_with_broken_tags_do_not_stop_the_import() {
+#[ignore = "encodes and imports 1000 files"]
+fn a_thousand_files_with_broken_tags_are_imported_under_their_file_names() {
     let Some(setup) = setup() else { return };
-    let source = setup.tone(
-        "source.mp3",
-        &["-c:a", "libmp3lame", "-metadata", "title=Original"],
-    );
-    let bytes = fs::read(&source).unwrap();
-    fs::remove_file(&source).unwrap();
-    let tag_len = 10
-        + bytes[6..10]
-            .iter()
-            .fold(0usize, |size, byte| (size << 7) | usize::from(*byte));
+    let mut skipped = 0;
     for n in 0..1_000u32 {
-        let mut broken = bytes.clone();
+        // A volume of its own gives every file different audio, so none is a duplicate.
+        let volume = format!("volume={:.4}", 0.4 + f64::from(n) / 2_000.0);
+        let source = setup.tone(
+            "source.mp3",
+            &[
+                "-af",
+                &volume,
+                "-c:a",
+                "libmp3lame",
+                "-metadata",
+                "title=Original",
+            ],
+        );
+        let mut broken = fs::read(&source).unwrap();
+        let tag_len = 10
+            + broken[6..10]
+                .iter()
+                .fold(0usize, |size, byte| (size << 7) | usize::from(*byte));
         for (index, byte) in broken[10..tag_len].iter_mut().enumerate() {
             *byte = (index as u32).wrapping_mul(n + 3).wrapping_add(n) as u8;
         }
-        // Frame sizes that claim more than the tag holds, and a broken tag size.
+        // Frame sizes that claim more than the tag holds.
         if n % 3 == 0 {
             broken[14..18].copy_from_slice(&[0x7F; 4]);
         }
+        // A tag size beyond the end of the file leaves no frame to find: not audio.
         if n % 5 == 0 {
             broken[6..10].copy_from_slice(&[0x7F; 4]);
+            skipped += 1;
         }
         write(&setup.music, &format!("{n:04}.mp3"), &broken);
     }
+    fs::remove_file(setup.music.join("source.mp3")).unwrap();
+    let scan = setup.scan();
+    assert_eq!(scan.not_audio, skipped);
     let started = Instant::now();
-    let report = setup.run(&setup.scan(), &Cancel::new());
+    let report = setup.run(&scan, &Cancel::new());
     eprintln!("import {:?}, {:?}", started.elapsed(), report.progress);
     assert_eq!(report.stopped, None);
     assert!(report.failed.is_empty(), "{:?}", report.failed);
-    assert_eq!(report.progress.done, report.progress.total);
+    assert_eq!(
+        report.progress.imported,
+        scan.candidates.len(),
+        "{report:?}"
+    );
+    let tracks = setup.library.tracks(500, 0).unwrap();
+    let more = setup.library.tracks(500, 500).unwrap();
+    for track in tracks.iter().chain(&more) {
+        assert!(
+            track.title.len() == 4 && track.title.bytes().all(|byte| byte.is_ascii_digit()),
+            "{:?}",
+            track.title
+        );
+    }
     assert!(setup.quarantine_is_empty());
 }
