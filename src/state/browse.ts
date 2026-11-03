@@ -66,13 +66,13 @@ export function albumOf(track: TrackSummary): AlbumRef | null {
   return known ?? { id: track.albumId, title: track.album ?? "", artist: null, year: null, trackCount: null };
 }
 
-/** Loads every list again after an import. */
+/** Loads every list again after an import, in place, so what is on screen keeps its focus. */
 export async function refreshLibrary(): Promise<void> {
-  const { view } = useBrowseStore.getState();
-  // The tracks of an album are ordered by disc and number, so new ones can land anywhere.
-  const tracks =
-    view.kind === "album" ? useTrackList.getState().open(sourceOf(view)) : useTrackList.getState().refresh();
-  await Promise.all([tracks, useAlbums.getState().refresh(), useArtists.getState().refresh()]);
+  await Promise.all([
+    useTrackList.getState().refresh(),
+    useAlbums.getState().refresh(),
+    useArtists.getState().refresh(),
+  ]);
 }
 
 /** Loads the first pages and follows library changes; the returned function stops following. */

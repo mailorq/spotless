@@ -52,7 +52,8 @@ describe("browsing", () => {
     vi.mocked(library.tracks).mockImplementation(pagesOf(tracks(4)));
     changed();
     await flush();
-    expect(library.tracks).toHaveBeenLastCalledWith(500, 3);
+    // The rows shown are loaded again from the start, so changed counts come along.
+    expect(library.tracks).toHaveBeenLastCalledWith(500, 0);
     expect(useTrackList.getState().items).toHaveLength(4);
   });
 

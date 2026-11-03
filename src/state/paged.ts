@@ -12,8 +12,6 @@ export interface PagedList<T extends { id: string }> {
   complete: boolean;
   loading: boolean;
   error: CommandError | null;
-  /** A refresh came in while a page was on its way, which may predate the change. */
-  stale: boolean;
   /** Changes whenever the list starts over, so answers for an older source are dropped. */
   generation: number;
   source: Fetch<T> | null;
@@ -22,9 +20,9 @@ export interface PagedList<T extends { id: string }> {
   /** Loads the next page unless one is on its way or the list is complete. */
   loadMore: () => Promise<void>;
   /**
-   * Picks up what was added since the last page. Lists ordered by the time things were added
-   * only grow at their end, and nothing is removed from the library, so the next page simply
-   * continues after the rows that are already there.
+   * Loads again as many rows as are shown, at least one page, and puts them in place at once:
+   * counts that changed are updated and new rows appear, while the rows on screen, and the one
+   * that holds the keyboard focus, stay until the new ones arrive.
    */
   refresh: () => Promise<void>;
 }
@@ -50,7 +48,6 @@ export function createPagedList<T extends { id: string }>(onPage?: (items: T[]) 
         complete: false,
         loading: false,
         error: null,
-        stale: false,
         generation: state.generation + 1,
       }));
       return get().loadMore();
@@ -70,19 +67,13 @@ export function createPagedList<T extends { id: string }>(onPage?: (items: T[]) 
         // A track added with an older clock lands inside the list and shifts the rows after it
         // by one; the shifted row would come twice.
         const fresh = page.filter((item) => !known.has(item.id));
-        const last = page.length < PAGE_SIZE;
-        const again = last && get().stale;
         set((state) => ({
           items: fresh.length > 0 ? [...state.items, ...fresh] : state.items,
           offset: state.offset + page.length,
-          complete: last && !again,
+          complete: page.length < PAGE_SIZE,
           loading: false,
-          stale: false,
         }));
         onPage?.(page);
-        if (again) {
-          await get().loadMore();
-        }
       } catch (reason) {
         if (get().generation === generation) {
           set({ loading: false, error: commandError(reason) });
@@ -90,15 +81,39 @@ export function createPagedList<T extends { id: string }>(onPage?: (items: T[]) 
       }
     },
     refresh: async () => {
-      const { source, complete, loading } = get();
+      const { source, items } = get();
       if (!source) {
         return;
       }
-      if (loading) {
-        set({ stale: true });
-      } else if (complete) {
-        set({ complete: false });
-        await get().loadMore();
+      // A page on its way may predate the change; its answer is dropped.
+      const generation = get().generation + 1;
+      set({ generation, loading: true, error: null });
+      const wanted = Math.max(items.length, 1);
+      const rows: T[] = [];
+      const seen = new Set<string>();
+      let offset = 0;
+      let last = false;
+      try {
+        while (!last && offset < wanted) {
+          const page = await source(PAGE_SIZE, offset);
+          if (get().generation !== generation) {
+            return;
+          }
+          for (const item of page) {
+            if (!seen.has(item.id)) {
+              seen.add(item.id);
+              rows.push(item);
+            }
+          }
+          offset += page.length;
+          last = page.length < PAGE_SIZE;
+          onPage?.(page);
+        }
+        set({ items: rows, offset, complete: last, loading: false });
+      } catch (reason) {
+        if (get().generation === generation) {
+          set({ loading: false, error: commandError(reason) });
+        }
       }
     },
   }));

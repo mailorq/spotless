@@ -74,12 +74,14 @@ describe("paged list", () => {
     expect(list.getState().items.map((item) => item.id)).toEqual(["t0", "t1", "t2", "added"]);
   });
 
-  it("looks again when a change arrives while a page is on its way", async () => {
+  it("drops a page that was on its way when a change arrives", async () => {
     const rows = tracks(2);
     let release: () => void = () => {};
+    let calls = 0;
     const source = vi.fn(async (limit: number, offset: number) => {
       const page = rows.slice(offset, offset + limit);
-      if (offset === 0) await new Promise<void>((resolve) => (release = resolve));
+      calls += 1;
+      if (calls === 1) await new Promise<void>((resolve) => (release = resolve));
       return page;
     });
     const list = createPagedList();
@@ -89,6 +91,36 @@ describe("paged list", () => {
     release();
     await opening;
     expect(list.getState().items.map((item) => item.id)).toEqual(["t0", "t1", "late"]);
+    expect(list.getState().complete).toBe(true);
+    expect(list.getState().loading).toBe(false);
+  });
+
+  it("updates rows in place and keeps them on screen while it loads again", async () => {
+    const rows = tracks(PAGE_SIZE + 3);
+    let release: () => void = () => {};
+    let hold = false;
+    const source = vi.fn(async (limit: number, offset: number) => {
+      const page = rows.slice(offset, offset + limit);
+      if (hold) await new Promise<void>((resolve) => (release = resolve));
+      return page;
+    });
+    const list = createPagedList<ReturnType<typeof track>>();
+    await list.getState().open(source);
+    await list.getState().loadMore();
+    expect(list.getState().complete).toBe(true);
+    rows[1] = { ...rows[1]!, title: "Changed" };
+    rows.push(track("added"));
+    hold = true;
+    const refreshing = list.getState().refresh();
+    // Until the new rows arrive the old ones stay, and the list still counts as complete.
+    expect(list.getState().items).toHaveLength(PAGE_SIZE + 3);
+    expect(list.getState().complete).toBe(true);
+    hold = false;
+    release();
+    await refreshing;
+    expect(list.getState().items).toHaveLength(PAGE_SIZE + 4);
+    expect(list.getState().items[1]?.title).toBe("Changed");
+    expect(list.getState().items.at(-1)?.id).toBe("added");
     expect(list.getState().complete).toBe(true);
   });
 
