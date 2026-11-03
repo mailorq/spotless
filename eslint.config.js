@@ -49,6 +49,12 @@ export default tseslint.config(
     },
   },
   {
+    // TanStack Virtual returns functions that React Compiler cannot memoize. The project is not
+    // built with the compiler, and this module, the only caller of `useVirtualizer`, opts out of it.
+    files: ["src/ui/useVirtualRows.ts"],
+    rules: { "react-hooks/incompatible-library": "off" },
+  },
+  {
     files: ["scripts/**/*.mjs", "*.config.{js,ts}"],
     languageOptions: { globals: globals.node },
   },

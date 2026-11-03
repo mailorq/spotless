@@ -1,18 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The only module that talks to the Rust side. Shapes match src-tauri/src/ipc.rs.
-import { invoke } from "@tauri-apps/api/core";
-import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+// Player commands and events. Shapes match src-tauri/src/ipc.rs.
+import type { UnlistenFn } from "@tauri-apps/api/event";
+import { listenAll } from "./events";
+import { call } from "./invoke";
+
+/** The longest queue the engine takes (`MAX_QUEUE_LEN` in crates/audio). */
+export const MAX_QUEUE = 100_000;
 
 export type Status = "stopped" | "playing" | "paused";
 export type Repeat = "off" | "one" | "all";
 export type PlayerError = "fileMissing" | "unsupportedFormat" | "decodeFailed" | "deviceUnavailable";
-export type CommandError =
-  | "invalidInput"
-  | "playerUnavailable"
-  | "libraryUnavailable"
-  | "libraryLocked"
-  | "libraryTooNew"
-  | "storageFailed";
 
 export interface Entry {
   entryId: number;
@@ -46,41 +43,6 @@ export interface Snapshot {
   position: Position | null;
 }
 
-export interface TrackSummary {
-  id: string;
-  title: string;
-  artists: string[];
-  album: string | null;
-  durationMs: number | null;
-  container: string;
-  codec: string;
-  bitrateKbps: number | null;
-  sampleRateHz: number | null;
-  lossless: boolean;
-}
-
-const COMMAND_ERRORS: readonly CommandError[] = [
-  "invalidInput",
-  "playerUnavailable",
-  "libraryUnavailable",
-  "libraryLocked",
-  "libraryTooNew",
-  "storageFailed",
-];
-
-/** Rejections carry a stable code; anything else from the Rust side is reported as unavailable. */
-export function commandError(reason: unknown): CommandError {
-  return COMMAND_ERRORS.find((code) => code === reason) ?? "playerUnavailable";
-}
-
-async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
-  try {
-    return await invoke<T>(command, args);
-  } catch (reason) {
-    throw commandError(reason);
-  }
-}
-
 export const player = {
   snapshot: () => call<Snapshot>("player_snapshot"),
   playTracks: (trackIds: string[], start: number) => call<void>("player_play_tracks", { trackIds, start }),
@@ -101,31 +63,17 @@ export const player = {
   clear: () => call<void>("player_clear"),
 };
 
-export const library = {
-  tracks: (limit: number, offset: number) => call<TrackSummary[]>("library_tracks", { limit, offset }),
-};
-
 export interface PlayerListeners {
   onState: (state: PlayerState) => void;
   onQueue: (queue: Queue) => void;
   onPosition: (position: Position) => void;
 }
 
-/**
- * Subscribes to player events; the returned function removes every listener. When one
- * subscription fails, the ones that succeeded are removed before the failure is thrown.
- */
-export async function listenToPlayer(listeners: PlayerListeners): Promise<UnlistenFn> {
-  const results = await Promise.allSettled([
-    listen<PlayerState>("player://state", (event) => listeners.onState(event.payload)),
-    listen<Queue>("player://queue", (event) => listeners.onQueue(event.payload)),
-    listen<Position>("player://position", (event) => listeners.onPosition(event.payload)),
-  ]);
-  const unlisten = results.flatMap((result) => (result.status === "fulfilled" ? [result.value] : []));
-  const failure = results.find((result) => result.status === "rejected");
-  if (failure) {
-    unlisten.forEach((stop) => stop());
-    throw failure.reason;
-  }
-  return () => unlisten.forEach((stop) => stop());
+/** Subscribes to player events; the returned function removes every listener. */
+export function listenToPlayer(listeners: PlayerListeners): Promise<UnlistenFn> {
+  return listenAll({
+    "player://state": (state: PlayerState) => listeners.onState(state),
+    "player://queue": (queue: Queue) => listeners.onQueue(queue),
+    "player://position": (position: Position) => listeners.onPosition(position),
+  });
 }

@@ -26,6 +26,14 @@
     "allow-player-remove",
     "allow-player-move",
     "allow-player-clear",
-    "allow-library-tracks"
+    "allow-library-tracks",
+    "allow-library-albums",
+    "allow-library-artists",
+    "allow-library-album-tracks",
+    "allow-library-artist-tracks",
+    "allow-import-choose-folder",
+    "allow-import-scan",
+    "allow-import-start",
+    "allow-import-cancel"
   ]
 }

@@ -12,6 +12,7 @@ fs4 = "1.1.0"
 serde.workspace = true
 serde_json.workspace = true
 spotless-core.workspace = true
+spotless-metadata.workspace = true
 spotless-sidecar.workspace = true
 thiserror.workspace = true
 uuid.workspace = true

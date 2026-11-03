@@ -51,8 +51,6 @@ describe("PlayerBar", () => {
     usePlayerStore.setState({ state: playing, queue: null });
     usePositionStore.setState({ positionMs: 61_000, durationMs: 200_000 });
     useLibraryStore.setState({
-      status: "ready",
-      tracks: [],
       byId: new Map([
         [
           "t1",
@@ -61,6 +59,9 @@ describe("PlayerBar", () => {
             title: "Morning",
             artists: ["A", "B"],
             album: null,
+            albumId: null,
+            trackNumber: null,
+            discNumber: null,
             durationMs: 200_000,
             container: "flac",
             codec: "flac",
@@ -206,6 +207,31 @@ describe("PlayerBar", () => {
       expect(screen.getByRole("slider", { name: "Громкость" })).toHaveAttribute("aria-valuetext", text);
       unmount();
     }
+  });
+
+  it("labels every icon button and shows the name as a tooltip", () => {
+    renderBar();
+    for (const name of ["Shuffle", "Previous track", "Pause", "Next track", "Repeat is off", "Show the queue"]) {
+      expect(screen.getByRole("button", { name })).toHaveAttribute("title", name);
+    }
+  });
+
+  it("moves the volume into a popup on narrow windows", () => {
+    render(<PlayerBar queueOpen={false} onToggleQueue={() => {}} compact />);
+    expect(screen.queryByRole("slider", { name: "Volume" })).not.toBeInTheDocument();
+    const button = screen.getByRole("button", { name: "Volume" });
+    fireEvent.click(button);
+    expect(button).toHaveAttribute("aria-expanded", "true");
+    const slider = screen.getByRole("slider", { name: "Volume" });
+    expect(document.activeElement).toBe(slider);
+    fireEvent.change(slider, { target: { value: "30" } });
+    expect(player.setVolume).toHaveBeenCalledWith(0.3);
+    fireEvent.keyDown(slider, { key: "Escape" });
+    expect(screen.queryByRole("slider", { name: "Volume" })).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(button);
+    fireEvent.click(button);
+    fireEvent.pointerDown(document.body);
+    expect(screen.queryByRole("slider", { name: "Volume" })).not.toBeInTheDocument();
   });
 
   it("translates the controls", () => {

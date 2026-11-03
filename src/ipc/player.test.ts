@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { commandError, listenToPlayer, player } from "./player";
+import { commandError } from "./invoke";
+import { listenToPlayer, player } from "./player";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
@@ -46,6 +47,9 @@ describe("player commands", () => {
     expect(commandError("invalidInput")).toBe("invalidInput");
     expect(commandError("libraryLocked")).toBe("libraryLocked");
     expect(commandError("libraryTooNew")).toBe("libraryTooNew");
+    for (const code of ["importUnavailable", "importRunning", "folderUnavailable", "scanCancelled"]) {
+      expect(commandError(code)).toBe(code);
+    }
     expect(commandError("<script>")).toBe("playerUnavailable");
     expect(commandError(undefined)).toBe("playerUnavailable");
   });

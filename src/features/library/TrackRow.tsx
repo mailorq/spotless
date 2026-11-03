@@ -1,0 +1,128 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import { type KeyboardEvent, memo } from "react";
+import { useT } from "../../i18n";
+import type { TrackSummary } from "../../ipc/library";
+import { Cover } from "../../ui/Cover";
+import { Icon } from "../../ui/Icon";
+import { formatTime } from "../player/time";
+
+export interface TrackRowProps {
+  track: TrackSummary;
+  /** Index among the rendered rows, which also counts disc headings. */
+  rowIndex: number;
+  /** Index among the tracks of the list, which is what playing and the menu work with. */
+  position: number;
+  /** Shown in the number column; null when the window is too narrow for it. */
+  number: string | null;
+  current: boolean;
+  playing: boolean;
+  tabStop: boolean;
+  /** Offset and height in pixels from the virtualizer. */
+  start: number;
+  size: number;
+  onPlay: (position: number) => void;
+  onToggle: () => void;
+  onMenu: (position: number, rowIndex: number, x: number, y: number) => void;
+  onFocusRow: (rowIndex: number) => void;
+}
+
+export const TrackRow = memo(function TrackRow({
+  track,
+  rowIndex,
+  position,
+  number,
+  current,
+  playing,
+  tabStop,
+  start,
+  size,
+  onPlay,
+  onToggle,
+  onMenu,
+  onFocusRow,
+}: TrackRowProps) {
+  const { t } = useT();
+  const title = track.title || t("track.unknownTitle");
+  const artists = track.artists.length > 0 ? track.artists.join(", ") : t("track.unknownArtist");
+  const pause = current && playing;
+
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.target !== event.currentTarget) return;
+    if (event.key === "Enter") {
+      event.preventDefault();
+      onPlay(position);
+    } else if (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) {
+      event.preventDefault();
+      const rect = event.currentTarget.getBoundingClientRect();
+      onMenu(position, rowIndex, rect.left + rect.width / 2, rect.top + rect.height / 2);
+    }
+  };
+
+  return (
+    <div
+      role="row"
+      aria-rowindex={rowIndex + 2}
+      aria-current={current ? "true" : undefined}
+      data-index={rowIndex}
+      tabIndex={tabStop ? 0 : -1}
+      className={current ? "tracks__row tracks__row--current" : "tracks__row"}
+      style={{ transform: `translateY(${start}px)`, height: size }}
+      onFocus={(event) => {
+        if (event.target === event.currentTarget) onFocusRow(rowIndex);
+      }}
+      onMouseDown={() => onFocusRow(rowIndex)}
+      onDoubleClick={() => onPlay(position)}
+      onKeyDown={onKeyDown}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        onMenu(position, rowIndex, event.clientX, event.clientY);
+      }}
+    >
+      {number !== null && (
+        <span role="gridcell" className="tracks__number">
+          {current ? <Icon name="bars" /> : number}
+        </span>
+      )}
+      <span role="gridcell" className="tracks__main">
+        <span className="tracks__cover">
+          <Cover seed={track.albumId ?? track.id} size="row" />
+          <button
+            type="button"
+            tabIndex={-1}
+            className="tracks__play"
+            aria-label={pause ? t("player.pause") : t("library.play", { title })}
+            onClick={() => (current ? onToggle() : onPlay(position))}
+            onDoubleClick={(event) => event.stopPropagation()}
+          >
+            <Icon name={pause ? "pause" : "play"} />
+          </button>
+        </span>
+        <span className="tracks__text">
+          <span className="tracks__title">
+            {current && <span className="visually-hidden">{t("queue.nowPlaying")}: </span>}
+            {title}
+          </span>
+          <span className="tracks__artists">{artists}</span>
+        </span>
+      </span>
+      <span role="gridcell" className="tracks__end">
+        <button
+          type="button"
+          tabIndex={-1}
+          className="icon-button tracks__more"
+          aria-label={t("library.more", { title })}
+          aria-haspopup="menu"
+          title={t("library.more", { title })}
+          onClick={(event) => {
+            const rect = event.currentTarget.getBoundingClientRect();
+            onMenu(position, rowIndex, rect.left, rect.bottom);
+          }}
+          onDoubleClick={(event) => event.stopPropagation()}
+        >
+          <Icon name="more" />
+        </button>
+        <span className="tracks__duration">{track.durationMs === null ? "" : formatTime(track.durationMs)}</span>
+      </span>
+    </div>
+  );
+});

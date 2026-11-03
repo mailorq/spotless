@@ -1,51 +1,29 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { library, type TrackSummary } from "../ipc/player";
-import { FIRST_PAGE, useLibraryStore } from "./library";
-
-vi.mock("../ipc/player", () => ({ library: { tracks: vi.fn() } }));
-
-const tracksMock = vi.mocked(library.tracks);
-
-const track: TrackSummary = {
-  id: "t1",
-  title: "Song",
-  artists: ["Artist"],
-  album: null,
-  durationMs: 1000,
-  container: "flac",
-  codec: "flac",
-  bitrateKbps: null,
-  sampleRateHz: 44100,
-  lossless: true,
-};
+import { track } from "../test-fixtures";
+import { libraryProblem, useLibraryStore } from "./library";
 
 describe("library store", () => {
-  it("loads the first page and indexes it by id", async () => {
-    tracksMock.mockResolvedValue([track]);
-    await useLibraryStore.getState().load();
-    expect(tracksMock).toHaveBeenCalledWith(FIRST_PAGE, 0);
-    const state = useLibraryStore.getState();
-    expect(state.status).toBe("ready");
-    expect(state.byId.get("t1")).toEqual(track);
+  beforeEach(() => useLibraryStore.setState({ byId: new Map() }));
+
+  it("remembers every loaded track by id and keeps the newest copy", () => {
+    useLibraryStore.getState().remember([track("a"), track("b")]);
+    useLibraryStore.getState().remember([track("b", { title: "Renamed" })]);
+    const { byId } = useLibraryStore.getState();
+    expect([...byId.keys()]).toEqual(["a", "b"]);
+    expect(byId.get("b")?.title).toBe("Renamed");
   });
 
-  it("reports an unavailable library", async () => {
-    tracksMock.mockRejectedValue("libraryUnavailable");
-    await useLibraryStore.getState().load();
-    expect(useLibraryStore.getState().status).toBe("unavailable");
-    expect(useLibraryStore.getState().problem).toBe("other");
-    expect(useLibraryStore.getState().tracks).toEqual([]);
+  it("keeps the same map when nothing arrives", () => {
+    const before = useLibraryStore.getState().byId;
+    useLibraryStore.getState().remember([]);
+    expect(useLibraryStore.getState().byId).toBe(before);
   });
 
-  it("tells a library held by another window from one written by a newer version", async () => {
-    tracksMock.mockRejectedValue("libraryLocked");
-    await useLibraryStore.getState().load();
-    expect(useLibraryStore.getState().problem).toBe("locked");
-    tracksMock.mockRejectedValue("libraryTooNew");
-    await useLibraryStore.getState().load();
-    expect(useLibraryStore.getState().problem).toBe("tooNew");
-    tracksMock.mockResolvedValue([track]);
-    await useLibraryStore.getState().load();
-    expect(useLibraryStore.getState().problem).toBeNull();
+  it("tells problems of the library from failures of one list", () => {
+    expect(libraryProblem("libraryLocked")).toBe("locked");
+    expect(libraryProblem("libraryTooNew")).toBe("tooNew");
+    expect(libraryProblem("libraryUnavailable")).toBe("other");
+    expect(libraryProblem("storageFailed")).toBeNull();
+    expect(libraryProblem(null)).toBeNull();
   });
 });

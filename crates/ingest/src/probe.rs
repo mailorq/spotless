@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::path::Path;
 use std::time::Duration;
@@ -18,12 +19,14 @@ pcm_s32le,pcm_f32le,pcm_f64le,pcm_u8,png,mjpeg";
 /// The largest single block ffmpeg and ffprobe may allocate; a forged picture or frame size
 /// cannot make them reserve more.
 pub(crate) const MAX_ALLOC: &str = "268435456";
-/// Only the fields the acceptance rules need: tags and other free text stay out of the
-/// output, so its size does not depend on what a file carries.
+/// Only the fields the acceptance rules need, and of the tags only those a track keeps, so
+/// comments, lyrics and pictures stay out of the output.
 const ENTRIES: &str = "stream=index,codec_type,codec_name,profile,sample_rate,channels,bit_rate,\
 bits_per_raw_sample,start_time,duration,width,height:stream_disposition=attached_pic:format=duration,\
 bit_rate";
-const MAX_OUTPUT: usize = 256 << 10;
+/// Tag values are free text of the file's choosing; a file whose kept tags exceed this is
+/// refused like any other output overflow.
+const MAX_OUTPUT: usize = 4 << 20;
 const MAX_ERRORS: usize = 64 << 10;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,6 +52,7 @@ pub(crate) struct Stream {
     pub(crate) width: Option<u32>,
     pub(crate) height: Option<u32>,
     pub(crate) attached_picture: bool,
+    pub(crate) tags: Vec<(String, String)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -56,6 +60,7 @@ pub(crate) struct Probe {
     pub(crate) streams: Vec<Stream>,
     pub(crate) duration: Option<Duration>,
     pub(crate) bit_rate: Option<u64>,
+    pub(crate) tags: Vec<(String, String)>,
 }
 
 /// The ffmpeg input options shared by probing and remuxing: the demuxer is forced, only
@@ -111,11 +116,9 @@ pub(crate) fn probe(
         .map(OsString::from)
         .collect();
     args.extend(input_args(path, format, limits));
-    args.extend(
-        ["-of", "json", "-show_entries", ENTRIES]
-            .iter()
-            .map(OsString::from),
-    );
+    let tag_keys = spotless_metadata::TAG_KEYS.join(",");
+    let entries = format!("{ENTRIES}:format_tags={tag_keys}:stream_tags={tag_keys}");
+    args.extend(["-of", "json", "-show_entries", &entries].map(OsString::from));
     let args: Vec<&OsStr> = args.iter().map(OsString::as_os_str).collect();
     let run_limits = RunLimits {
         timeout: limits.probe_timeout,
@@ -160,6 +163,8 @@ struct StreamJson {
     width: Option<u32>,
     height: Option<u32>,
     disposition: Option<DispositionJson>,
+    #[serde(default)]
+    tags: HashMap<String, String>,
 }
 
 #[derive(Deserialize)]
@@ -172,6 +177,8 @@ struct DispositionJson {
 struct FormatJson {
     duration: Option<String>,
     bit_rate: Option<String>,
+    #[serde(default)]
+    tags: HashMap<String, String>,
 }
 
 pub(crate) fn parse(json: &[u8]) -> Option<Probe> {
@@ -200,11 +207,17 @@ pub(crate) fn parse(json: &[u8]) -> Option<Probe> {
             attached_picture: stream
                 .disposition
                 .is_some_and(|disposition| disposition.attached_pic == 1),
+            tags: stream.tags.into_iter().collect(),
         })
         .collect();
-    let format = probe.format;
+    let mut format = probe.format;
+    let tags = format
+        .as_mut()
+        .map(|format| std::mem::take(&mut format.tags).into_iter().collect())
+        .unwrap_or_default();
     Some(Probe {
         streams,
+        tags,
         duration: format
             .as_ref()
             .and_then(|format| format.duration.as_deref())
@@ -232,11 +245,11 @@ mod tests {
             {"index": 0, "codec_name": "mp3", "codec_type": "audio", "sample_rate": "44100",
              "channels": 2, "bit_rate": "192000", "duration": "61.5", "bits_per_raw_sample": "24",
              "start_time": "0.025057",
-             "disposition": {"attached_pic": 0}},
+             "disposition": {"attached_pic": 0}, "tags": {"TITLE": "From the stream"}},
             {"index": 1, "codec_name": "png", "codec_type": "video", "width": 600,
              "height": 600, "disposition": {"attached_pic": 1}}
         ],
-        "format": {"duration": "61.512", "bit_rate": "195000"}
+        "format": {"duration": "61.512", "bit_rate": "195000", "tags": {"artist": "One;Two"}}
     }"#;
 
     #[test]
@@ -257,6 +270,12 @@ mod tests {
         assert_eq!((cover.width, cover.height), (Some(600), Some(600)));
         assert_eq!(probe.duration, Some(Duration::from_millis(61_512)));
         assert_eq!(probe.bit_rate, Some(195_000));
+        assert_eq!(probe.tags, [("artist".to_owned(), "One;Two".to_owned())]);
+        assert_eq!(
+            audio.tags,
+            [("TITLE".to_owned(), "From the stream".to_owned())]
+        );
+        assert!(cover.tags.is_empty());
     }
 
     #[test]

@@ -13,7 +13,7 @@ const manifestCommands = [...(read("src-tauri/build.rs").match(/const COMMANDS[^
   (match) => match[1],
 );
 const registeredCommands = [
-  ...(read("src-tauri/src/lib.rs").match(/generate_handler!\[([\s\S]*?)\]/)?.[1] ?? "").matchAll(/commands::([a-z_]+)/g),
+  ...(read("src-tauri/src/lib.rs").match(/generate_handler!\[([\s\S]*?)\]/)?.[1] ?? "").matchAll(/\b[a-z_]+::([a-z_]+)/g),
 ].map((match) => match[1]);
 
 // The CSP and the permission list are security decisions: changing them must change this test.
@@ -92,6 +92,16 @@ describe("Tauri security configuration", () => {
   it("checks every registered command against the capability", () => {
     expect(manifestCommands.length).toBeGreaterThan(0);
     expect([...registeredCommands].sort()).toEqual([...manifestCommands].sort());
+  });
+
+  it("runs every library command off the main thread", () => {
+    const commands = read("src-tauri/src/commands.rs");
+    // Without `async` a command runs on the main thread and holds the window while it reads.
+    const library = [...commands.matchAll(/(#\[tauri::command[^\]]*\])\s*pub fn (library_[a-z_]+)/g)];
+    expect(library.length).toBeGreaterThanOrEqual(5);
+    for (const [, attribute, name] of library) {
+      expect(attribute, name).toBe("#[tauri::command(async)]");
+    }
   });
 
   it("points the development server at the loopback address", () => {

@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The only place that calls Rust commands. Codes match `CommandError` in src-tauri/src/ipc.rs.
+import { invoke } from "@tauri-apps/api/core";
+
+export const COMMAND_ERRORS = [
+  "invalidInput",
+  "playerUnavailable",
+  "libraryUnavailable",
+  "libraryLocked",
+  "libraryTooNew",
+  "storageFailed",
+  "importUnavailable",
+  "importRunning",
+  "folderUnavailable",
+  "scanCancelled",
+] as const;
+
+export type CommandError = (typeof COMMAND_ERRORS)[number];
+
+/** Rejections carry a stable code; anything else from the Rust side is reported as unavailable. */
+export function commandError(reason: unknown): CommandError {
+  return COMMAND_ERRORS.find((code) => code === reason) ?? "playerUnavailable";
+}
+
+export async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+  try {
+    return await invoke<T>(command, args);
+  } catch (reason) {
+    throw commandError(reason);
+  }
+}

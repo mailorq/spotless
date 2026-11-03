@@ -1,12 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { screen } from "@testing-library/react";
+import { act, screen } from "@testing-library/react";
+import { settle } from "./test-fixtures";
 
 vi.mock("./ipc/player", () => ({
+  MAX_QUEUE: 100_000,
   listenToPlayer: vi.fn(async () => () => {}),
   player: { snapshot: vi.fn(async () => ({ state: null, queue: null, position: null })) },
-  library: { tracks: vi.fn(async () => []) },
+}));
+vi.mock("./ipc/library", () => ({
+  MAX_PAGE: 500,
+  library: { tracks: vi.fn(async () => []), albums: vi.fn(async () => []), artists: vi.fn(async () => []) },
+  listenToLibrary: vi.fn(async () => () => {}),
+}));
+vi.mock("./ipc/import", () => ({
+  importer: {},
+  listenToImport: vi.fn(async () => () => {}),
 }));
 
 const indexHtml = readFileSync(resolve(process.cwd(), "index.html"), "utf8");
@@ -19,8 +29,11 @@ describe("entry point", () => {
 
   it("mounts the app into the root element declared in index.html", async () => {
     document.body.innerHTML = bodyMarkup;
-    await import("./main");
-    expect(await screen.findByRole("heading", { level: 1, name: "Spotless" })).toBeInTheDocument();
+    await act(async () => {
+      await import("./main");
+    });
+    await settle();
+    expect(screen.getByRole("heading", { level: 1, name: "Spotless" })).toBeInTheDocument();
   });
 
   it("fails loudly when the root element is missing", async () => {

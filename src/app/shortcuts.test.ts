@@ -26,4 +26,19 @@ describe("shortcutFor", () => {
     expect(shortcutFor(key({ key: " ", altKey: true }))).toBeNull();
     expect(shortcutFor(key({ key: "ArrowRight", ctrlKey: true, shiftKey: true }))).toBeNull();
   });
+
+  it("leaves keys that a list already used and keys inside dialogs and menus", () => {
+    const used = key({ key: " ", cancelable: true });
+    used.preventDefault();
+    expect(shortcutFor(used)).toBeNull();
+    const dialog = document.createElement("dialog");
+    const text = document.createElement("p");
+    dialog.append(text);
+    expect(shortcutFor(key({ key: " " }, text))).toBeNull();
+    const menu = document.createElement("div");
+    menu.setAttribute("role", "menu");
+    const entry = document.createElement("div");
+    menu.append(entry);
+    expect(shortcutFor(key({ key: "ArrowRight", ctrlKey: true }, entry))).toBeNull();
+  });
 });

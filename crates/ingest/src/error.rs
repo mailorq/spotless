@@ -59,7 +59,27 @@ pub enum IngestError {
     },
 }
 
+/// A full volume stops an import rather than failing one file, so it has its own error.
 pub(crate) fn io_error(path: impl Into<PathBuf>) -> impl FnOnce(io::Error) -> IngestError {
     let path = path.into();
-    move |source| IngestError::Io { path, source }
+    move |source| {
+        if source.kind() == io::ErrorKind::StorageFull {
+            IngestError::NoSpace
+        } else {
+            IngestError::Io { path, source }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_full_volume_is_its_own_error() {
+        let full = io_error("x")(io::ErrorKind::StorageFull.into());
+        assert!(matches!(full, IngestError::NoSpace));
+        let other = io_error("x")(io::ErrorKind::PermissionDenied.into());
+        assert!(matches!(other, IngestError::Io { .. }));
+    }
 }

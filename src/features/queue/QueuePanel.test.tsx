@@ -17,8 +17,6 @@ describe("QueuePanel", () => {
     vi.mocked(player.remove).mockResolvedValue(undefined);
     useLocaleStore.setState({ locale: "en" });
     useLibraryStore.setState({
-      status: "ready",
-      tracks: [],
       byId: new Map([
         [
           "t1",
@@ -27,6 +25,9 @@ describe("QueuePanel", () => {
             title: "First",
             artists: [],
             album: null,
+            albumId: null,
+            trackNumber: null,
+            discNumber: null,
             durationMs: null,
             container: "mp3",
             codec: "mp3",
@@ -56,6 +57,16 @@ describe("QueuePanel", () => {
     expect(within(next).getAllByRole("listitem")).toHaveLength(2);
     fireEvent.click(screen.getByRole("button", { name: "Remove First from the queue" }));
     expect(player.remove).toHaveBeenCalledWith(1);
+  });
+
+  it("can be dismissed where it covers the list", () => {
+    usePlayerStore.setState({ state: null, queue: { current: null, upcoming: [], upcomingTotal: 0 } });
+    const onDismiss = vi.fn();
+    render(<QueuePanel onDismiss={onDismiss} />);
+    const queue = screen.getByRole("complementary", { name: "Queue" });
+    fireEvent.keyDown(queue, { key: "Escape" });
+    fireEvent.click(screen.getByRole("button", { name: "Hide the queue" }));
+    expect(onDismiss).toHaveBeenCalledTimes(2);
   });
 
   it("summarizes entries beyond the rendered rows", () => {
