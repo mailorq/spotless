@@ -390,6 +390,35 @@ fn a_job_with_the_key_of_a_cancelled_run_waits_until_that_run_returned() {
 }
 
 #[test]
+fn a_result_the_database_refused_is_written_once_it_takes_writes_again() {
+    let (dir, library) = create();
+    let id = enqueue(&library, "test").id;
+    let go = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let release = Arc::clone(&go);
+    let runner = Runner::start(
+        Arc::clone(&library),
+        vec![task("test", move |_| {
+            while !release.load(Ordering::SeqCst) {
+                thread::sleep(Duration::from_millis(2));
+            }
+            JobOutcome::Done
+        })],
+        1,
+    )
+    .unwrap();
+    assert!(settled(&library, id, JobState::Running));
+    // Another program holds the write lock longer than the library waits for it.
+    let blocker = rusqlite::Connection::open(root_in(&dir).join("library.db")).unwrap();
+    blocker.execute_batch("BEGIN IMMEDIATE").unwrap();
+    go.store(true, Ordering::SeqCst);
+    thread::sleep(Duration::from_secs(6));
+    blocker.execute_batch("ROLLBACK").unwrap();
+    drop(blocker);
+    assert!(settled(&library, id, JobState::Done));
+    assert!(runner.shutdown(Duration::from_secs(5)));
+}
+
+#[test]
 fn a_job_cut_short_by_a_crash_runs_after_the_library_is_opened_again() {
     let dir = tempfile::tempdir().unwrap();
     let library = Library::create(root_in(&dir)).unwrap();

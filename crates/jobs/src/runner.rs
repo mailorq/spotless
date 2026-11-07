@@ -18,6 +18,9 @@ const IDLE_WAIT: Duration = Duration::from_secs(60);
 const ERROR_WAIT: Duration = Duration::from_secs(1);
 /// Recorded for a run whose task returned an outcome the queue refused.
 const INVALID_OUTCOME: &str = "invalid_outcome";
+/// The waits before writing a result again after the database refused it.
+const FIRST_WRITE_RETRY: Duration = Duration::from_millis(100);
+const LAST_WRITE_RETRY: Duration = Duration::from_secs(30);
 
 /// The work of one kind of job.
 pub trait Task: Send + Sync {
@@ -276,23 +279,51 @@ fn run(shared: &Shared, job: &Job, cancel: &Cancel) {
             code: INVALID_OUTCOME.to_owned(),
         },
     };
-    let stopping = shared.lock().stopping;
-    // A run cut short by the shutdown goes back to the queue uncounted; a run that finished
-    // anyway keeps its result. A run cut short by a cancellation or a pause has already left
-    // the running state, so neither call changes it.
-    if stopping && cancel.is_cancelled() && outcome != JobOutcome::Done {
-        let _ = shared.library.release_job(job.id, job.lease);
-    } else if let Err(StorageError::Invalid(_)) =
-        shared.library.finish_job(job.id, job.lease, &outcome)
-    {
-        let refused = JobOutcome::Failed {
-            code: INVALID_OUTCOME.to_owned(),
-        };
-        let _ = shared.library.finish_job(job.id, job.lease, &refused);
+    // Read as the task returned: a flag the shutdown sets later does not make a finished
+    // run look cut short.
+    let cut_short = cancel.is_cancelled();
+    let mut delay = FIRST_WRITE_RETRY;
+    // The job stays listed as running here until its result is written, so it is not
+    // claimed again meanwhile; on a full disk or a locked database the write is tried again
+    // until it succeeds or the runner stops, and the next open queues it anew.
+    while record(shared, job, cut_short, &outcome).is_err() {
+        let state = shared.lock();
+        let (state, _) = shared
+            .changed
+            .wait_timeout_while(state, delay, |state| !state.stopping)
+            .unwrap_or_else(PoisonError::into_inner);
+        if state.stopping {
+            break;
+        }
+        delay = (delay * 2).min(LAST_WRITE_RETRY);
     }
-    // A result that could not be written leaves the job running until the library is
-    // opened again, which queues it anew.
     let mut state = shared.lock();
     state.running.remove(&job.id);
     shared.wake(state);
+}
+
+/// Writes how a run ended. A run cut short by the shutdown goes back to the queue
+/// uncounted; a run that finished anyway keeps its result. A run cut short by a
+/// cancellation or a pause has already left the running state, so neither call changes it.
+fn record(
+    shared: &Shared,
+    job: &Job,
+    cut_short: bool,
+    outcome: &JobOutcome,
+) -> Result<(), StorageError> {
+    if cut_short && shared.lock().stopping && *outcome != JobOutcome::Done {
+        return shared.library.release_job(job.id, job.lease).map(drop);
+    }
+    match shared.library.finish_job(job.id, job.lease, outcome) {
+        Err(StorageError::Invalid(_)) => {
+            let refused = JobOutcome::Failed {
+                code: INVALID_OUTCOME.to_owned(),
+            };
+            shared
+                .library
+                .finish_job(job.id, job.lease, &refused)
+                .map(drop)
+        }
+        result => result.map(drop),
+    }
 }

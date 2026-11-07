@@ -4125,6 +4125,7 @@ dependencies = [
 name = "spotless-jobs"
 version = "0.1.0"
 dependencies = [
+ "rusqlite",
  "spotless-core",
  "spotless-storage",
  "tempfile",
