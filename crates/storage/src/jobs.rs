@@ -2,7 +2,7 @@
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
-use rusqlite::types::ValueRef;
+use rusqlite::types::{Value, ValueRef};
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params, params_from_iter};
 use spotless_core::{
     DomainError, JOB_CODE_INTERRUPTED, Job, JobCounts, JobId, JobOutcome, JobState, MAX_JOB_DELAY,
@@ -94,22 +94,6 @@ fn placeholders(first: usize, count: usize) -> String {
         .join(", ")
 }
 
-/// The filter of the jobs a runner may take: due or not, of one of `kinds`, not one of
-/// `exclude`. Parameters start at `?2`; `?1` is left to the caller.
-fn runnable(kinds: &[&str], exclude: &[JobId]) -> (String, Vec<String>) {
-    let filter = format!(
-        "state = 'queued' AND kind IN ({}) AND id NOT IN ({})",
-        placeholders(2, kinds.len()),
-        placeholders(2 + kinds.len(), exclude.len())
-    );
-    let values = kinds
-        .iter()
-        .map(|kind| (*kind).to_owned())
-        .chain(exclude.iter().map(ToString::to_string))
-        .collect();
-    (filter, values)
-}
-
 pub(crate) fn enqueue(transaction: &Transaction<'_>, new: &NewJob) -> Result<Enqueued> {
     new.validate()?;
     if let Some(key) = &new.idempotency_key {
@@ -199,29 +183,65 @@ pub(crate) fn enqueue(transaction: &Transaction<'_>, new: &NewJob) -> Result<Enq
     Ok(Enqueued { job, created: true })
 }
 
-/// Takes the job that has been due longest, sets it running and raises its attempts and
-/// lease.
+/// The query for the best job of one kind a runner may take, by the time it is due and then
+/// by age. `?1` is the kind; with `due`, `?2` is the time and the excluded jobs follow from
+/// `?3`, otherwise from `?2`.
+fn runnable_of_kind(columns: &str, due: bool, excluded: usize) -> String {
+    let list = placeholders(if due { 3 } else { 2 }, excluded);
+    let due = if due { "AND next_run_at_ms <= ?2" } else { "" };
+    format!(
+        "SELECT {columns} FROM jobs WHERE state = 'queued' AND kind = ?1 {due} \
+         AND id NOT IN ({list}) ORDER BY next_run_at_ms, created_at_ms, id LIMIT 1"
+    )
+}
+
+fn runnable_parameters(kind: &str, now: Option<i64>, exclude: &[JobId]) -> Vec<Value> {
+    let mut parameters = vec![Value::Text(kind.to_owned())];
+    parameters.extend(now.map(Value::Integer));
+    parameters.extend(exclude.iter().map(|id| Value::Text(id.to_string())));
+    parameters
+}
+
+/// Takes the job of one of `kinds` that has been due longest, other than those in
+/// `exclude`, sets it running and raises its attempts and lease. Each kind is looked up
+/// on its own, so jobs of other kinds cost nothing.
 pub(crate) fn claim(
     transaction: &Transaction<'_>,
     kinds: &[&str],
     exclude: &[JobId],
 ) -> Result<Option<Job>> {
-    if kinds.is_empty() {
-        return Ok(None);
-    }
-    let (filter, values) = runnable(kinds, exclude);
     let now = db::now_ms();
-    let sql = format!(
-        "UPDATE jobs SET state = 'running', attempts = min(attempts + 1, max_attempts), \
-         lease = (lease + 1) % 9007199254740992, updated_at_ms = ?1 WHERE id = (SELECT id FROM jobs WHERE {filter} \
-         AND next_run_at_ms <= ?1 ORDER BY next_run_at_ms, created_at_ms, id LIMIT 1) \
-         RETURNING {COLUMNS}"
-    );
-    let mut parameters = vec![rusqlite::types::Value::Integer(now)];
-    parameters.extend(values.into_iter().map(rusqlite::types::Value::Text));
-    Ok(transaction
-        .query_row(&sql, params_from_iter(parameters), job_from_row)
-        .optional()?)
+    let mut candidates = transaction.prepare_cached(&runnable_of_kind(
+        "next_run_at_ms, created_at_ms, id",
+        true,
+        exclude.len(),
+    ))?;
+    let mut best: Option<(i64, i64, String)> = None;
+    for kind in kinds {
+        let candidate = candidates
+            .query_row(
+                params_from_iter(runnable_parameters(kind, Some(now), exclude)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()?;
+        if let Some(candidate) = candidate
+            && best.as_ref().is_none_or(|best| candidate < *best)
+        {
+            best = Some(candidate);
+        }
+    }
+    let Some((_, _, id)) = best else {
+        return Ok(None);
+    };
+    Ok(Some(transaction.query_row(
+        &format!(
+            "UPDATE jobs SET state = 'running', attempts = min(attempts + 1, max_attempts), \
+             lease = (lease + 1) % 9007199254740992, updated_at_ms = ?2 WHERE id = ?1 \
+             RETURNING {COLUMNS}"
+        ),
+        params![id, now],
+        job_from_row,
+    )?))
 }
 
 /// How long until the next job a runner may take is due; zero when one is due now.
@@ -230,16 +250,20 @@ pub(crate) fn next_due(
     kinds: &[&str],
     exclude: &[JobId],
 ) -> Result<Option<Duration>> {
-    if kinds.is_empty() {
-        return Ok(None);
+    let mut next =
+        connection.prepare_cached(&runnable_of_kind("next_run_at_ms", false, exclude.len()))?;
+    let mut earliest: Option<i64> = None;
+    for kind in kinds {
+        let at: Option<i64> = next
+            .query_row(
+                params_from_iter(runnable_parameters(kind, None, exclude)),
+                |row| row.get(0),
+            )
+            .optional()?;
+        if let Some(at) = at {
+            earliest = Some(earliest.map_or(at, |earliest| earliest.min(at)));
+        }
     }
-    let (filter, values) = runnable(kinds, exclude);
-    let sql = format!("SELECT min(next_run_at_ms) FROM jobs WHERE {filter}");
-    // `?1` is not used here; binding it keeps the numbering of `runnable`.
-    let mut parameters = vec![rusqlite::types::Value::Null];
-    parameters.extend(values.into_iter().map(rusqlite::types::Value::Text));
-    let earliest: Option<i64> =
-        connection.query_row(&sql, params_from_iter(parameters), |row| row.get(0))?;
     let now = db::now_ms();
     Ok(
         earliest
@@ -639,4 +663,40 @@ pub(crate) fn child_counts(connection: &Connection, parent: JobId) -> Result<Job
         counts.add(state, count);
     }
     Ok(counts)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_runner_reads_each_kind_in_index_order_without_sorting() {
+        let connection = Connection::open_in_memory().unwrap();
+        for sql in db::MIGRATIONS {
+            connection.execute_batch(sql).unwrap();
+        }
+        let exclude = [JobId::generate(), JobId::generate()];
+        for (columns, now) in [
+            ("next_run_at_ms, created_at_ms, id", Some(0)),
+            ("next_run_at_ms", None),
+        ] {
+            let sql = format!(
+                "EXPLAIN QUERY PLAN {}",
+                runnable_of_kind(columns, now.is_some(), exclude.len())
+            );
+            let plan: Vec<String> = connection
+                .prepare(&sql)
+                .unwrap()
+                .query_map(
+                    params_from_iter(runnable_parameters("test", now, &exclude)),
+                    |row| row.get(3),
+                )
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap();
+            let plan = plan.join("\n");
+            assert!(plan.contains("INDEX jobs_due (kind=?"), "{plan}");
+            assert!(!plan.contains("TEMP B-TREE"), "{plan}");
+        }
+    }
 }
