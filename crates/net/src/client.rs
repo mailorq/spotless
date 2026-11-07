@@ -5,6 +5,7 @@ use std::time::{Duration, SystemTime};
 use reqwest::header::{HeaderMap, LOCATION};
 use reqwest::{StatusCode, Url, redirect, tls};
 use spotless_core::{UrlError, check_url};
+use tokio::sync::SemaphorePermit;
 
 use crate::error::NetError;
 use crate::limits::{Gate, HostLimits, RetryPolicy, backoff, retry_after};
@@ -143,7 +144,8 @@ impl HttpClient {
 
     /// Fetches `link` within the limits of its host and tries again after a 429, a 503, a
     /// server error, a timeout or a failed connection, waiting as `Retry-After` asks or with
-    /// growing random delays. A successful answer comes back; anything else ends as an error.
+    /// growing random delays. A wait a 429 or 503 asks for holds every request to the host.
+    /// A successful answer comes back; anything else ends as an error.
     pub async fn get(&self, link: &str) -> Result<Response, NetError> {
         let url = self.check(link)?;
         // The host as `check_url` compared it: a trailing dot names the same host.
@@ -154,19 +156,20 @@ impl HttpClient {
         let mut last = NetError::Unreachable;
         for attempt in 0..self.retry.attempts.max(1) {
             let result = {
-                let _slot = gate.slots.acquire().await.map_err(|_| NetError::Setup)?;
-                gate.rate.until_ready().await;
+                let _slot = self.enter(gate).await?;
                 self.fetch(url.as_str()).await
             };
             let delay = match result {
                 Ok(response) if response.status.is_success() => return Ok(response),
                 Ok(response) if matches!(response.status.as_u16(), 429 | 503) => {
                     let wait = retry_after(&response.headers, SystemTime::now());
+                    let delay = wait.unwrap_or_else(|| backoff(&self.retry, attempt));
+                    gate.pause(delay);
                     if wait.is_some_and(|wait| wait > self.retry.max_wait) {
                         return Err(NetError::RateLimited { retry_after: wait });
                     }
                     last = NetError::RateLimited { retry_after: wait };
-                    wait.unwrap_or_else(|| backoff(&self.retry, attempt))
+                    delay
                 }
                 Ok(response) if response.status.is_server_error() => {
                     last = NetError::Status(response.status.as_u16());
@@ -184,6 +187,29 @@ impl HttpClient {
             }
         }
         Err(last)
+    }
+
+    /// Waits until a request to the host may start: the host is not paused, a slot is free
+    /// and a token is due. A pause longer than the policy waits for ends the request as rate
+    /// limited before anything is sent.
+    async fn enter<'gate>(&self, gate: &'gate Gate) -> Result<SemaphorePermit<'gate>, NetError> {
+        loop {
+            if let Some(left) = gate.pause_left() {
+                if left > self.retry.max_wait {
+                    return Err(NetError::RateLimited {
+                        retry_after: Some(left),
+                    });
+                }
+                tokio::time::sleep(left).await;
+                continue;
+            }
+            let slot = gate.slots.acquire().await.map_err(|_| NetError::Setup)?;
+            gate.rate.until_ready().await;
+            // The host may have asked to wait while this request queued.
+            if gate.pause_left().is_none() {
+                return Ok(slot);
+            }
+        }
     }
 
     /// Fetches `link` once and follows redirects, each checked like the link itself. The
@@ -451,6 +477,81 @@ mod tests {
             matches!(result, Err(NetError::PrivateAddress)),
             "{result:?}"
         );
+    }
+
+    /// Answers `first` once and `then` afterwards, noting when each request arrived.
+    struct Clocked {
+        arrivals: std::sync::Arc<std::sync::Mutex<Vec<std::time::Instant>>>,
+        first: ResponseTemplate,
+        then: ResponseTemplate,
+    }
+
+    impl wiremock::Respond for Clocked {
+        fn respond(&self, _: &wiremock::Request) -> ResponseTemplate {
+            let mut arrivals = self.arrivals.lock().unwrap();
+            arrivals.push(std::time::Instant::now());
+            if arrivals.len() == 1 {
+                self.first.clone()
+            } else {
+                self.then.clone()
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_wait_asked_of_one_request_holds_every_request_to_the_host() {
+        let server = MockServer::start().await;
+        let arrivals = std::sync::Arc::default();
+        Mock::given(path("/busy"))
+            .respond_with(Clocked {
+                arrivals: std::sync::Arc::clone(&arrivals),
+                first: ResponseTemplate::new(429).insert_header("retry-after", "1"),
+                then: ResponseTemplate::new(200),
+            })
+            .mount(&server)
+            .await;
+        let client = local(&server, |config| config.limits.concurrent = 4).await;
+        let link = format!("{}/busy", server.uri());
+        let later = async {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            client.get(&link).await
+        };
+        let (first, second) = tokio::join!(client.get(&link), later);
+        assert!(first.is_ok() && second.is_ok(), "{first:?} {second:?}");
+        let arrivals = arrivals.lock().unwrap().clone();
+        assert_eq!(arrivals.len(), 3);
+        for arrival in &arrivals[1..] {
+            let after = arrival.duration_since(arrivals[0]);
+            assert!(after >= Duration::from_millis(950), "{after:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_long_wait_asked_by_the_host_ends_later_requests_before_they_are_sent() {
+        let server = MockServer::start().await;
+        Mock::given(path("/closed"))
+            .respond_with(ResponseTemplate::new(429).insert_header("retry-after", "3600"))
+            .mount(&server)
+            .await;
+        Mock::given(path("/open"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&server)
+            .await;
+        let client = local(&server, |_| {}).await;
+        let closed = client.get(&format!("{}/closed", server.uri())).await;
+        assert!(
+            matches!(closed, Err(NetError::RateLimited { .. })),
+            "{closed:?}"
+        );
+        let open = client.get(&format!("{}/open", server.uri())).await;
+        assert!(
+            matches!(
+                open,
+                Err(NetError::RateLimited { retry_after: Some(wait) }) if wait > Duration::from_secs(3500)
+            ),
+            "{open:?}"
+        );
+        assert_eq!(hits(&server).await, 1);
     }
 
     async fn hits(server: &MockServer) -> usize {

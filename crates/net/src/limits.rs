@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use std::num::NonZeroU32;
-use std::time::{Duration, SystemTime};
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant, SystemTime};
 
 use governor::{DefaultDirectRateLimiter, Quota, RateLimiter};
 use reqwest::header::{HeaderMap, RETRY_AFTER};
@@ -51,6 +52,10 @@ impl Default for RetryPolicy {
 pub(crate) struct Gate {
     pub(crate) slots: Semaphore,
     pub(crate) rate: DefaultDirectRateLimiter,
+    /// No request to the host starts before this moment. Set when the host answered 429
+    /// or 503, so the wait it asked for holds for every request to it, not only the one
+    /// that was told.
+    paused_until: Mutex<Option<Instant>>,
 }
 
 impl Gate {
@@ -64,7 +69,33 @@ impl Gate {
         Self {
             slots: Semaphore::new(limits.concurrent.max(1)),
             rate: RateLimiter::direct(quota),
+            paused_until: Mutex::new(None),
         }
+    }
+
+    /// Holds requests to the host for `wait` from now; a longer pause already set stays.
+    pub(crate) fn pause(&self, wait: Duration) {
+        let Some(until) = Instant::now().checked_add(wait) else {
+            return;
+        };
+        let mut paused = self
+            .paused_until
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if paused.is_none_or(|current| current < until) {
+            *paused = Some(until);
+        }
+    }
+
+    /// How long requests to the host are still held.
+    pub(crate) fn pause_left(&self) -> Option<Duration> {
+        let paused = *self
+            .paused_until
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        paused
+            .and_then(|until| until.checked_duration_since(Instant::now()))
+            .filter(|left| !left.is_zero())
     }
 }
 
