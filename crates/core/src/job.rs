@@ -100,7 +100,8 @@ pub struct NewJob {
     pub kind: String,
     /// Opaque to the queue; the task of the kind reads it.
     pub payload: String,
-    /// While a job with the same key is active, enqueueing returns it instead of a new job.
+    /// While a job with the same key and the same parent is active, enqueueing returns it
+    /// instead of a new job.
     pub idempotency_key: Option<String>,
     /// A child of an active job. Cancelling, pausing and resuming a job applies to its
     /// children too.

@@ -103,9 +103,9 @@ pub(crate) fn enqueue(transaction: &Transaction<'_>, new: &NewJob) -> Result<Enq
             .query_row(
                 &format!(
                     "SELECT {COLUMNS} FROM jobs WHERE idempotency_key = ?1 \
-                     AND state IN ('queued', 'running', 'paused')"
+                     AND parent_id IS ?2 AND state IN ('queued', 'running', 'paused')"
                 ),
-                [key],
+                params![key, new.parent.map(|parent| parent.to_string())],
                 job_from_row,
             )
             .optional()?;
@@ -358,7 +358,7 @@ pub(crate) fn resume(transaction: &Transaction<'_>, id: JobId) -> Result<usize> 
 }
 
 /// Queues the failed jobs among the job and its descendants again with fresh attempts.
-/// A job whose idempotency key another active job holds stays failed. Returns how many
+/// A job whose idempotency key another active job of its parent holds stays failed. Returns how many
 /// were queued.
 pub(crate) fn retry(transaction: &Transaction<'_>, id: JobId) -> Result<usize> {
     ensure_job(transaction, id)?;
@@ -369,6 +369,7 @@ pub(crate) fn retry(transaction: &Transaction<'_>, id: JobId) -> Result<usize> {
              WHERE id IN (SELECT id FROM tree) AND state = 'failed' \
              AND (idempotency_key IS NULL OR NOT EXISTS (SELECT 1 FROM jobs AS other \
                  WHERE other.idempotency_key = jobs.idempotency_key \
+                 AND other.parent_id IS jobs.parent_id \
                  AND other.state IN ('queued', 'running', 'paused')))"
         ),
         params![id.to_string(), db::now_ms()],

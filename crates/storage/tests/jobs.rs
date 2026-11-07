@@ -120,6 +120,28 @@ fn an_active_job_holds_its_key_until_it_finishes() {
 }
 
 #[test]
+fn a_key_is_held_within_one_parent_so_cancelling_one_tree_leaves_another_alone() {
+    let (_dir, library) = create();
+    let first = plain(&library);
+    let second = plain(&library);
+    let keyed = |parent: &Job| NewJob {
+        parent: Some(parent.id),
+        idempotency_key: Some("track:42".to_owned()),
+        ..NewJob::new("test", "{}")
+    };
+    let of_first = library.enqueue_job(&keyed(&first)).unwrap();
+    let of_second = library.enqueue_job(&keyed(&second)).unwrap();
+    assert!(of_first.created && of_second.created);
+    assert_eq!(of_second.job.parent, Some(second.id));
+    let again = library.enqueue_job(&keyed(&first)).unwrap();
+    assert_eq!((again.job.id, again.created), (of_first.job.id, false));
+
+    library.cancel_job(first.id).unwrap();
+    assert_eq!(state(&library, of_first.job.id), JobState::Cancelled);
+    assert_eq!(state(&library, of_second.job.id), JobState::Queued);
+}
+
+#[test]
 fn invalid_jobs_and_children_of_unknown_parents_are_refused() {
     let (_dir, library) = create();
     assert!(matches!(

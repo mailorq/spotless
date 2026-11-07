@@ -22,6 +22,7 @@ CREATE TABLE jobs (
 CREATE INDEX jobs_due ON jobs (next_run_at_ms) WHERE state = 'queued';
 CREATE INDEX jobs_parent ON jobs (parent_id, created_at_ms);
 CREATE INDEX jobs_roots ON jobs (created_at_ms) WHERE parent_id IS NULL;
--- An idempotency key is held only while its job is active; a finished job releases it.
-CREATE UNIQUE INDEX jobs_active_key ON jobs (idempotency_key)
+-- An idempotency key is held within one parent, and only while its job is active; a
+-- finished job releases it.
+CREATE UNIQUE INDEX jobs_active_key ON jobs (ifnull(parent_id, ''), idempotency_key)
     WHERE state IN ('queued', 'running', 'paused');
