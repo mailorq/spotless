@@ -698,7 +698,9 @@ fn a_parent_cycle_planted_in_the_database_ends_every_walk() {
         .unwrap();
     let library = Library::open(root_in(&dir)).unwrap();
     assert_eq!(library.pause_job(a.id).unwrap(), Vec::<JobId>::new());
-    assert_eq!(library.resume_job(b.id).unwrap(), 2);
+    // In a cycle each job is below a paused one.
+    assert_eq!(library.resume_job(b.id).unwrap(), 0);
+    assert_eq!(library.retry_job(b.id).unwrap(), 0);
     assert_eq!(library.cancel_job(b.id).unwrap(), Vec::<JobId>::new());
     assert_eq!(state(&library, a.id), JobState::Cancelled);
     assert_eq!(library.prune_jobs(Duration::ZERO).unwrap(), 0);
@@ -986,4 +988,16 @@ fn pruning_a_cancelled_job_does_not_free_the_key_of_its_unfinished_run() {
             .unwrap(),
         None
     );
+}
+
+#[test]
+fn resuming_a_child_of_a_paused_job_leaves_it_paused_with_its_parent() {
+    let (_dir, library) = create();
+    let parent = plain(&library);
+    let item = child(&library, &parent);
+    library.pause_job(parent.id).unwrap();
+    assert_eq!(library.resume_job(item.id).unwrap(), 0);
+    assert_eq!(state(&library, item.id), JobState::Paused);
+    assert_eq!(claim(&library), None);
+    assert_eq!(library.resume_job(parent.id).unwrap(), 2);
 }

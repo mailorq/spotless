@@ -442,9 +442,14 @@ pub(crate) fn pause(transaction: &Transaction<'_>, id: JobId) -> Result<Vec<JobI
     Ok(running)
 }
 
-/// Queues the paused jobs among the job and its descendants again. Returns how many.
+/// Queues the paused jobs among the job and its descendants again. Below a paused or
+/// cancelled job nothing is resumed: a job runs again with its parent. Returns how many.
 pub(crate) fn resume(transaction: &Transaction<'_>, id: JobId) -> Result<usize> {
     ensure_job(transaction, id)?;
+    let (cancelled_above, paused_above) = stopped_ancestors(transaction, id)?;
+    if cancelled_above || paused_above {
+        return Ok(0);
+    }
     Ok(transaction.execute(
         &format!(
             "{SUBTREE} UPDATE jobs SET state = 'queued', {RESTAMP} \
