@@ -80,6 +80,8 @@ pub fn user_agent() -> String {
 
 #[derive(Clone, Debug)]
 pub struct Response {
+    /// Where the answer came from, after redirects.
+    pub url: Url,
     pub status: StatusCode,
     pub headers: HeaderMap,
     pub body: Vec<u8>,
@@ -90,9 +92,9 @@ pub struct Response {
 enum Links {
     /// https links to the listed hosts, as `check_url` accepts them.
     Hosts(Vec<String>),
-    /// Links to one local test server.
+    /// Links to local test servers, each origin with limits of its own host.
     #[cfg(test)]
-    Origin(Url),
+    Origins(Vec<Url>),
 }
 
 /// An HTTP client for untrusted sites: https to listed hosts only, public addresses only,
@@ -151,11 +153,21 @@ impl HttpClient {
     /// of `new` would refuse it.
     #[cfg(test)]
     pub(crate) fn for_local_server(config: ClientConfig, origin: Url) -> Self {
-        let host = origin.host_str().unwrap_or_default().to_owned();
+        Self::for_local_servers(config, vec![origin])
+    }
+
+    /// A test client for several plain http origins; their hosts must differ, as `localhost`
+    /// and `127.0.0.1` do for one server.
+    #[cfg(test)]
+    pub(crate) fn for_local_servers(config: ClientConfig, origins: Vec<Url>) -> Self {
+        let hosts: Vec<String> = origins
+            .iter()
+            .map(|origin| origin.host_str().unwrap_or_default().to_owned())
+            .collect();
         Self {
             inner: builder(&config).build().unwrap(),
-            gates: config.gates(&[host]),
-            links: Links::Origin(origin),
+            gates: config.gates(&hosts),
+            links: Links::Origins(origins),
             max_body: config.max_body,
             timeout: config.timeout,
             retry: config.retry,
@@ -180,7 +192,9 @@ impl HttpClient {
                 Ok(response) if matches!(response.status.as_u16(), 429 | 503) => {
                     let wait = retry_after(&response.headers, SystemTime::now());
                     let delay = wait.unwrap_or_else(|| backoff(&self.retry, attempt));
-                    gate.pause(delay);
+                    // The host that answered asked for the wait, which after a redirect is
+                    // not the host of the link.
+                    self.gate(&response.url).unwrap_or(gate).pause(delay);
                     if wait.is_some_and(|wait| wait > self.retry.max_wait) {
                         return Err(NetError::RateLimited { retry_after: wait });
                     }
@@ -239,10 +253,20 @@ impl HttpClient {
             .unwrap_or_else(|| now + Duration::from_secs(365 * 24 * 60 * 60));
         let mut url = self.check(link)?;
         for hop in 0..=MAX_REDIRECTS {
-            // A redirect is one more request, to the host it leads to.
+            // A redirect is one more request, to the host it leads to: it waits for a pause
+            // of that host and takes one of its tokens.
             if hop > 0
                 && let Some(gate) = self.gate(&url)
             {
+                if let Some(left) = gate.pause_left() {
+                    let time_left = deadline.saturating_duration_since(tokio::time::Instant::now());
+                    if left > self.retry.max_wait || left >= time_left {
+                        return Err(NetError::RateLimited {
+                            retry_after: Some(left),
+                        });
+                    }
+                    tokio::time::sleep(left).await;
+                }
                 tokio::time::timeout_at(deadline, gate.rate.until_ready())
                     .await
                     .map_err(|_| NetError::TimedOut)?;
@@ -287,9 +311,9 @@ impl HttpClient {
                 Ok(check_url(link, &hosts)?)
             }
             #[cfg(test)]
-            Links::Origin(origin) => {
+            Links::Origins(origins) => {
                 let url = Url::parse(link).map_err(|_| UrlError::Invalid)?;
-                if url.origin() == origin.origin() {
+                if origins.iter().any(|origin| origin.origin() == url.origin()) {
                     Ok(url)
                 } else {
                     Err(UrlError::HostNotAllowed.into())
@@ -305,6 +329,7 @@ impl HttpClient {
         {
             return Err(NetError::TooLarge);
         }
+        let url = response.url().clone();
         let status = response.status();
         let headers = response.headers().clone();
         let mut body = Vec::new();
@@ -316,6 +341,7 @@ impl HttpClient {
             append_within(&mut body, &chunk, self.max_body)?;
         }
         Ok(Response {
+            url,
             status,
             headers,
             body,
@@ -665,6 +691,85 @@ mod tests {
             matches!(result, Err(NetError::PrivateAddress)),
             "{result:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn a_redirect_is_not_sent_to_a_host_that_asked_to_wait() {
+        let server = MockServer::start().await;
+        Mock::given(path("/slow"))
+            .respond_with(
+                ResponseTemplate::new(302)
+                    .insert_header("location", "/target")
+                    .set_delay(Duration::from_millis(500)),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(path("/closed"))
+            .respond_with(ResponseTemplate::new(429).insert_header("retry-after", "3600"))
+            .mount(&server)
+            .await;
+        Mock::given(path("/target"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&server)
+            .await;
+        let client = local(&server, |config| config.limits.concurrent = 2).await;
+        let closed = async {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            client.get(&format!("{}/closed", server.uri())).await
+        };
+        let slow = format!("{}/slow", server.uri());
+        let (redirected, closed) = tokio::join!(client.get(&slow), closed);
+        assert!(
+            matches!(closed, Err(NetError::RateLimited { .. })),
+            "{closed:?}"
+        );
+        assert!(
+            matches!(redirected, Err(NetError::RateLimited { .. })),
+            "{redirected:?}"
+        );
+        assert_eq!(hits(&server).await, 2, "the redirect target was asked");
+    }
+
+    #[tokio::test]
+    async fn a_wait_is_kept_by_the_host_that_asked_for_it() {
+        let server = MockServer::start().await;
+        let port = server.address().port();
+        Mock::given(path("/hop"))
+            .respond_with(
+                ResponseTemplate::new(302)
+                    .insert_header("location", format!("http://localhost:{port}/busy")),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(path("/busy"))
+            .respond_with(ResponseTemplate::new(429).insert_header("retry-after", "3600"))
+            .mount(&server)
+            .await;
+        Mock::given(path("/ok"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&server)
+            .await;
+        let mut config = ClientConfig::new(&[]);
+        config.limits.per_minute = std::num::NonZeroU32::new(60_000).unwrap();
+        let client = HttpClient::for_local_servers(
+            config,
+            vec![
+                Url::parse(&format!("http://127.0.0.1:{port}")).unwrap(),
+                Url::parse(&format!("http://localhost:{port}")).unwrap(),
+            ],
+        );
+        let hop = client.get(&format!("http://127.0.0.1:{port}/hop")).await;
+        assert!(matches!(hop, Err(NetError::RateLimited { .. })), "{hop:?}");
+        let other = client.get(&format!("http://localhost:{port}/ok")).await;
+        assert!(
+            matches!(other, Err(NetError::RateLimited { .. })),
+            "{other:?}"
+        );
+        assert_eq!(hits(&server).await, 2);
+        client
+            .get(&format!("http://127.0.0.1:{port}/ok"))
+            .await
+            .unwrap();
     }
 
     async fn hits(server: &MockServer) -> usize {
