@@ -104,14 +104,22 @@ pub(crate) fn backoff(policy: &RetryPolicy, attempt: u32) -> Duration {
     jittered_backoff(policy.base_delay, policy.max_delay, attempt)
 }
 
-/// The wait a `Retry-After` header asks for, in seconds or as an HTTP date.
+/// The longest wait read from `Retry-After`. A longer one is taken as this, so callers can
+/// add it to a clock reading without overflow.
+pub(crate) const LONGEST_RETRY_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// The wait a `Retry-After` header asks for, in seconds or as an HTTP date. A malformed
+/// value is ignored, as if the header were absent.
 pub(crate) fn retry_after(headers: &HeaderMap, now: SystemTime) -> Option<Duration> {
     let value = headers.get(RETRY_AFTER)?.to_str().ok()?.trim();
-    if let Ok(seconds) = value.parse::<u64>() {
-        return Some(Duration::from_secs(seconds));
-    }
-    let at = httpdate::parse_http_date(value).ok()?;
-    Some(at.duration_since(now).unwrap_or(Duration::ZERO))
+    let wait = if !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()) {
+        // A number of seconds beyond `u64` is still valid and asks for a very long wait.
+        Duration::from_secs(value.parse().unwrap_or(u64::MAX))
+    } else {
+        let at = httpdate::parse_http_date(value).ok()?;
+        at.duration_since(now).unwrap_or(Duration::ZERO)
+    };
+    Some(wait.min(LONGEST_RETRY_AFTER))
 }
 
 #[cfg(test)]
@@ -143,5 +151,24 @@ mod tests {
         );
         assert_eq!(retry_after(&headers("soon"), now), None);
         assert_eq!(retry_after(&HeaderMap::new(), now), None);
+    }
+
+    #[test]
+    fn a_retry_after_beyond_any_clock_is_a_long_wait_and_a_malformed_one_none() {
+        let now = SystemTime::UNIX_EPOCH;
+        for long in ["99999999999999999999", "18446744073709551615", "86401"] {
+            assert_eq!(
+                retry_after(&headers(long), now),
+                Some(LONGEST_RETRY_AFTER),
+                "{long}"
+            );
+        }
+        assert_eq!(
+            retry_after(&headers("Fri, 31 Dec 9999 23:59:59 GMT"), now),
+            Some(LONGEST_RETRY_AFTER)
+        );
+        for malformed in ["1.5", "-1", "120, 60", "+5", ""] {
+            assert_eq!(retry_after(&headers(malformed), now), None, "{malformed}");
+        }
     }
 }
