@@ -219,9 +219,19 @@ jobs:
           RELEASE_ID: ${{ needs.release.outputs.release_id }}
         run: |
           set -euo pipefail
-          (cd assets && sha256sum -- * > ../SHA256SUMS.txt)
-          mv SHA256SUMS.txt assets/
-          for file in assets/*; do
+          # The artifacts keep their build directories, so the packages are gathered from
+          # every directory into one flat set. A repeated file name is refused, not overwritten.
+          mkdir -p flat
+          find assets -type f -print0 | while IFS= read -r -d '' file; do
+            name="$(basename -- "$file")"
+            if [ -e "flat/$name" ]; then
+              echo "duplicate package name: $name" >&2
+              exit 1
+            fi
+            mv -- "$file" "flat/$name"
+          done
+          (cd flat && sha256sum -- * > SHA256SUMS.txt)
+          for file in flat/*; do
             name="$(basename -- "$file")"
             encoded="$(jq -rn --arg name "$name" '$name | @uri')"
             gh api --method POST \
