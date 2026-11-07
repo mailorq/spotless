@@ -216,6 +216,31 @@ pub(crate) fn claim(
     exclude: &[JobId],
 ) -> Result<Option<Job>> {
     let now = db::now_ms();
+    let mut best = best_due(transaction, kinds, exclude, now)?;
+    if best.is_none() && follow_clock_back(transaction, now)? {
+        best = best_due(transaction, kinds, exclude, now)?;
+    }
+    let Some(id) = best else {
+        return Ok(None);
+    };
+    Ok(Some(transaction.query_row(
+        &format!(
+            "UPDATE jobs SET state = 'running', attempts = min(attempts + 1, max_attempts), \
+             lease = (lease + 1) % 9007199254740992, updated_at_ms = ?2 WHERE id = ?1 \
+             RETURNING {COLUMNS}"
+        ),
+        params![id, now],
+        job_from_row,
+    )?))
+}
+
+/// The identifier of the job a claim at `now` takes.
+fn best_due(
+    transaction: &Transaction<'_>,
+    kinds: &[&str],
+    exclude: &[JobId],
+    now: i64,
+) -> Result<Option<String>> {
     let mut candidates = transaction.prepare_cached(&runnable_of_kind(
         "next_run_at_ms, created_at_ms, id",
         true,
@@ -235,22 +260,7 @@ pub(crate) fn claim(
             best = Some(candidate);
         }
     }
-    let Some((_, _, id)) = best else {
-        return if follow_clock_back(transaction, now)? {
-            claim(transaction, kinds, exclude)
-        } else {
-            Ok(None)
-        };
-    };
-    Ok(Some(transaction.query_row(
-        &format!(
-            "UPDATE jobs SET state = 'running', attempts = min(attempts + 1, max_attempts), \
-             lease = (lease + 1) % 9007199254740992, updated_at_ms = ?2 WHERE id = ?1 \
-             RETURNING {COLUMNS}"
-        ),
-        params![id, now],
-        job_from_row,
-    )?))
+    Ok(best.map(|(_, _, id)| id))
 }
 
 /// Waiting jobs changed later than `now` were scheduled under a clock that has since gone
