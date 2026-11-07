@@ -82,6 +82,20 @@ enum Links {
 /// An HTTP client for untrusted sites: https to listed hosts only, public addresses only,
 /// no proxy, no automatic redirects, no decompression, a time limit for each request and a
 /// size limit for each answer.
+///
+/// `get` is the only way to send a request, so every request passes the limits of its host:
+///
+/// ```no_run
+/// # async fn load(client: &spotless_net::HttpClient) {
+/// let _ = client.get("https://musicbrainz.org/").await;
+/// # }
+/// ```
+///
+/// ```compile_fail
+/// # async fn load(client: &spotless_net::HttpClient) {
+/// let _ = client.fetch("https://musicbrainz.org/").await;
+/// # }
+/// ```
 #[derive(Debug)]
 pub struct HttpClient {
     inner: reqwest::Client,
@@ -172,8 +186,9 @@ impl HttpClient {
     }
 
     /// Fetches `link` once and follows redirects, each checked like the link itself. The
-    /// answer comes back whatever its status; only its size and time are limited here.
-    pub async fn fetch(&self, link: &str) -> Result<Response, NetError> {
+    /// answer comes back whatever its status; only its size and time are limited here, so
+    /// this stays private to `get`.
+    async fn fetch(&self, link: &str) -> Result<Response, NetError> {
         let mut url = self.check(link)?;
         for _ in 0..=MAX_REDIRECTS {
             let response = self
