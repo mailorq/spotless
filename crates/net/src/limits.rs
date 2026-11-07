@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-use std::hash::{BuildHasher, RandomState};
 use std::num::NonZeroU32;
 use std::time::{Duration, SystemTime};
 
 use governor::{DefaultDirectRateLimiter, Quota, RateLimiter};
 use reqwest::header::{HeaderMap, RETRY_AFTER};
+use spotless_core::jittered_backoff;
 use tokio::sync::Semaphore;
 
 /// How hard one host is asked. A semaphore bounds how many requests run at once and a token
@@ -68,20 +68,9 @@ impl Gate {
     }
 }
 
-/// Exponential backoff with full jitter: a random delay up to `base * 2^attempt`, at most
-/// `max_delay`, so clients that failed together do not come back together.
+/// Exponential backoff with full jitter, within the bounds of `policy`.
 pub(crate) fn backoff(policy: &RetryPolicy, attempt: u32) -> Duration {
-    let ceiling = policy
-        .base_delay
-        .saturating_mul(2u32.saturating_pow(attempt))
-        .min(policy.max_delay);
-    ceiling.mul_f64(random_fraction())
-}
-
-/// A fraction in [0, 1). Each `RandomState` is keyed anew, which is enough for jitter.
-fn random_fraction() -> f64 {
-    let bits = RandomState::new().hash_one(0u8) >> 11;
-    bits as f64 / (1u64 << 53) as f64
+    jittered_backoff(policy.base_delay, policy.max_delay, attempt)
 }
 
 /// The wait a `Retry-After` header asks for, in seconds or as an HTTP date.
@@ -123,25 +112,5 @@ mod tests {
         );
         assert_eq!(retry_after(&headers("soon"), now), None);
         assert_eq!(retry_after(&HeaderMap::new(), now), None);
-    }
-
-    #[test]
-    fn backoff_grows_up_to_its_limit_and_varies() {
-        let policy = RetryPolicy {
-            attempts: 10,
-            base_delay: Duration::from_millis(100),
-            max_delay: Duration::from_secs(2),
-            max_wait: Duration::ZERO,
-        };
-        for attempt in 0..10 {
-            let ceiling = (Duration::from_millis(100) * 2u32.pow(attempt)).min(policy.max_delay);
-            for _ in 0..50 {
-                assert!(backoff(&policy, attempt) <= ceiling);
-            }
-        }
-        let delays: std::collections::HashSet<Duration> =
-            (0..50).map(|_| backoff(&policy, 5)).collect();
-        assert!(delays.len() > 10, "the delays do not vary");
-        assert!(backoff(&policy, u32::MAX) <= policy.max_delay);
     }
 }

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+mod backoff;
 mod cancel;
 mod check;
 mod error;
@@ -8,6 +9,7 @@ mod model;
 mod player;
 mod url_policy;
 
+pub use backoff::jittered_backoff;
 pub use cancel::Cancel;
 pub use check::{AudioCheck, AudioCheckError, DecodedAudio};
 pub use error::DomainError;
