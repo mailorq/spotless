@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-use std::io;
+use std::fmt;
 use std::net::SocketAddr;
 
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
@@ -19,13 +19,26 @@ impl Resolve for PublicResolver {
             let found = tokio::net::lookup_host((host.as_str(), 0)).await?;
             let public = public_only(found);
             if public.is_empty() {
-                return Err(io::Error::other("the name has no public address").into());
+                return Err(Box::new(NoPublicAddress) as _);
             }
             let addrs: Addrs = Box::new(public.into_iter());
             Ok(addrs)
         })
     }
 }
+
+/// A name resolved, but only to addresses that are not public. Told apart from other
+/// connection failures because trying again cannot help.
+#[derive(Debug)]
+pub(crate) struct NoPublicAddress;
+
+impl fmt::Display for NoPublicAddress {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("the name has no public address")
+    }
+}
+
+impl std::error::Error for NoPublicAddress {}
 
 pub(crate) fn public_only(addresses: impl IntoIterator<Item = SocketAddr>) -> Vec<SocketAddr> {
     addresses
@@ -46,7 +59,7 @@ mod tests {
             .resolve(Name::from_str("localhost").unwrap())
             .await;
         let error = resolved.err().expect("localhost has no public address");
-        assert!(error.to_string().contains("no public address"), "{error}");
+        assert!(error.is::<NoPublicAddress>(), "{error}");
     }
 
     #[test]

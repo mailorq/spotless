@@ -425,11 +425,21 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_listed_host_that_resolves_to_a_private_address_is_not_reached() {
+    async fn a_listed_host_that_resolves_to_a_private_address_is_not_reached_nor_retried() {
         // localhost resolves without a network; the resolver drops the loopback address.
         let client = HttpClient::new(ClientConfig::new(&["localhost"])).unwrap();
-        let result = client.fetch("https://localhost/").await;
-        assert!(matches!(result, Err(NetError::Unreachable)), "{result:?}");
+        let started = std::time::Instant::now();
+        let result = client.get("https://localhost/").await;
+        assert!(
+            matches!(result, Err(NetError::PrivateAddress)),
+            "{result:?}"
+        );
+        // Retries would wait a random part of 1 s, 2 s and 4 s.
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "{:?}",
+            started.elapsed()
+        );
     }
 
     async fn hits(server: &MockServer) -> usize {

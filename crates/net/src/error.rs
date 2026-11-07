@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+use std::error::Error;
 use std::time::Duration;
 
 use spotless_core::UrlError;
+
+use crate::resolve::NoPublicAddress;
 
 #[derive(Debug, thiserror::Error)]
 pub enum NetError {
@@ -19,7 +22,10 @@ pub enum NetError {
     /// The site asks to wait longer than a request may; the caller schedules a later attempt.
     #[error("the site limits requests")]
     RateLimited { retry_after: Option<Duration> },
-    /// No public address, a refused or reset connection, or a failed TLS handshake.
+    /// The name of the site resolves only to addresses outside the public internet.
+    #[error("the site resolves only to addresses that are not public")]
+    PrivateAddress,
+    /// A failed name lookup, a refused or reset connection, or a failed TLS handshake.
     #[error("the site could not be reached")]
     Unreachable,
     #[error("the network client could not be set up")]
@@ -29,9 +35,15 @@ pub enum NetError {
 impl NetError {
     pub(crate) fn from_reqwest(error: &reqwest::Error) -> Self {
         if error.is_timeout() {
-            Self::TimedOut
-        } else {
-            Self::Unreachable
+            return Self::TimedOut;
         }
+        let mut cause: Option<&(dyn Error + 'static)> = Some(error);
+        while let Some(current) = cause {
+            if current.is::<NoPublicAddress>() {
+                return Self::PrivateAddress;
+            }
+            cause = current.source();
+        }
+        Self::Unreachable
     }
 }
