@@ -16,7 +16,7 @@ const MAX_REDIRECTS: usize = 5;
 
 #[derive(Clone, Debug)]
 pub struct ClientConfig {
-    /// Host names the client may open, exact and lowercase.
+    /// ASCII host names the client may open, exact; case and a trailing dot do not matter.
     pub hosts: Vec<String>,
     pub user_agent: String,
     pub connect_timeout: Duration,
@@ -44,15 +44,30 @@ impl ClientConfig {
         }
     }
 
+    /// The listed hosts in the form `check_url` compares them.
+    fn listed_hosts(&self) -> Vec<String> {
+        self.hosts.iter().map(|host| host_key(host)).collect()
+    }
+
     fn gates(&self, hosts: &[String]) -> HashMap<String, Gate> {
+        let limits: HashMap<String, HostLimits> = self
+            .host_limits
+            .iter()
+            .map(|(host, limits)| (host_key(host), *limits))
+            .collect();
         hosts
             .iter()
             .map(|host| {
-                let limits = self.host_limits.get(host).copied().unwrap_or(self.limits);
+                let limits = limits.get(host).copied().unwrap_or(self.limits);
                 (host.clone(), Gate::new(limits))
             })
             .collect()
     }
+}
+
+/// A host name as `check_url` compares it: lowercase, without a trailing dot.
+fn host_key(host: &str) -> String {
+    host.trim_end_matches('.').to_ascii_lowercase()
 }
 
 /// The name and repository of the project; nothing about the user.
@@ -119,10 +134,11 @@ impl HttpClient {
             .dns_resolver(PublicResolver)
             .build()
             .map_err(|_| NetError::Setup)?;
+        let hosts = config.listed_hosts();
         Ok(Self {
             inner,
-            gates: config.gates(&config.hosts),
-            links: Links::Hosts(config.hosts),
+            gates: config.gates(&hosts),
+            links: Links::Hosts(hosts),
             max_body: config.max_body,
             retry: config.retry,
         })
@@ -151,7 +167,7 @@ impl HttpClient {
         // The host as `check_url` compared it: a trailing dot names the same host.
         let gate = url
             .host_str()
-            .and_then(|host| self.gates.get(host.trim_end_matches('.')))
+            .and_then(|host| self.gates.get(&host_key(host)))
             .ok_or(UrlError::HostNotAllowed)?;
         let mut last = NetError::Unreachable;
         for attempt in 0..self.retry.attempts.max(1) {
@@ -552,6 +568,25 @@ mod tests {
             "{open:?}"
         );
         assert_eq!(hits(&server).await, 1);
+    }
+
+    #[tokio::test]
+    async fn listed_hosts_and_their_limits_match_whatever_case_they_are_written_in() {
+        let mut config = ClientConfig::new(&["LocalHost."]);
+        config.host_limits.insert(
+            "LOCALHOST".to_owned(),
+            HostLimits {
+                concurrent: 7,
+                per_minute: std::num::NonZeroU32::new(60).unwrap(),
+            },
+        );
+        let client = HttpClient::new(config).unwrap();
+        assert_eq!(client.gates["localhost"].slots.available_permits(), 7);
+        let result = client.get("https://localhost/").await;
+        assert!(
+            matches!(result, Err(NetError::PrivateAddress)),
+            "{result:?}"
+        );
     }
 
     async fn hits(server: &MockServer) -> usize {
