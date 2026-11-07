@@ -185,13 +185,18 @@ pub(crate) fn enqueue(transaction: &Transaction<'_>, new: &NewJob) -> Result<Enq
 
 /// The query for the best job of one kind a runner may take, by the time it is due and then
 /// by age. `?1` is the kind; with `due`, `?2` is the time and the excluded jobs follow from
-/// `?3`, otherwise from `?2`.
+/// `?3`, otherwise from `?2`. A job that shares an idempotency key with an excluded job is
+/// excluded too: the run of the excluded job may still be winding down after it was
+/// cancelled, and both would work on the same thing at once.
 fn runnable_of_kind(columns: &str, due: bool, excluded: usize) -> String {
     let list = placeholders(if due { 3 } else { 2 }, excluded);
     let due = if due { "AND next_run_at_ms <= ?2" } else { "" };
     format!(
         "SELECT {columns} FROM jobs WHERE state = 'queued' AND kind = ?1 {due} \
-         AND id NOT IN ({list}) ORDER BY next_run_at_ms, created_at_ms, id LIMIT 1"
+         AND id NOT IN ({list}) AND (idempotency_key IS NULL OR idempotency_key NOT IN \
+         (SELECT idempotency_key FROM jobs WHERE id IN ({list}) \
+         AND idempotency_key IS NOT NULL)) \
+         ORDER BY next_run_at_ms, created_at_ms, id LIMIT 1"
     )
 }
 

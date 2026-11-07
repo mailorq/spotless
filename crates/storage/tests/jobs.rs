@@ -807,3 +807,25 @@ fn a_tree_cannot_grow_deeper_than_the_limit_and_one_at_the_limit_is_pruned() {
     assert_eq!(library.prune_jobs(Duration::ZERO).unwrap(), 1);
     assert_eq!(library.job(deepest.id).unwrap(), None);
 }
+
+#[test]
+fn a_job_waits_while_a_run_with_its_key_may_still_be_winding_down() {
+    let (_dir, library) = create();
+    let keyed = || NewJob {
+        idempotency_key: Some("source:1".to_owned()),
+        ..NewJob::new("test", "{}")
+    };
+    let first = add(&library, keyed());
+    claim(&library).unwrap();
+    library.cancel_job(first.id).unwrap();
+    let second = library.enqueue_job(&keyed()).unwrap();
+    assert!(second.created);
+    assert_eq!(library.claim_job(KINDS, &[first.id]).unwrap(), None);
+    assert_eq!(library.next_job_due(KINDS, &[first.id]).unwrap(), None);
+    let unkeyed = plain(&library);
+    assert_eq!(
+        library.claim_job(KINDS, &[first.id]).unwrap().unwrap().id,
+        unkeyed.id
+    );
+    assert_eq!(claim(&library).unwrap().id, second.job.id);
+}

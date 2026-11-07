@@ -355,6 +355,41 @@ fn a_paused_run_is_not_counted_and_never_overlaps_its_resumed_run() {
 }
 
 #[test]
+fn a_job_with_the_key_of_a_cancelled_run_waits_until_that_run_returned() {
+    let (_dir, library) = create();
+    let keyed = || NewJob {
+        idempotency_key: Some("source:1".to_owned()),
+        ..NewJob::new("test", "{}")
+    };
+    let first = library.enqueue_job(&keyed()).unwrap().job.id;
+    let overlapping = Arc::new(AtomicUsize::new(0));
+    let most = Arc::new(AtomicUsize::new(0));
+    let (active, peak) = (Arc::clone(&overlapping), Arc::clone(&most));
+    let runner = Runner::start(
+        Arc::clone(&library),
+        vec![task("test", move |context| {
+            let now = active.fetch_add(1, Ordering::SeqCst) + 1;
+            peak.fetch_max(now, Ordering::SeqCst);
+            if context.job().id == first {
+                until_cancelled(context);
+                thread::sleep(Duration::from_millis(200));
+            }
+            active.fetch_sub(1, Ordering::SeqCst);
+            JobOutcome::Done
+        })],
+        2,
+    )
+    .unwrap();
+    assert!(settled(&library, first, JobState::Running));
+    runner.cancel(first).unwrap();
+    let second = runner.enqueue(&keyed()).unwrap();
+    assert!(second.created);
+    assert!(settled(&library, second.job.id, JobState::Done));
+    assert_eq!(most.load(Ordering::SeqCst), 1);
+    assert!(runner.shutdown(Duration::from_secs(5)));
+}
+
+#[test]
 fn a_job_cut_short_by_a_crash_runs_after_the_library_is_opened_again() {
     let dir = tempfile::tempdir().unwrap();
     let library = Library::create(root_in(&dir)).unwrap();
