@@ -482,6 +482,81 @@ fn retrying_requeues_failed_jobs_unless_another_holds_their_key() {
     assert_eq!(state(&library, broken.id), JobState::Queued);
 }
 
+/// Adds a child of `kind` to `parent` and runs it to a failure.
+fn failed_child(library: &Library, parent: &Job, kind: &str, key: Option<&str>) -> Job {
+    let job = add(
+        library,
+        NewJob {
+            parent: Some(parent.id),
+            idempotency_key: key.map(str::to_owned),
+            ..NewJob::new(kind, "{}")
+        },
+    );
+    let claimed = library.claim_job(&[kind], &[]).unwrap().unwrap();
+    assert_eq!(claimed.id, job.id);
+    assert!(
+        library
+            .finish_job(job.id, claimed.lease, &failed())
+            .unwrap()
+    );
+    job
+}
+
+#[test]
+fn retrying_a_tree_requeues_one_of_the_failed_jobs_that_share_a_key() {
+    let (_dir, library) = create();
+    let parent = plain(&library);
+    let older = failed_child(&library, &parent, "item", Some("track:1"));
+    let newer = failed_child(&library, &parent, "item", Some("track:1"));
+    let unkeyed = failed_child(&library, &parent, "item", None);
+    assert_eq!(library.retry_job(parent.id).unwrap(), 2);
+    assert_eq!(state(&library, older.id), JobState::Failed);
+    assert_eq!(state(&library, newer.id), JobState::Queued);
+    assert_eq!(state(&library, unkeyed.id), JobState::Queued);
+}
+
+#[test]
+fn retrying_brings_back_no_work_under_a_cancelled_job_and_holds_it_under_a_paused_one() {
+    let (_dir, library) = create();
+    let cancelled = plain(&library);
+    let under_cancelled = failed_child(&library, &cancelled, "item", None);
+    library.cancel_job(cancelled.id).unwrap();
+    assert_eq!(library.retry_job(cancelled.id).unwrap(), 0);
+    assert_eq!(library.retry_job(under_cancelled.id).unwrap(), 0);
+    assert_eq!(state(&library, under_cancelled.id), JobState::Failed);
+
+    let paused = plain(&library);
+    let of_kind = |parent: &Job, kind: &str| {
+        add(
+            &library,
+            NewJob {
+                parent: Some(parent.id),
+                ..NewJob::new(kind, "{}")
+            },
+        )
+    };
+    let middle = of_kind(&paused, "item");
+    let under_paused = of_kind(&middle, "leaf");
+    for kind in ["item", "leaf"] {
+        let claimed = library.claim_job(&[kind], &[]).unwrap().unwrap();
+        assert!(
+            library
+                .finish_job(claimed.id, claimed.lease, &failed())
+                .unwrap()
+        );
+    }
+    library.pause_job(paused.id).unwrap();
+    assert_eq!(library.retry_job(under_paused.id).unwrap(), 1);
+    assert_eq!(state(&library, under_paused.id), JobState::Paused);
+    assert_eq!(library.retry_job(paused.id).unwrap(), 1);
+    assert_eq!(state(&library, middle.id), JobState::Paused);
+    assert_eq!(
+        library.claim_job(&["test", "item", "leaf"], &[]).unwrap(),
+        None
+    );
+    assert_eq!(library.resume_job(paused.id).unwrap(), 3);
+}
+
 #[test]
 fn reopening_requeues_interrupted_runs_apart_and_fails_exhausted_ones() {
     let dir = tempfile::tempdir().unwrap();

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params, params_from_iter};
@@ -358,22 +359,144 @@ pub(crate) fn resume(transaction: &Transaction<'_>, id: JobId) -> Result<usize> 
 }
 
 /// Queues the failed jobs among the job and its descendants again with fresh attempts.
-/// A job whose idempotency key another active job of its parent holds stays failed. Returns how many
-/// were queued.
+/// Nothing below a cancelled job runs again, and a job below a paused one comes back
+/// paused. Of failed jobs that share a parent and an idempotency key only the newest comes
+/// back, and none while an active job of that parent holds the key. Returns how many
+/// jobs came back.
 pub(crate) fn retry(transaction: &Transaction<'_>, id: JobId) -> Result<usize> {
     ensure_job(transaction, id)?;
-    Ok(transaction.execute(
-        &format!(
-            "{SUBTREE} UPDATE jobs SET state = 'queued', attempts = 0, error_code = NULL, \
-             next_run_at_ms = ?2, updated_at_ms = ?2 \
-             WHERE id IN (SELECT id FROM tree) AND state = 'failed' \
-             AND (idempotency_key IS NULL OR NOT EXISTS (SELECT 1 FROM jobs AS other \
-                 WHERE other.idempotency_key = jobs.idempotency_key \
-                 AND other.parent_id IS jobs.parent_id \
-                 AND other.state IN ('queued', 'running', 'paused')))"
-        ),
-        params![id.to_string(), db::now_ms()],
-    )?)
+    let (cancelled_above, paused_above) = stopped_ancestors(transaction, id)?;
+    if cancelled_above {
+        return Ok(0);
+    }
+    let rows: Vec<(String, Option<String>, String, Option<String>)> = transaction
+        .prepare(&format!(
+            "{SUBTREE} SELECT id, parent_id, state, idempotency_key FROM jobs \
+             WHERE id IN (SELECT id FROM tree) ORDER BY created_at_ms, id"
+        ))?
+        .query_map([id.to_string()], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    let nodes: Vec<TreeNode> = rows
+        .into_iter()
+        .enumerate()
+        .map(|(age, (id, parent, state, key))| TreeNode {
+            age,
+            id,
+            parent,
+            state,
+            key,
+        })
+        .collect();
+    let mut children: HashMap<&str, Vec<&TreeNode>> = HashMap::new();
+    for node in &nodes {
+        if let Some(parent) = &node.parent {
+            children.entry(parent.as_str()).or_default().push(node);
+        }
+    }
+    // Walked from the job down; the visited set ends a cycle planted in the database.
+    let root = id.to_string();
+    let mut visited = HashSet::new();
+    let mut pending: Vec<(&TreeNode, bool)> = nodes
+        .iter()
+        .filter(|node| node.id == root)
+        .map(|node| (node, paused_above))
+        .collect();
+    let mut chosen: Vec<(&TreeNode, bool)> = Vec::new();
+    let mut newest_per_key: HashMap<(Option<&str>, &str), usize> = HashMap::new();
+    while let Some((node, paused)) = pending.pop() {
+        if !visited.insert(node.id.as_str()) {
+            continue;
+        }
+        if node.state == JobState::Failed.as_str() {
+            match &node.key {
+                None => chosen.push((node, paused)),
+                Some(key) => {
+                    let group = (node.parent.as_deref(), key.as_str());
+                    match newest_per_key.get(&group) {
+                        Some(&index) => {
+                            if node.age > chosen[index].0.age {
+                                chosen[index] = (node, paused);
+                            }
+                        }
+                        None => {
+                            newest_per_key.insert(group, chosen.len());
+                            chosen.push((node, paused));
+                        }
+                    }
+                }
+            }
+        }
+        if node.state == JobState::Cancelled.as_str() {
+            continue;
+        }
+        let paused = paused || node.state == JobState::Paused.as_str();
+        for child in children.get(node.id.as_str()).into_iter().flatten() {
+            pending.push((child, paused));
+        }
+    }
+    let now = db::now_ms();
+    let mut held = transaction.prepare(
+        "SELECT 1 FROM jobs WHERE idempotency_key = ?1 AND parent_id IS ?2 \
+         AND state IN ('queued', 'running', 'paused')",
+    )?;
+    let mut requeue = transaction.prepare(
+        "UPDATE jobs SET state = ?2, attempts = 0, error_code = NULL, next_run_at_ms = ?3, \
+         updated_at_ms = ?3 WHERE id = ?1 AND state = 'failed'",
+    )?;
+    let mut retried = 0;
+    for (node, paused) in chosen {
+        if let Some(key) = &node.key
+            && held
+                .query_row(params![key, node.parent], |_| Ok(()))
+                .optional()?
+                .is_some()
+        {
+            continue;
+        }
+        let state = if paused {
+            JobState::Paused
+        } else {
+            JobState::Queued
+        };
+        retried += requeue.execute(params![node.id, state.as_str(), now])?;
+    }
+    Ok(retried)
+}
+
+struct TreeNode {
+    /// The place of the job in the order the tree was created.
+    age: usize,
+    id: String,
+    parent: Option<String>,
+    state: String,
+    key: Option<String>,
+}
+
+/// Whether a job above `id` is cancelled, and whether one is paused.
+fn stopped_ancestors(connection: &Connection, id: JobId) -> Result<(bool, bool)> {
+    let mut statement = connection.prepare_cached("SELECT parent_id FROM jobs WHERE id = ?1")?;
+    let mut state_of = connection.prepare_cached("SELECT state FROM jobs WHERE id = ?1")?;
+    let mut seen = HashSet::new();
+    let (mut cancelled, mut paused) = (false, false);
+    let mut current = id.to_string();
+    loop {
+        let parent: Option<String> = statement
+            .query_row([&current], |row| row.get(0))
+            .optional()?
+            .flatten();
+        let Some(parent) = parent else {
+            return Ok((cancelled, paused));
+        };
+        if !seen.insert(parent.clone()) {
+            return Ok((cancelled, paused));
+        }
+        let state: Option<String> = state_of.query_row([&parent], |row| row.get(0)).optional()?;
+        cancelled |= state.as_deref() == Some(JobState::Cancelled.as_str());
+        paused |= state.as_deref() == Some(JobState::Paused.as_str());
+        current = parent;
+    }
 }
 
 /// Returns the jobs left running by a process that ended without stopping them to the
