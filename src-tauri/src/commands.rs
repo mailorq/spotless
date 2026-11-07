@@ -48,7 +48,8 @@ impl AppState {
         }
     }
 
-    /// The last position the engine reported.
+    /// The last position the engine reported, for the system media overlay.
+    #[cfg(windows)]
     pub(crate) fn position(&self) -> Duration {
         let snapshot = self.snapshot.lock().unwrap_or_else(PoisonError::into_inner);
         Duration::from_millis(snapshot.position.map_or(0, |position| position.position_ms))

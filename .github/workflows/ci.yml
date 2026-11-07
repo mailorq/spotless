@@ -35,7 +35,29 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libasound2-dev ffmpeg
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libasound2-dev
+      # The ingest tests run the pipeline with ffmpeg, so they use the build the app ships
+      # (decision 0003): distribution packages are older and word their errors differently.
+      # BtbN keeps the last build of each month; the archive is checked against its digest.
+      - name: Install the pinned ffmpeg build
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          FFMPEG_URL: https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-10-31-12-59/ffmpeg-n9.0.2-39-g7adfbe40dc-linux64-lgpl-9.0.tar.xz
+          FFMPEG_SHA256: 6046d6731b26f58887e953561551d254a6eec9fbca4100dfeab56e19af8328d5
+        run: |
+          dir="$RUNNER_TEMP/ffmpeg"
+          mkdir -p "$dir"
+          curl --fail --location --silent --show-error --proto '=https' --tlsv1.2 \
+            --output "$dir.tar.xz" "$FFMPEG_URL"
+          echo "$FFMPEG_SHA256  $dir.tar.xz" | sha256sum --check --strict
+          tar -xJf "$dir.tar.xz" -C "$dir" --strip-components=1
+          version="$("$dir/bin/ffmpeg" -hide_banner -version)"
+          if grep -Eq -- '--enable-(gpl|nonfree)' <<<"$version"; then
+            echo "the ffmpeg build is not LGPL" >&2
+            exit 1
+          fi
+          echo "$dir/bin" >> "$GITHUB_PATH"
       - name: Install pinned Rust toolchain
         shell: bash
         run: |

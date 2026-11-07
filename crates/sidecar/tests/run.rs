@@ -324,7 +324,9 @@ fn a_binary_replaced_after_the_check_is_not_started() {
     assert!(
         matches!(
             result,
-            Err(RunError::Tool(ToolError::Changed(ToolKind::Ffmpeg)))
+            Err(RunError::Tool(spotless_sidecar::ToolError::Changed(
+                ToolKind::Ffmpeg
+            )))
         ),
         "{result:?}"
     );
