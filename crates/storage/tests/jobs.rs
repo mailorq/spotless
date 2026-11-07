@@ -861,3 +861,47 @@ fn jobs_scheduled_under_a_clock_that_went_back_keep_only_the_wait_they_asked_for
         "{left:?}"
     );
 }
+
+#[test]
+fn values_that_slip_past_length_and_pattern_checks_are_refused_too() {
+    let dir = tempfile::tempdir().unwrap();
+    drop(Library::create(root_in(&dir)).unwrap());
+    let raw = raw(&root_in(&dir));
+    let id = JobId::generate().to_string();
+    let insert = |id: &str, kind: &str, key: &str, code: &str| {
+        raw.execute(
+            &format!(
+                "INSERT INTO jobs (id, kind, payload, idempotency_key, state, attempts, \
+                 max_attempts, lease, next_run_at_ms, error_code, created_at_ms, updated_at_ms) \
+                 VALUES ({id}, {kind}, '{{}}', {key}, 'queued', 0, 3, 0, 0, {code}, 0, 0)"
+            ),
+            [],
+        )
+    };
+    let quoted = format!("'{id}'");
+    let attempts = [
+        (
+            "'0000000--0000-0000-0000-000000000000'",
+            "'test'",
+            "NULL",
+            "NULL",
+        ),
+        (&format!("'{}'", "-".repeat(36)), "'test'", "NULL", "NULL"),
+        (&format!("'{id}' || char(0)"), "'test'", "NULL", "NULL"),
+        (&quoted, "CAST(X'6100FF' AS TEXT)", "NULL", "NULL"),
+        (&quoted, "'test'", "NULL", "CAST(X'7800FF' AS TEXT)"),
+        (
+            &quoted,
+            "'test'",
+            "'k' || char(0) || printf('%.600c', 'x')",
+            "NULL",
+        ),
+    ];
+    for (index, (id, kind, key, code)) in attempts.into_iter().enumerate() {
+        assert!(
+            insert(id, kind, key, code).is_err(),
+            "row {index} was stored"
+        );
+    }
+    insert(&quoted, "'test'", "'k'", "NULL").unwrap();
+}

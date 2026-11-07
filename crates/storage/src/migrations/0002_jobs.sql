@@ -2,18 +2,28 @@
 -- Background work that survives a restart. A claim sets a job to `running` and raises
 -- `lease`; a result is recorded only for the lease the job was claimed with. Children of a
 -- job are cancelled, paused and resumed with it. The checks cover every value the library
--- reads back, so `quick_check` refuses a database with a job it could not read.
+-- reads back, so `quick_check` refuses a database with a job it could not read. `length`
+-- and `GLOB` stop at a NUL character while `octet_length` counts every byte, so a name is
+-- checked by both: equal counts mean ASCII text without NUL.
 CREATE TABLE jobs (
+    -- A UUID in lowercase hyphenated form.
     id TEXT PRIMARY KEY NOT NULL
-        CHECK (id GLOB '????????-????-????-????-????????????'
-            AND id NOT GLOB '*[^0-9a-f-]*'),
+        CHECK (length(id) = 36 AND octet_length(id) = 36
+            AND substr(id, 9, 1) = '-' AND substr(id, 14, 1) = '-'
+            AND substr(id, 19, 1) = '-' AND substr(id, 24, 1) = '-'
+            AND length(replace(id, '-', '')) = 32
+            AND replace(id, '-', '') NOT GLOB '*[^0-9a-f]*'),
     parent_id TEXT REFERENCES jobs (id) ON DELETE CASCADE
-        CHECK (parent_id GLOB '????????-????-????-????-????????????'
-            AND parent_id NOT GLOB '*[^0-9a-f-]*'),
+        CHECK (length(parent_id) = 36 AND octet_length(parent_id) = 36
+            AND substr(parent_id, 9, 1) = '-' AND substr(parent_id, 14, 1) = '-'
+            AND substr(parent_id, 19, 1) = '-' AND substr(parent_id, 24, 1) = '-'
+            AND length(replace(parent_id, '-', '')) = 32
+            AND replace(parent_id, '-', '') NOT GLOB '*[^0-9a-f]*'),
     kind TEXT NOT NULL
-        CHECK (length(kind) BETWEEN 1 AND 64 AND kind NOT GLOB '*[^a-z0-9_.:-]*'),
+        CHECK (length(kind) BETWEEN 1 AND 64 AND octet_length(kind) = length(kind)
+            AND kind NOT GLOB '*[^a-z0-9_.:-]*'),
     payload TEXT NOT NULL CHECK (octet_length(payload) <= 65536),
-    idempotency_key TEXT CHECK (length(idempotency_key) BETWEEN 1 AND 512),
+    idempotency_key TEXT CHECK (octet_length(idempotency_key) BETWEEN 1 AND 512),
     state TEXT NOT NULL
         CHECK (state IN ('queued', 'running', 'paused', 'failed', 'done', 'cancelled')),
     attempts INTEGER NOT NULL CHECK (attempts BETWEEN 0 AND max_attempts),
@@ -23,6 +33,7 @@ CREATE TABLE jobs (
     next_run_at_ms INTEGER NOT NULL CHECK (next_run_at_ms BETWEEN 0 AND 9007199254740991),
     error_code TEXT
         CHECK (length(error_code) BETWEEN 1 AND 64
+            AND octet_length(error_code) = length(error_code)
             AND error_code NOT GLOB '*[^a-z0-9_.:-]*'),
     created_at_ms INTEGER NOT NULL CHECK (created_at_ms BETWEEN 0 AND 9007199254740991),
     updated_at_ms INTEGER NOT NULL CHECK (updated_at_ms BETWEEN 0 AND 9007199254740991)
