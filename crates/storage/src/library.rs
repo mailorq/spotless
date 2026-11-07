@@ -4,15 +4,17 @@ use std::fs::{self, File};
 use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::sync::{PoisonError, RwLock};
+use std::time::Duration;
 
 use spotless_core::{
-    AlbumId, AlbumSummary, ArtistId, ArtistSummary, AudioContainer, ContentHash, DomainError,
-    NewTrack, Playlist, PlaylistId, PlaylistItem, PlaylistItemId, Track, TrackId,
-    normalize_playlist_name,
+    AlbumId, AlbumSummary, ArtistId, ArtistSummary, AudioContainer, ContentHash, DomainError, Job,
+    JobCounts, JobId, JobOutcome, NewJob, NewTrack, Playlist, PlaylistId, PlaylistItem,
+    PlaylistItemId, Track, TrackId, normalize_playlist_name,
 };
 
 use crate::db;
 use crate::error::{Result, StorageError, io_error};
+use crate::jobs::{self, Enqueued, RecoveredJobs};
 use crate::lock::LibraryLock;
 use crate::pool::{CommitOutcome, Existing, FileState, Pool, StagedFile};
 use crate::store::{self, PooledFile, Store};
@@ -50,6 +52,8 @@ pub struct OpenReport {
     pub discarded_staging_files: usize,
     /// Verified copies that could not be moved into place yet; they are retried on next open.
     pub kept_staging_files: usize,
+    /// Jobs left running by the previous process.
+    pub interrupted_jobs: RecoveredJobs,
 }
 
 /// Comparison of the database with the file pool. Building it never changes anything.
@@ -191,6 +195,7 @@ impl Library {
         };
         library.remove_stale_markers()?;
         library.recover_staging()?;
+        library.report.interrupted_jobs = library.store.write(jobs::recover)?;
         Ok(library)
     }
 
@@ -510,6 +515,88 @@ impl Library {
     ) -> Result<()> {
         self.store
             .write(|transaction| store::move_in_playlist(transaction, playlist, item, to))
+    }
+
+    /// Adds a job, or returns the active job that holds its idempotency key.
+    pub fn enqueue_job(&self, job: &NewJob) -> Result<Enqueued> {
+        self.store
+            .write(|transaction| jobs::enqueue(transaction, job))
+    }
+
+    /// Takes the job of one of `kinds` that has been due longest, other than those in
+    /// `exclude`, and sets it running.
+    pub fn claim_job(&self, kinds: &[&str], exclude: &[JobId]) -> Result<Option<Job>> {
+        self.store
+            .write(|transaction| jobs::claim(transaction, kinds, exclude))
+    }
+
+    /// How long until a job `claim_job` could take is due: zero when one is due now, `None`
+    /// when there is none.
+    pub fn next_job_due(&self, kinds: &[&str], exclude: &[JobId]) -> Result<Option<Duration>> {
+        self.store
+            .read(|connection| jobs::next_due(connection, kinds, exclude))
+    }
+
+    /// Records how the run with `lease` ended. Returns `false`, changing nothing, when the
+    /// job has left that run: it was cancelled, paused or claimed again.
+    pub fn finish_job(&self, id: JobId, lease: u64, outcome: &JobOutcome) -> Result<bool> {
+        self.store
+            .write(|transaction| jobs::finish(transaction, id, lease, outcome))
+    }
+
+    /// Returns the run with `lease` to the queue without counting it.
+    pub fn release_job(&self, id: JobId, lease: u64) -> Result<bool> {
+        self.store
+            .write(|transaction| jobs::release(transaction, id, lease))
+    }
+
+    /// Cancels the job and its active descendants; returns those that were running.
+    pub fn cancel_job(&self, id: JobId) -> Result<Vec<JobId>> {
+        self.store
+            .write(|transaction| jobs::cancel(transaction, id))
+    }
+
+    /// Pauses the job and its queued and running descendants; returns those that were
+    /// running.
+    pub fn pause_job(&self, id: JobId) -> Result<Vec<JobId>> {
+        self.store.write(|transaction| jobs::pause(transaction, id))
+    }
+
+    /// Queues the paused jobs among the job and its descendants again.
+    pub fn resume_job(&self, id: JobId) -> Result<usize> {
+        self.store
+            .write(|transaction| jobs::resume(transaction, id))
+    }
+
+    /// Queues the failed jobs among the job and its descendants again with fresh attempts.
+    pub fn retry_job(&self, id: JobId) -> Result<usize> {
+        self.store.write(|transaction| jobs::retry(transaction, id))
+    }
+
+    pub fn job(&self, id: JobId) -> Result<Option<Job>> {
+        self.store.read(|connection| jobs::get(connection, id))
+    }
+
+    /// Jobs without a parent, newest first, or the children of `parent` in the order they
+    /// were added.
+    pub fn jobs(&self, parent: Option<JobId>, limit: u32, offset: u32) -> Result<Vec<Job>> {
+        self.store
+            .read(|connection| jobs::list(connection, parent, limit, offset))
+    }
+
+    pub fn child_job_counts(&self, parent: JobId) -> Result<JobCounts> {
+        self.store
+            .read(|connection| jobs::child_counts(connection, parent))
+    }
+
+    /// Removes jobs that finished longer than `age` ago with all their descendants, unless
+    /// one of those is still active or changed within `age`. Returns how many jobs without a
+    /// parent were removed.
+    pub fn prune_jobs(&self, age: Duration) -> Result<usize> {
+        let age = i64::try_from(age.as_millis()).unwrap_or(i64::MAX);
+        let before = db::now_ms().saturating_sub(age);
+        self.store
+            .write(|transaction| jobs::prune(transaction, before))
     }
 
     pub fn gc_report(&self) -> Result<GcReport> {

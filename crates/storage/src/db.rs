@@ -9,7 +9,10 @@ use rusqlite::{Connection, MAIN_DB, OpenFlags, TransactionBehavior};
 
 use crate::error::{Result, StorageError, io_error};
 
-pub(crate) const MIGRATIONS: &[&str] = &[include_str!("migrations/0001_initial.sql")];
+pub(crate) const MIGRATIONS: &[&str] = &[
+    include_str!("migrations/0001_initial.sql"),
+    include_str!("migrations/0002_jobs.sql"),
+];
 
 /// Written to the database header (`PRAGMA application_id`) so a library database can be told
 /// apart from any other SQLite file with the same name.

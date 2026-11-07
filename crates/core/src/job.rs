@@ -142,6 +142,31 @@ impl NewJob {
     }
 }
 
+/// How many jobs are in each state.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct JobCounts {
+    pub queued: u32,
+    pub running: u32,
+    pub paused: u32,
+    pub failed: u32,
+    pub done: u32,
+    pub cancelled: u32,
+}
+
+impl JobCounts {
+    pub fn add(&mut self, state: JobState, count: u32) {
+        let slot = match state {
+            JobState::Queued => &mut self.queued,
+            JobState::Running => &mut self.running,
+            JobState::Paused => &mut self.paused,
+            JobState::Failed => &mut self.failed,
+            JobState::Done => &mut self.done,
+            JobState::Cancelled => &mut self.cancelled,
+        };
+        *slot = slot.saturating_add(count);
+    }
+}
+
 /// What a run of a job came to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum JobOutcome {

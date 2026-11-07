@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 mod db;
 mod error;
+mod jobs;
 mod library;
 mod lock;
 mod pool;
 mod store;
 
 pub use error::StorageError;
+pub use jobs::{Enqueued, RecoveredJobs};
 pub use library::{DeleteOutcome, GcOutcome, GcReport, ImportOutcome, Library, OpenReport};
