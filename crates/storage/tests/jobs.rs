@@ -706,7 +706,7 @@ fn a_library_from_before_jobs_is_migrated_after_a_backup() {
     raw(&root_in(&dir))
         .execute_batch(
             "DROP INDEX jobs_active_key; DROP INDEX jobs_roots; DROP INDEX jobs_parent; \
-             DROP INDEX jobs_queued_changed; DROP INDEX jobs_due; DROP TABLE jobs; \
+             DROP INDEX jobs_waiting_changed; DROP INDEX jobs_due; DROP TABLE jobs; \
              PRAGMA user_version = 1;",
         )
         .unwrap();
@@ -904,4 +904,42 @@ fn values_that_slip_past_length_and_pattern_checks_are_refused_too() {
         );
     }
     insert(&quoted, "'test'", "'k'", "NULL").unwrap();
+}
+
+#[test]
+fn paused_jobs_scheduled_under_a_clock_that_went_back_keep_only_their_wait_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let library = Library::create(root_in(&dir)).unwrap();
+    let paused = plain(&library);
+    let paused_later = plain(&library);
+    library.pause_job(paused.id).unwrap();
+    library.pause_job(paused_later.id).unwrap();
+    let queued_then_paused = plain(&library);
+    drop(library);
+    let day = 24 * i64::try_from(HOUR.as_millis()).unwrap();
+    let ahead = now_ms() + day;
+    let raw = raw(&root_in(&dir));
+    for job in [&paused, &paused_later, &queued_then_paused] {
+        raw.execute(
+            "UPDATE jobs SET updated_at_ms = ?2, next_run_at_ms = ?2 WHERE id = ?1",
+            rusqlite::params![job.id.to_string(), ahead],
+        )
+        .unwrap();
+    }
+    drop(raw);
+
+    let library = Library::open(root_in(&dir)).unwrap();
+    // Paused before any claim saw the clock, resumed at once.
+    library.resume_job(paused.id).unwrap();
+    // Paused while a claim found nothing else due.
+    library.pause_job(queued_then_paused.id).unwrap();
+    assert_eq!(claim(&library).unwrap().id, paused.id);
+    assert_eq!(claim(&library), None);
+    library.resume_job(paused_later.id).unwrap();
+    library.resume_job(queued_then_paused.id).unwrap();
+    let mut claimed = vec![claim(&library).unwrap().id, claim(&library).unwrap().id];
+    claimed.sort();
+    let mut expected = vec![paused_later.id, queued_then_paused.id];
+    expected.sort();
+    assert_eq!(claimed, expected);
 }

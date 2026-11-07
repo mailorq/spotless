@@ -253,17 +253,22 @@ pub(crate) fn claim(
     )?))
 }
 
-/// Queued jobs changed later than `now` were scheduled under a clock that has since gone
+/// Waiting jobs changed later than `now` were scheduled under a clock that has since gone
 /// back. Their times move back by as much, so each waits only what it asked for. Returns
 /// whether any job moved.
 fn follow_clock_back(transaction: &Transaction<'_>, now: i64) -> Result<bool> {
     let moved = transaction.execute(
         "UPDATE jobs SET next_run_at_ms = max(next_run_at_ms - (updated_at_ms - ?1), 0), \
-         updated_at_ms = ?1 WHERE state = 'queued' AND updated_at_ms > ?1",
+         updated_at_ms = ?1 WHERE state IN ('queued', 'paused') AND updated_at_ms > ?1",
         [now],
     )?;
     Ok(moved > 0)
 }
+
+/// Stamps a job with the time `?2` and moves its due time back by as much as the clock went
+/// back since its last change, as `follow_clock_back` does, so the stamp does not hide that.
+const RESTAMP: &str = "next_run_at_ms = max(next_run_at_ms - max(updated_at_ms - ?2, 0), 0), \
+                       updated_at_ms = ?2";
 
 /// How long until the next job a runner may take is due; zero when one is due now.
 pub(crate) fn next_due(
@@ -406,8 +411,7 @@ pub(crate) fn pause(transaction: &Transaction<'_>, id: JobId) -> Result<Vec<JobI
         &format!(
             "{SUBTREE} UPDATE jobs SET state = 'paused', \
              attempts = CASE WHEN state = 'running' THEN max(attempts - 1, 0) ELSE attempts END, \
-             updated_at_ms = ?2 \
-             WHERE id IN (SELECT id FROM tree) AND state IN ('queued', 'running')"
+             {RESTAMP} WHERE id IN (SELECT id FROM tree) AND state IN ('queued', 'running')"
         ),
         params![id.to_string(), db::now_ms()],
     )?;
@@ -419,7 +423,7 @@ pub(crate) fn resume(transaction: &Transaction<'_>, id: JobId) -> Result<usize> 
     ensure_job(transaction, id)?;
     Ok(transaction.execute(
         &format!(
-            "{SUBTREE} UPDATE jobs SET state = 'queued', updated_at_ms = ?2 \
+            "{SUBTREE} UPDATE jobs SET state = 'queued', {RESTAMP} \
              WHERE id IN (SELECT id FROM tree) AND state = 'paused'"
         ),
         params![id.to_string(), db::now_ms()],
