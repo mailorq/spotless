@@ -59,9 +59,15 @@ struct State {
     /// Raised by every change that can make a job claimable, so a worker that found
     /// nothing does not sleep through a change made after it looked.
     generation: u64,
-    /// The jobs this runner is running, with the flag that stops each run. A job stays here
-    /// until its run returned, so a job paused and resumed meanwhile is not run twice at once.
-    running: HashMap<JobId, Cancel>,
+    /// The jobs this runner is running. A job stays here until its run returned, so a job
+    /// paused and resumed meanwhile is not run twice at once, and a job with its key waits.
+    running: HashMap<JobId, Run>,
+}
+
+struct Run {
+    cancel: Cancel,
+    /// Kept here rather than read from the table, where a pruned job no longer is.
+    key: Option<String>,
 }
 
 struct Shared {
@@ -97,8 +103,8 @@ impl Shared {
     ) -> Result<(), StorageError> {
         let state = self.lock();
         for id in change(&self.library)? {
-            if let Some(cancel) = state.running.get(&id) {
-                cancel.cancel();
+            if let Some(run) = state.running.get(&id) {
+                run.cancel.cancel();
             }
         }
         Ok(())
@@ -207,8 +213,8 @@ impl Runner {
     fn stop(&self) {
         let mut state = self.shared.lock();
         state.stopping = true;
-        for cancel in state.running.values() {
-            cancel.cancel();
+        for run in state.running.values() {
+            run.cancel.cancel();
         }
         self.shared.wake(state);
     }
@@ -230,19 +236,29 @@ fn work(shared: &Shared) {
         }
         let generation = state.generation;
         let exclude: Vec<JobId> = state.running.keys().copied().collect();
+        let held: Vec<String> = state
+            .running
+            .values()
+            .filter_map(|run| run.key.clone())
+            .collect();
+        let keys: Vec<&str> = held.iter().map(String::as_str).collect();
         // Claimed under the state lock, so a cancellation finds the run listed.
-        let claimed = shared.library.claim_job(&kinds, &exclude);
+        let claimed = shared.library.claim_job(&kinds, &exclude, &keys);
         let wait = match claimed {
             Ok(Some(job)) => {
                 let cancel = Cancel::new();
-                state.running.insert(job.id, cancel.clone());
+                let listed = Run {
+                    cancel: cancel.clone(),
+                    key: job.idempotency_key.clone(),
+                };
+                state.running.insert(job.id, listed);
                 drop(state);
                 run(shared, &job, &cancel);
                 continue;
             }
             Ok(None) => {
                 drop(state);
-                match shared.library.next_job_due(&kinds, &exclude) {
+                match shared.library.next_job_due(&kinds, &exclude, &keys) {
                     Ok(Some(wait)) => wait.min(IDLE_WAIT),
                     Ok(None) => IDLE_WAIT,
                     Err(_) => ERROR_WAIT,

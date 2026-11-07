@@ -184,41 +184,48 @@ pub(crate) fn enqueue(transaction: &Transaction<'_>, new: &NewJob) -> Result<Enq
 }
 
 /// The query for the best job of one kind a runner may take, by the time it is due and then
-/// by age. `?1` is the kind; with `due`, `?2` is the time and the excluded jobs follow from
-/// `?3`, otherwise from `?2`. A job that shares an idempotency key with an excluded job is
-/// excluded too: the run of the excluded job may still be winding down after it was
-/// cancelled, and both would work on the same thing at once.
-fn runnable_of_kind(columns: &str, due: bool, excluded: usize) -> String {
-    let list = placeholders(if due { 3 } else { 2 }, excluded);
+/// by age. `?1` is the kind; with `due`, `?2` is the time. The excluded jobs follow, then the
+/// excluded idempotency keys.
+fn runnable_of_kind(columns: &str, due: bool, excluded: usize, keys: usize) -> String {
+    let first = if due { 3 } else { 2 };
+    let jobs = placeholders(first, excluded);
+    let keys = placeholders(first + excluded, keys);
     let due = if due { "AND next_run_at_ms <= ?2" } else { "" };
     format!(
         "SELECT {columns} FROM jobs WHERE state = 'queued' AND kind = ?1 {due} \
-         AND id NOT IN ({list}) AND (idempotency_key IS NULL OR idempotency_key NOT IN \
-         (SELECT idempotency_key FROM jobs WHERE id IN ({list}) \
-         AND idempotency_key IS NOT NULL)) \
+         AND id NOT IN ({jobs}) \
+         AND (idempotency_key IS NULL OR idempotency_key NOT IN ({keys})) \
          ORDER BY next_run_at_ms, created_at_ms, id LIMIT 1"
     )
 }
 
-fn runnable_parameters(kind: &str, now: Option<i64>, exclude: &[JobId]) -> Vec<Value> {
+fn runnable_parameters(
+    kind: &str,
+    now: Option<i64>,
+    exclude: &[JobId],
+    keys: &[&str],
+) -> Vec<Value> {
     let mut parameters = vec![Value::Text(kind.to_owned())];
     parameters.extend(now.map(Value::Integer));
     parameters.extend(exclude.iter().map(|id| Value::Text(id.to_string())));
+    parameters.extend(keys.iter().map(|key| Value::Text((*key).to_owned())));
     parameters
 }
 
 /// Takes the job of one of `kinds` that has been due longest, other than those in
-/// `exclude`, sets it running and raises its attempts and lease. Each kind is looked up
-/// on its own, so jobs of other kinds cost nothing.
+/// `exclude` and those whose idempotency key is in `keys`, sets it running and raises its
+/// attempts and lease. Each kind is looked up on its own, so jobs of other kinds cost
+/// nothing.
 pub(crate) fn claim(
     transaction: &Transaction<'_>,
     kinds: &[&str],
     exclude: &[JobId],
+    keys: &[&str],
 ) -> Result<Option<Job>> {
     let now = db::now_ms();
-    let mut best = best_due(transaction, kinds, exclude, now)?;
+    let mut best = best_due(transaction, kinds, exclude, keys, now)?;
     if best.is_none() && follow_clock_back(transaction, now)? {
-        best = best_due(transaction, kinds, exclude, now)?;
+        best = best_due(transaction, kinds, exclude, keys, now)?;
     }
     let Some(id) = best else {
         return Ok(None);
@@ -239,18 +246,20 @@ fn best_due(
     transaction: &Transaction<'_>,
     kinds: &[&str],
     exclude: &[JobId],
+    keys: &[&str],
     now: i64,
 ) -> Result<Option<String>> {
     let mut candidates = transaction.prepare_cached(&runnable_of_kind(
         "next_run_at_ms, created_at_ms, id",
         true,
         exclude.len(),
+        keys.len(),
     ))?;
     let mut best: Option<(i64, i64, String)> = None;
     for kind in kinds {
         let candidate = candidates
             .query_row(
-                params_from_iter(runnable_parameters(kind, Some(now), exclude)),
+                params_from_iter(runnable_parameters(kind, Some(now), exclude, keys)),
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
             .optional()?;
@@ -285,14 +294,19 @@ pub(crate) fn next_due(
     connection: &Connection,
     kinds: &[&str],
     exclude: &[JobId],
+    keys: &[&str],
 ) -> Result<Option<Duration>> {
-    let mut next =
-        connection.prepare_cached(&runnable_of_kind("next_run_at_ms", false, exclude.len()))?;
+    let mut next = connection.prepare_cached(&runnable_of_kind(
+        "next_run_at_ms",
+        false,
+        exclude.len(),
+        keys.len(),
+    ))?;
     let mut earliest: Option<i64> = None;
     for kind in kinds {
         let at: Option<i64> = next
             .query_row(
-                params_from_iter(runnable_parameters(kind, None, exclude)),
+                params_from_iter(runnable_parameters(kind, None, exclude, keys)),
                 |row| row.get(0),
             )
             .optional()?;
@@ -711,19 +725,20 @@ mod tests {
             connection.execute_batch(sql).unwrap();
         }
         let exclude = [JobId::generate(), JobId::generate()];
+        let keys = ["source:1", "source:2"];
         for (columns, now) in [
             ("next_run_at_ms, created_at_ms, id", Some(0)),
             ("next_run_at_ms", None),
         ] {
             let sql = format!(
                 "EXPLAIN QUERY PLAN {}",
-                runnable_of_kind(columns, now.is_some(), exclude.len())
+                runnable_of_kind(columns, now.is_some(), exclude.len(), keys.len())
             );
             let plan: Vec<String> = connection
                 .prepare(&sql)
                 .unwrap()
                 .query_map(
-                    params_from_iter(runnable_parameters("test", now, &exclude)),
+                    params_from_iter(runnable_parameters("test", now, &exclude, &keys)),
                     |row| row.get(3),
                 )
                 .unwrap()

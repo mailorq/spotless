@@ -423,7 +423,10 @@ fn a_job_cut_short_by_a_crash_runs_after_the_library_is_opened_again() {
     let dir = tempfile::tempdir().unwrap();
     let library = Library::create(root_in(&dir)).unwrap();
     let id = enqueue(&library, "test").id;
-    assert_eq!(library.claim_job(&["test"], &[]).unwrap().unwrap().id, id);
+    assert_eq!(
+        library.claim_job(&["test"], &[], &[]).unwrap().unwrap().id,
+        id
+    );
     drop(library);
 
     let library = Arc::new(Library::open(root_in(&dir)).unwrap());

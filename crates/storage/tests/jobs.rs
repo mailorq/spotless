@@ -54,7 +54,7 @@ fn child(library: &Library, parent: &Job) -> Job {
 }
 
 fn claim(library: &Library) -> Option<Job> {
-    library.claim_job(KINDS, &[]).unwrap()
+    library.claim_job(KINDS, &[], &[]).unwrap()
 }
 
 fn get(library: &Library, id: JobId) -> Job {
@@ -211,21 +211,21 @@ fn claims_take_the_longest_due_job_of_the_given_kinds() {
     assert_eq!(claim(&library).unwrap().id, second.id);
     assert_eq!(claim(&library), None);
 
-    let wait = library.next_job_due(KINDS, &[]).unwrap().unwrap();
+    let wait = library.next_job_due(KINDS, &[], &[]).unwrap().unwrap();
     assert!(
         wait > HOUR - Duration::from_secs(60) && wait <= HOUR,
         "{wait:?}"
     );
     assert_eq!(
-        library.next_job_due(&["other"], &[]).unwrap(),
+        library.next_job_due(&["other"], &[], &[]).unwrap(),
         Some(Duration::ZERO)
     );
-    assert_eq!(library.next_job_due(&["none"], &[]).unwrap(), None);
-    assert_eq!(library.next_job_due(&[], &[]).unwrap(), None);
-    assert_eq!(library.claim_job(&[], &[]).unwrap(), None);
+    assert_eq!(library.next_job_due(&["none"], &[], &[]).unwrap(), None);
+    assert_eq!(library.next_job_due(&[], &[], &[]).unwrap(), None);
+    assert_eq!(library.claim_job(&[], &[], &[]).unwrap(), None);
     assert_eq!(
         library
-            .claim_job(&["test", "other"], &[])
+            .claim_job(&["test", "other"], &[], &[])
             .unwrap()
             .unwrap()
             .id,
@@ -233,9 +233,9 @@ fn claims_take_the_longest_due_job_of_the_given_kinds() {
     );
 
     let excluded = plain(&library);
-    assert_eq!(library.claim_job(KINDS, &[excluded.id]).unwrap(), None);
+    assert_eq!(library.claim_job(KINDS, &[excluded.id], &[]).unwrap(), None);
     let wait = library
-        .next_job_due(KINDS, &[excluded.id])
+        .next_job_due(KINDS, &[excluded.id], &[])
         .unwrap()
         .unwrap();
     assert!(wait > Duration::ZERO, "only the delayed job is left");
@@ -377,11 +377,11 @@ fn cancelling_reaches_every_active_descendant_and_closes_the_parent() {
     };
     let done = of_kind("quick");
     let running = of_kind("slow");
-    let quick = library.claim_job(&["quick"], &[]).unwrap().unwrap();
+    let quick = library.claim_job(&["quick"], &[], &[]).unwrap().unwrap();
     library
         .finish_job(done.id, quick.lease, &JobOutcome::Done)
         .unwrap();
-    library.claim_job(&["slow"], &[]).unwrap().unwrap();
+    library.claim_job(&["slow"], &[], &[]).unwrap().unwrap();
 
     assert_eq!(library.cancel_job(parent.id).unwrap(), vec![running.id]);
     for job in [&parent, &queued, &grandchild, &running] {
@@ -419,7 +419,7 @@ fn a_paused_tree_takes_new_children_paused_and_resumes_together() {
             ..NewJob::new("slow", "{}")
         },
     );
-    let claimed = library.claim_job(&["slow"], &[]).unwrap().unwrap();
+    let claimed = library.claim_job(&["slow"], &[], &[]).unwrap().unwrap();
 
     assert_eq!(library.pause_job(parent.id).unwrap(), vec![running.id]);
     let late = child(&library, &parent);
@@ -428,7 +428,10 @@ fn a_paused_tree_takes_new_children_paused_and_resumes_together() {
         assert_eq!(state(&library, job.id), JobState::Paused);
     }
     assert_eq!(get(&library, running.id).attempts, 0);
-    assert_eq!(library.claim_job(&["test", "slow"], &[]).unwrap(), None);
+    assert_eq!(
+        library.claim_job(&["test", "slow"], &[], &[]).unwrap(),
+        None
+    );
     assert!(
         !library
             .finish_job(running.id, claimed.lease, &JobOutcome::Done)
@@ -493,7 +496,7 @@ fn failed_child(library: &Library, parent: &Job, kind: &str, key: Option<&str>) 
             ..NewJob::new(kind, "{}")
         },
     );
-    let claimed = library.claim_job(&[kind], &[]).unwrap().unwrap();
+    let claimed = library.claim_job(&[kind], &[], &[]).unwrap().unwrap();
     assert_eq!(claimed.id, job.id);
     assert!(
         library
@@ -539,7 +542,7 @@ fn retrying_brings_back_no_work_under_a_cancelled_job_and_holds_it_under_a_pause
     let middle = of_kind(&paused, "item");
     let under_paused = of_kind(&middle, "leaf");
     for kind in ["item", "leaf"] {
-        let claimed = library.claim_job(&[kind], &[]).unwrap().unwrap();
+        let claimed = library.claim_job(&[kind], &[], &[]).unwrap().unwrap();
         assert!(
             library
                 .finish_job(claimed.id, claimed.lease, &failed())
@@ -552,7 +555,9 @@ fn retrying_brings_back_no_work_under_a_cancelled_job_and_holds_it_under_a_pause
     assert_eq!(library.retry_job(paused.id).unwrap(), 1);
     assert_eq!(state(&library, middle.id), JobState::Paused);
     assert_eq!(
-        library.claim_job(&["test", "item", "leaf"], &[]).unwrap(),
+        library
+            .claim_job(&["test", "item", "leaf"], &[], &[])
+            .unwrap(),
         None
     );
     assert_eq!(library.resume_job(paused.id).unwrap(), 3);
@@ -805,6 +810,8 @@ fn a_tree_cannot_grow_deeper_than_the_limit_and_one_at_the_limit_is_pruned() {
         Err(StorageError::Invalid(_))
     ));
     library.cancel_job(root.id).unwrap();
+    // Pruning keeps jobs changed within the age, here the current millisecond.
+    std::thread::sleep(Duration::from_millis(5));
     assert_eq!(library.prune_jobs(Duration::ZERO).unwrap(), 1);
     assert_eq!(library.job(deepest.id).unwrap(), None);
 }
@@ -821,11 +828,25 @@ fn a_job_waits_while_a_run_with_its_key_may_still_be_winding_down() {
     library.cancel_job(first.id).unwrap();
     let second = library.enqueue_job(&keyed()).unwrap();
     assert!(second.created);
-    assert_eq!(library.claim_job(KINDS, &[first.id]).unwrap(), None);
-    assert_eq!(library.next_job_due(KINDS, &[first.id]).unwrap(), None);
+    assert_eq!(
+        library
+            .claim_job(KINDS, &[first.id], &["source:1"])
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        library
+            .next_job_due(KINDS, &[first.id], &["source:1"])
+            .unwrap(),
+        None
+    );
     let unkeyed = plain(&library);
     assert_eq!(
-        library.claim_job(KINDS, &[first.id]).unwrap().unwrap().id,
+        library
+            .claim_job(KINDS, &[first.id], &["source:1"])
+            .unwrap()
+            .unwrap()
+            .id,
         unkeyed.id
     );
     assert_eq!(claim(&library).unwrap().id, second.job.id);
@@ -855,7 +876,7 @@ fn jobs_scheduled_under_a_clock_that_went_back_keep_only_the_wait_they_asked_for
     let library = Library::open(root_in(&dir)).unwrap();
     assert_eq!(claim(&library).unwrap().id, due.id);
     assert_eq!(claim(&library), None);
-    let left = library.next_job_due(KINDS, &[]).unwrap().unwrap();
+    let left = library.next_job_due(KINDS, &[], &[]).unwrap().unwrap();
     assert!(
         left > HOUR - Duration::from_secs(60) && left <= HOUR,
         "{left:?}"
@@ -942,4 +963,27 @@ fn paused_jobs_scheduled_under_a_clock_that_went_back_keep_only_their_wait_too()
     let mut expected = vec![paused_later.id, queued_then_paused.id];
     expected.sort();
     assert_eq!(claimed, expected);
+}
+
+#[test]
+fn pruning_a_cancelled_job_does_not_free_the_key_of_its_unfinished_run() {
+    let (_dir, library) = create();
+    let keyed = || NewJob {
+        idempotency_key: Some("source:1".to_owned()),
+        ..NewJob::new("test", "{}")
+    };
+    let first = add(&library, keyed());
+    claim(&library).unwrap();
+    library.cancel_job(first.id).unwrap();
+    // Pruning keeps jobs changed within the age, here the current millisecond.
+    std::thread::sleep(Duration::from_millis(5));
+    assert_eq!(library.prune_jobs(Duration::ZERO).unwrap(), 1);
+    let second = library.enqueue_job(&keyed()).unwrap();
+    assert!(second.created);
+    assert_eq!(
+        library
+            .claim_job(KINDS, &[first.id], &["source:1"])
+            .unwrap(),
+        None
+    );
 }

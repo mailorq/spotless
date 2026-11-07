@@ -524,17 +524,29 @@ impl Library {
     }
 
     /// Takes the job of one of `kinds` that has been due longest, other than those in
-    /// `exclude`, and sets it running.
-    pub fn claim_job(&self, kinds: &[&str], exclude: &[JobId]) -> Result<Option<Job>> {
+    /// `exclude` and those whose idempotency key is in `keys`, and sets it running. A runner
+    /// passes its unfinished runs and their keys: a cancelled run may still be winding down,
+    /// and its job may be gone from the table by then.
+    pub fn claim_job(
+        &self,
+        kinds: &[&str],
+        exclude: &[JobId],
+        keys: &[&str],
+    ) -> Result<Option<Job>> {
         self.store
-            .write(|transaction| jobs::claim(transaction, kinds, exclude))
+            .write(|transaction| jobs::claim(transaction, kinds, exclude, keys))
     }
 
     /// How long until a job `claim_job` could take is due: zero when one is due now, `None`
     /// when there is none.
-    pub fn next_job_due(&self, kinds: &[&str], exclude: &[JobId]) -> Result<Option<Duration>> {
+    pub fn next_job_due(
+        &self,
+        kinds: &[&str],
+        exclude: &[JobId],
+        keys: &[&str],
+    ) -> Result<Option<Duration>> {
         self.store
-            .read(|connection| jobs::next_due(connection, kinds, exclude))
+            .read(|connection| jobs::next_due(connection, kinds, exclude, keys))
     }
 
     /// Records how the run with `lease` ended. Returns `false`, changing nothing, when the
