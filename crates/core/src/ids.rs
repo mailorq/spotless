@@ -40,6 +40,7 @@ entity_id!(TrackId);
 entity_id!(ArtistId);
 entity_id!(AlbumId);
 entity_id!(PlaylistId);
+entity_id!(JobId);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct PlaylistItemId(pub i64);

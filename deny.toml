@@ -21,6 +21,9 @@ allow = [
     "Apache-2.0",
     "Apache-2.0 WITH LLVM-exception",
     "BSD-3-Clause",
+    # rustls-webpki, untrusted and the aws-lc crates of the TLS stack; the FSF lists ISC as
+    # compatible with the GPL.
+    "ISC",
     "MIT",
     "MPL-2.0",
     "Unicode-3.0",

@@ -258,11 +258,14 @@ impl Store {
     }
 }
 
-fn conversion_error(index: usize, error: DomainError) -> rusqlite::Error {
+pub(crate) fn conversion_error(index: usize, error: DomainError) -> rusqlite::Error {
     rusqlite::Error::FromSqlConversionFailure(index, Type::Text, Box::new(error))
 }
 
-fn parse_column<T: FromStr<Err = DomainError>>(row: &Row<'_>, index: usize) -> rusqlite::Result<T> {
+pub(crate) fn parse_column<T: FromStr<Err = DomainError>>(
+    row: &Row<'_>,
+    index: usize,
+) -> rusqlite::Result<T> {
     let text: String = row.get(index)?;
     text.parse().map_err(|error| conversion_error(index, error))
 }

@@ -1,15 +1,25 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+mod backoff;
+mod cancel;
 mod check;
 mod error;
 mod ids;
+mod job;
 mod media;
 mod model;
 mod player;
 mod url_policy;
 
+pub use backoff::jittered_backoff;
+pub use cancel::Cancel;
 pub use check::{AudioCheck, AudioCheckError, DecodedAudio};
 pub use error::DomainError;
-pub use ids::{AlbumId, ArtistId, ContentHash, PlaylistId, PlaylistItemId, TrackId};
+pub use ids::{AlbumId, ArtistId, ContentHash, JobId, PlaylistId, PlaylistItemId, TrackId};
+pub use job::{
+    JOB_CODE_INTERRUPTED, JOB_CODE_PANICKED, Job, JobCounts, JobOutcome, JobState,
+    MAX_JOB_ATTEMPTS, MAX_JOB_DELAY, MAX_JOB_DEPTH, MAX_JOB_KEY_BYTES, MAX_JOB_PAYLOAD_BYTES,
+    NewJob, check_job_code,
+};
 pub use media::{AudioContainer, AudioProperties};
 pub use model::{
     AlbumRef, AlbumSummary, ArtistSummary, MAX_TRACK_ARTISTS, NewAlbum, NewTrack, Playlist,
