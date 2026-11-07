@@ -15,6 +15,7 @@ spotless-audio = { path = "crates/audio" }
 spotless-import = { path = "crates/import" }
 spotless-ingest = { path = "crates/ingest" }
 spotless-metadata = { path = "crates/metadata" }
+spotless-net = { path = "crates/net" }
 spotless-sidecar = { path = "crates/sidecar" }
 spotless-storage = { path = "crates/storage" }
 blake3 = "1.8.7"
