@@ -236,7 +236,11 @@ pub(crate) fn claim(
         }
     }
     let Some((_, _, id)) = best else {
-        return Ok(None);
+        return if follow_clock_back(transaction, now)? {
+            claim(transaction, kinds, exclude)
+        } else {
+            Ok(None)
+        };
     };
     Ok(Some(transaction.query_row(
         &format!(
@@ -247,6 +251,18 @@ pub(crate) fn claim(
         params![id, now],
         job_from_row,
     )?))
+}
+
+/// Queued jobs changed later than `now` were scheduled under a clock that has since gone
+/// back. Their times move back by as much, so each waits only what it asked for. Returns
+/// whether any job moved.
+fn follow_clock_back(transaction: &Transaction<'_>, now: i64) -> Result<bool> {
+    let moved = transaction.execute(
+        "UPDATE jobs SET next_run_at_ms = max(next_run_at_ms - (updated_at_ms - ?1), 0), \
+         updated_at_ms = ?1 WHERE state = 'queued' AND updated_at_ms > ?1",
+        [now],
+    )?;
+    Ok(moved > 0)
 }
 
 /// How long until the next job a runner may take is due; zero when one is due now.

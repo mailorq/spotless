@@ -706,7 +706,8 @@ fn a_library_from_before_jobs_is_migrated_after_a_backup() {
     raw(&root_in(&dir))
         .execute_batch(
             "DROP INDEX jobs_active_key; DROP INDEX jobs_roots; DROP INDEX jobs_parent; \
-             DROP INDEX jobs_due; DROP TABLE jobs; PRAGMA user_version = 1;",
+             DROP INDEX jobs_queued_changed; DROP INDEX jobs_due; DROP TABLE jobs; \
+             PRAGMA user_version = 1;",
         )
         .unwrap();
     let library = Library::open(root_in(&dir)).unwrap();
@@ -828,4 +829,35 @@ fn a_job_waits_while_a_run_with_its_key_may_still_be_winding_down() {
         unkeyed.id
     );
     assert_eq!(claim(&library).unwrap().id, second.job.id);
+}
+
+#[test]
+fn jobs_scheduled_under_a_clock_that_went_back_keep_only_the_wait_they_asked_for() {
+    let dir = tempfile::tempdir().unwrap();
+    let library = Library::create(root_in(&dir)).unwrap();
+    let due = plain(&library);
+    let waiting = plain(&library);
+    drop(library);
+    // Both were written while the clock ran an hour ahead: one due at once, one an hour
+    // after that.
+    let hour = i64::try_from(HOUR.as_millis()).unwrap();
+    let ahead = now_ms() + hour;
+    let raw = raw(&root_in(&dir));
+    for (job, wait) in [(&due, 0), (&waiting, hour)] {
+        raw.execute(
+            "UPDATE jobs SET updated_at_ms = ?2, next_run_at_ms = ?2 + ?3 WHERE id = ?1",
+            rusqlite::params![job.id.to_string(), ahead, wait],
+        )
+        .unwrap();
+    }
+    drop(raw);
+
+    let library = Library::open(root_in(&dir)).unwrap();
+    assert_eq!(claim(&library).unwrap().id, due.id);
+    assert_eq!(claim(&library), None);
+    let left = library.next_job_due(KINDS, &[]).unwrap().unwrap();
+    assert!(
+        left > HOUR - Duration::from_secs(60) && left <= HOUR,
+        "{left:?}"
+    );
 }
