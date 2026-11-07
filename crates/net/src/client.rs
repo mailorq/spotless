@@ -20,7 +20,7 @@ pub struct ClientConfig {
     pub hosts: Vec<String>,
     pub user_agent: String,
     pub connect_timeout: Duration,
-    /// For the whole request, the body included.
+    /// For the whole request, its redirects and the body included.
     pub timeout: Duration,
     /// The largest body read; a larger answer is refused, not cut.
     pub max_body: u64,
@@ -117,6 +117,8 @@ pub struct HttpClient {
     inner: reqwest::Client,
     links: Links,
     max_body: u64,
+    /// For a request with all its redirects and the body of the last answer.
+    timeout: Duration,
     gates: HashMap<String, Gate>,
     retry: RetryPolicy,
 }
@@ -140,6 +142,7 @@ impl HttpClient {
             gates: config.gates(&hosts),
             links: Links::Hosts(hosts),
             max_body: config.max_body,
+            timeout: config.timeout,
             retry: config.retry,
         })
     }
@@ -154,6 +157,7 @@ impl HttpClient {
             gates: config.gates(&[host]),
             links: Links::Origin(origin),
             max_body: config.max_body,
+            timeout: config.timeout,
             retry: config.retry,
         }
     }
@@ -164,11 +168,7 @@ impl HttpClient {
     /// A successful answer comes back; anything else ends as an error.
     pub async fn get(&self, link: &str) -> Result<Response, NetError> {
         let url = self.check(link)?;
-        // The host as `check_url` compared it: a trailing dot names the same host.
-        let gate = url
-            .host_str()
-            .and_then(|host| self.gates.get(&host_key(host)))
-            .ok_or(UrlError::HostNotAllowed)?;
+        let gate = self.gate(&url).ok_or(UrlError::HostNotAllowed)?;
         let mut last = NetError::Unreachable;
         for attempt in 0..self.retry.attempts.max(1) {
             let result = {
@@ -232,11 +232,29 @@ impl HttpClient {
     /// answer comes back whatever its status; only its size and time are limited here, so
     /// this stays private to `get`.
     async fn fetch(&self, link: &str) -> Result<Response, NetError> {
+        let now = tokio::time::Instant::now();
+        // A time limit beyond the range of the clock means none worth counting.
+        let deadline = now
+            .checked_add(self.timeout)
+            .unwrap_or_else(|| now + Duration::from_secs(365 * 24 * 60 * 60));
         let mut url = self.check(link)?;
-        for _ in 0..=MAX_REDIRECTS {
+        for hop in 0..=MAX_REDIRECTS {
+            // A redirect is one more request, to the host it leads to.
+            if hop > 0
+                && let Some(gate) = self.gate(&url)
+            {
+                tokio::time::timeout_at(deadline, gate.rate.until_ready())
+                    .await
+                    .map_err(|_| NetError::TimedOut)?;
+            }
+            let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if left.is_zero() {
+                return Err(NetError::TimedOut);
+            }
             let response = self
                 .inner
                 .get(url.clone())
+                .timeout(left)
                 .send()
                 .await
                 .map_err(|error| NetError::from_reqwest(&error))?;
@@ -253,6 +271,13 @@ impl HttpClient {
             url = self.check(next.as_str())?;
         }
         Err(NetError::TooManyRedirects)
+    }
+
+    /// The limits of the host of `url`, under the name `check_url` compared: a trailing dot
+    /// names the same host.
+    fn gate(&self, url: &Url) -> Option<&Gate> {
+        url.host_str()
+            .and_then(|host| self.gates.get(&host_key(host)))
     }
 
     fn check(&self, link: &str) -> Result<Url, NetError> {
@@ -438,6 +463,59 @@ mod tests {
         assert!(matches!(large, Err(NetError::TooLarge)), "{large:?}");
         let slow = client.fetch(&format!("{}/slow", server.uri())).await;
         assert!(matches!(slow, Err(NetError::TimedOut)), "{slow:?}");
+    }
+
+    #[tokio::test]
+    async fn the_time_limit_covers_the_whole_redirect_chain() {
+        let server = MockServer::start().await;
+        let delay = Duration::from_millis(300);
+        for (from, to) in [("/a", "/b"), ("/b", "/c")] {
+            Mock::given(path(from))
+                .respond_with(
+                    ResponseTemplate::new(302)
+                        .insert_header("location", to)
+                        .set_delay(delay),
+                )
+                .mount(&server)
+                .await;
+        }
+        Mock::given(path("/c"))
+            .respond_with(ResponseTemplate::new(200).set_delay(delay))
+            .mount(&server)
+            .await;
+        let client = local(&server, |config| {
+            config.timeout = Duration::from_millis(700)
+        })
+        .await;
+        let result = client.fetch(&format!("{}/a", server.uri())).await;
+        assert!(matches!(result, Err(NetError::TimedOut)), "{result:?}");
+    }
+
+    #[tokio::test]
+    async fn every_redirect_takes_a_token_of_its_host() {
+        let server = MockServer::start().await;
+        for (from, to) in [("/r1", "/r2"), ("/r2", "/end")] {
+            Mock::given(path(from))
+                .respond_with(ResponseTemplate::new(302).insert_header("location", to))
+                .mount(&server)
+                .await;
+        }
+        Mock::given(path("/end"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&server)
+            .await;
+        let client = local(&server, |config| {
+            config.limits.per_minute = std::num::NonZeroU32::new(240).unwrap();
+        })
+        .await;
+        let started = std::time::Instant::now();
+        client.get(&format!("{}/r1", server.uri())).await.unwrap();
+        // Four a second: the two redirects wait a quarter second each.
+        assert!(
+            started.elapsed() >= Duration::from_millis(450),
+            "{:?}",
+            started.elapsed()
+        );
     }
 
     #[test]
