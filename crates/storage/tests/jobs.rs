@@ -713,3 +713,75 @@ fn a_library_from_before_jobs_is_migrated_after_a_backup() {
     assert!(backup.ends_with("library-v1.db"), "{}", backup.display());
     assert_eq!(plain(&library).state, JobState::Queued);
 }
+
+const PLANT: &str = "INSERT INTO jobs (id, parent_id, kind, payload, state, attempts, max_attempts, \
+                     lease, next_run_at_ms, error_code, created_at_ms, updated_at_ms) \
+                     VALUES (?1, ?2, ?3, ?4, 'queued', ?5, 3, ?6, 0, ?7, 0, 0)";
+
+#[test]
+fn values_a_job_cannot_hold_are_refused_by_the_schema_and_planted_ones_close_the_library() {
+    let dir = tempfile::tempdir().unwrap();
+    drop(Library::create(root_in(&dir)).unwrap());
+    let raw = raw(&root_in(&dir));
+    let id = JobId::generate().to_string();
+    let plant = |id: &str,
+                 parent: Option<&str>,
+                 kind: &str,
+                 attempts: i64,
+                 lease: i64,
+                 code: Option<&str>| {
+        raw.execute(
+            PLANT,
+            rusqlite::params![id, parent, kind, "{}", attempts, lease, code],
+        )
+    };
+    let invalid = [
+        plant("x", None, "test", 0, 0, None),
+        plant(&id.to_uppercase(), None, "test", 0, 0, None),
+        plant(&id, Some("not-a-uuid"), "test", 0, 0, None),
+        plant(&id, None, "Bad Kind", 0, 0, None),
+        plant(&id, None, "test", 4, 0, None),
+        plant(&id, None, "test", 5_000_000_000, 0, None),
+        plant(&id, None, "test", 0, i64::MAX, None),
+        plant(&id, None, "test", 0, -1, None),
+        plant(&id, None, "test", 0, 0, Some("Not a code")),
+    ];
+    for (index, result) in invalid.iter().enumerate() {
+        assert!(result.is_err(), "row {index} was stored");
+    }
+    raw.execute_batch("PRAGMA ignore_check_constraints = ON;")
+        .unwrap();
+    plant(&id, None, "test", 5_000_000_000, 0, None).unwrap();
+    drop(raw);
+    assert!(matches!(
+        Library::open(root_in(&dir)),
+        Err(StorageError::DatabaseCorrupt)
+    ));
+}
+
+#[test]
+fn a_job_at_the_edge_of_its_ranges_is_still_claimed_and_listed() {
+    let dir = tempfile::tempdir().unwrap();
+    drop(Library::create(root_in(&dir)).unwrap());
+    let id: JobId = JobId::generate();
+    raw(&root_in(&dir))
+        .execute(
+            "INSERT INTO jobs (id, kind, payload, state, attempts, max_attempts, lease, \
+             next_run_at_ms, created_at_ms, updated_at_ms) \
+             VALUES (?1, 'test', CAST(X'7BFF7D' AS TEXT), 'queued', 3, 3, ?2, 0, 0, 0)",
+            rusqlite::params![id.to_string(), (1_i64 << 53) - 1],
+        )
+        .unwrap();
+    let library = Library::open(root_in(&dir)).unwrap();
+    assert_eq!(library.jobs(None, 10, 0).unwrap().len(), 1);
+    let claimed = claim(&library).unwrap();
+    assert_eq!(claimed.id, id);
+    assert_eq!((claimed.attempts, claimed.lease), (3, 0));
+    assert_eq!(claimed.payload, "{\u{FFFD}}");
+    assert!(
+        library
+            .finish_job(id, claimed.lease, &retry(Some(Duration::ZERO)))
+            .unwrap()
+    );
+    assert_eq!(state(&library, id), JobState::Failed);
+}

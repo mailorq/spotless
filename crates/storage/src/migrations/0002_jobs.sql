@@ -1,20 +1,29 @@
 -- SPDX-License-Identifier: GPL-3.0-or-later
 -- Background work that survives a restart. A claim sets a job to `running` and raises
 -- `lease`; a result is recorded only for the lease the job was claimed with. Children of a
--- job are cancelled, paused and resumed with it.
+-- job are cancelled, paused and resumed with it. The checks cover every value the library
+-- reads back, so `quick_check` refuses a database with a job it could not read.
 CREATE TABLE jobs (
-    id TEXT PRIMARY KEY NOT NULL,
-    parent_id TEXT REFERENCES jobs (id) ON DELETE CASCADE,
-    kind TEXT NOT NULL CHECK (length(kind) BETWEEN 1 AND 64),
+    id TEXT PRIMARY KEY NOT NULL
+        CHECK (id GLOB '????????-????-????-????-????????????'
+            AND id NOT GLOB '*[^0-9a-f-]*'),
+    parent_id TEXT REFERENCES jobs (id) ON DELETE CASCADE
+        CHECK (parent_id GLOB '????????-????-????-????-????????????'
+            AND parent_id NOT GLOB '*[^0-9a-f-]*'),
+    kind TEXT NOT NULL
+        CHECK (length(kind) BETWEEN 1 AND 64 AND kind NOT GLOB '*[^a-z0-9_.:-]*'),
     payload TEXT NOT NULL CHECK (octet_length(payload) <= 65536),
     idempotency_key TEXT CHECK (length(idempotency_key) BETWEEN 1 AND 512),
     state TEXT NOT NULL
         CHECK (state IN ('queued', 'running', 'paused', 'failed', 'done', 'cancelled')),
-    attempts INTEGER NOT NULL CHECK (attempts >= 0),
+    attempts INTEGER NOT NULL CHECK (attempts BETWEEN 0 AND max_attempts),
     max_attempts INTEGER NOT NULL CHECK (max_attempts BETWEEN 1 AND 100),
-    lease INTEGER NOT NULL CHECK (lease >= 0),
+    -- Counts claims modulo 2^53, so raising it never overflows.
+    lease INTEGER NOT NULL CHECK (lease BETWEEN 0 AND 9007199254740991),
     next_run_at_ms INTEGER NOT NULL,
-    error_code TEXT CHECK (length(error_code) BETWEEN 1 AND 64),
+    error_code TEXT
+        CHECK (length(error_code) BETWEEN 1 AND 64
+            AND error_code NOT GLOB '*[^a-z0-9_.:-]*'),
     created_at_ms INTEGER NOT NULL,
     updated_at_ms INTEGER NOT NULL
 ) STRICT;

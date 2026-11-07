@@ -2,6 +2,7 @@
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
+use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params, params_from_iter};
 use spotless_core::{
     JOB_CODE_INTERRUPTED, Job, JobCounts, JobId, JobOutcome, JobState, MAX_JOB_DELAY, NewJob,
@@ -49,6 +50,18 @@ fn millis(duration: Duration) -> i64 {
     i64::try_from(duration.as_millis()).unwrap_or(i64::MAX)
 }
 
+/// Free text as stored. SQLite does not check that text is valid UTF-8, so invalid bytes
+/// are replaced rather than making the row unreadable; the task sees a payload it cannot
+/// parse and fails the job.
+fn lossy_text(row: &Row<'_>, index: usize) -> rusqlite::Result<Option<String>> {
+    match row.get_ref(index)? {
+        ValueRef::Null => Ok(None),
+        value => Ok(Some(
+            String::from_utf8_lossy(value.as_bytes()?).into_owned(),
+        )),
+    }
+}
+
 fn job_from_row(row: &Row<'_>) -> rusqlite::Result<Job> {
     let state: String = row.get(5)?;
     Ok(Job {
@@ -58,8 +71,8 @@ fn job_from_row(row: &Row<'_>) -> rusqlite::Result<Job> {
             .map(|text| text.parse().map_err(|error| conversion_error(1, error)))
             .transpose()?,
         kind: row.get(2)?,
-        payload: row.get(3)?,
-        idempotency_key: row.get(4)?,
+        payload: lossy_text(row, 3)?.unwrap_or_default(),
+        idempotency_key: lossy_text(row, 4)?,
         state: state.parse().map_err(|error| conversion_error(5, error))?,
         attempts: row.get(6)?,
         max_attempts: row.get(7)?,
@@ -189,8 +202,8 @@ pub(crate) fn claim(
     let (filter, values) = runnable(kinds, exclude);
     let now = db::now_ms();
     let sql = format!(
-        "UPDATE jobs SET state = 'running', attempts = attempts + 1, lease = lease + 1, \
-         updated_at_ms = ?1 WHERE id = (SELECT id FROM jobs WHERE {filter} \
+        "UPDATE jobs SET state = 'running', attempts = min(attempts + 1, max_attempts), \
+         lease = (lease + 1) % 9007199254740992, updated_at_ms = ?1 WHERE id = (SELECT id FROM jobs WHERE {filter} \
          AND next_run_at_ms <= ?1 ORDER BY next_run_at_ms, created_at_ms, id LIMIT 1) \
          RETURNING {COLUMNS}"
     );
