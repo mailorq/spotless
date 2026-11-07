@@ -1,0 +1,18 @@
+[package]
+name = "spotless-jobs"
+description = "Worker threads that run the queued jobs of a library"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+spotless-core.workspace = true
+spotless-storage.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

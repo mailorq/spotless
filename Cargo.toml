@@ -14,6 +14,7 @@ spotless-core = { path = "crates/core" }
 spotless-audio = { path = "crates/audio" }
 spotless-import = { path = "crates/import" }
 spotless-ingest = { path = "crates/ingest" }
+spotless-jobs = { path = "crates/jobs" }
 spotless-metadata = { path = "crates/metadata" }
 spotless-net = { path = "crates/net" }
 spotless-sidecar = { path = "crates/sidecar" }

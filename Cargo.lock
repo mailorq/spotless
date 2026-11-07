@@ -4122,6 +4122,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "spotless-jobs"
+version = "0.1.0"
+dependencies = [
+ "spotless-core",
+ "spotless-storage",
+ "tempfile",
+]
+
+[[package]]
 name = "spotless-metadata"
 version = "0.1.0"
 dependencies = [
