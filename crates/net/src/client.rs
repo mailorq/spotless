@@ -146,9 +146,10 @@ impl HttpClient {
     /// growing random delays. A successful answer comes back; anything else ends as an error.
     pub async fn get(&self, link: &str) -> Result<Response, NetError> {
         let url = self.check(link)?;
+        // The host as `check_url` compared it: a trailing dot names the same host.
         let gate = url
             .host_str()
-            .and_then(|host| self.gates.get(host))
+            .and_then(|host| self.gates.get(host.trim_end_matches('.')))
             .ok_or(UrlError::HostNotAllowed)?;
         let mut last = NetError::Unreachable;
         for attempt in 0..self.retry.attempts.max(1) {
@@ -439,6 +440,16 @@ mod tests {
             started.elapsed() < Duration::from_secs(1),
             "{:?}",
             started.elapsed()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_host_written_with_a_trailing_dot_passes_the_limits_of_its_host() {
+        let client = HttpClient::new(ClientConfig::new(&["localhost"])).unwrap();
+        let result = client.get("https://localhost./").await;
+        assert!(
+            matches!(result, Err(NetError::PrivateAddress)),
+            "{result:?}"
         );
     }
 
