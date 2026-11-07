@@ -19,6 +19,8 @@ Date verified: 2026-11-07 (crates.io API; reqwest 0.13.5 sources; FSF license li
   - Limits: 10 s to connect, 30 s for a request with its body, 4 MiB for an answer by default; a larger answer is refused, by its stated length or as it arrives, never cut. No decompression, so a small answer cannot grow in memory.
   - TLS: rustls with aws-lc-rs and the platform verifier, TLS 1.2 at least.
   - User-Agent: the project name, version and repository; nothing about the user.
+- Limits per host: a semaphore bounds the requests that run at once (1 by default) and a token bucket (governor 0.10.4, MIT, `std` only) the requests that start, spread evenly with no burst (60 a minute by default, the 1 a second MusicBrainz asks for), so a restart cannot fire a minute's worth at once. A redirect chain counts as one request of the first host.
+- Retries: after a 429, a 503, another server error, a timeout or a failed connection a request is tried again, 4 times in all by default. The wait is what `Retry-After` asks (seconds or an HTTP date, read with httpdate 1.0.3), otherwise exponential backoff with full jitter (a random delay up to 1 s doubled per attempt, at most 30 s). A `Retry-After` above 60 s is not waited for: the request ends as rate limited with that time, for the caller to try much later. Other client errors are not tried again.
 - ISC is added to the licenses `deny.toml` allows.
 
 ## Sources

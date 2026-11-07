@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-use std::time::Duration;
+use std::collections::HashMap;
+use std::time::{Duration, SystemTime};
 
 use reqwest::header::{HeaderMap, LOCATION};
 use reqwest::{StatusCode, Url, redirect, tls};
 use spotless_core::{UrlError, check_url};
 
 use crate::error::NetError;
+use crate::limits::{Gate, HostLimits, RetryPolicy, backoff, retry_after};
 use crate::resolve::PublicResolver;
 
 /// Redirects followed for one request; every target is checked like the first link.
@@ -21,6 +23,10 @@ pub struct ClientConfig {
     pub timeout: Duration,
     /// The largest body read; a larger answer is refused, not cut.
     pub max_body: u64,
+    /// The limits of every listed host without an entry in `host_limits`.
+    pub limits: HostLimits,
+    pub host_limits: HashMap<String, HostLimits>,
+    pub retry: RetryPolicy,
 }
 
 impl ClientConfig {
@@ -31,7 +37,20 @@ impl ClientConfig {
             connect_timeout: Duration::from_secs(10),
             timeout: Duration::from_secs(30),
             max_body: 4 << 20,
+            limits: HostLimits::default(),
+            host_limits: HashMap::new(),
+            retry: RetryPolicy::default(),
         }
+    }
+
+    fn gates(&self, hosts: &[String]) -> HashMap<String, Gate> {
+        hosts
+            .iter()
+            .map(|host| {
+                let limits = self.host_limits.get(host).copied().unwrap_or(self.limits);
+                (host.clone(), Gate::new(limits))
+            })
+            .collect()
     }
 }
 
@@ -68,6 +87,14 @@ pub struct HttpClient {
     inner: reqwest::Client,
     links: Links,
     max_body: u64,
+    gates: HashMap<String, Gate>,
+    retry: RetryPolicy,
+}
+
+impl std::fmt::Debug for Gate {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("Gate")
+    }
 }
 
 impl HttpClient {
@@ -79,8 +106,10 @@ impl HttpClient {
             .map_err(|_| NetError::Setup)?;
         Ok(Self {
             inner,
+            gates: config.gates(&config.hosts),
             links: Links::Hosts(config.hosts),
             max_body: config.max_body,
+            retry: config.retry,
         })
     }
 
@@ -88,15 +117,62 @@ impl HttpClient {
     /// of `new` would refuse it.
     #[cfg(test)]
     pub(crate) fn for_local_server(config: ClientConfig, origin: Url) -> Self {
+        let host = origin.host_str().unwrap_or_default().to_owned();
         Self {
             inner: builder(&config).build().unwrap(),
+            gates: config.gates(&[host]),
             links: Links::Origin(origin),
             max_body: config.max_body,
+            retry: config.retry,
         }
     }
 
-    /// Fetches `link` and follows redirects, each checked like the link itself. The answer
-    /// comes back whatever its status; only its size and time are limited here.
+    /// Fetches `link` within the limits of its host and tries again after a 429, a 503, a
+    /// server error, a timeout or a failed connection, waiting as `Retry-After` asks or with
+    /// growing random delays. A successful answer comes back; anything else ends as an error.
+    pub async fn get(&self, link: &str) -> Result<Response, NetError> {
+        let url = self.check(link)?;
+        let gate = url
+            .host_str()
+            .and_then(|host| self.gates.get(host))
+            .ok_or(UrlError::HostNotAllowed)?;
+        let mut last = NetError::Unreachable;
+        for attempt in 0..self.retry.attempts.max(1) {
+            let result = {
+                let _slot = gate.slots.acquire().await.map_err(|_| NetError::Setup)?;
+                gate.rate.until_ready().await;
+                self.fetch(url.as_str()).await
+            };
+            let delay = match result {
+                Ok(response) if response.status.is_success() => return Ok(response),
+                Ok(response) if matches!(response.status.as_u16(), 429 | 503) => {
+                    let wait = retry_after(&response.headers, SystemTime::now());
+                    if wait.is_some_and(|wait| wait > self.retry.max_wait) {
+                        return Err(NetError::RateLimited { retry_after: wait });
+                    }
+                    last = NetError::RateLimited { retry_after: wait };
+                    wait.unwrap_or_else(|| backoff(&self.retry, attempt))
+                }
+                Ok(response) if response.status.is_server_error() => {
+                    last = NetError::Status(response.status.as_u16());
+                    backoff(&self.retry, attempt)
+                }
+                Ok(response) => return Err(NetError::Status(response.status.as_u16())),
+                Err(error @ (NetError::TimedOut | NetError::Unreachable)) => {
+                    last = error;
+                    backoff(&self.retry, attempt)
+                }
+                Err(error) => return Err(error),
+            };
+            if attempt + 1 < self.retry.attempts {
+                tokio::time::sleep(delay).await;
+            }
+        }
+        Err(last)
+    }
+
+    /// Fetches `link` once and follows redirects, each checked like the link itself. The
+    /// answer comes back whatever its status; only its size and time are limited here.
     pub async fn fetch(&self, link: &str) -> Result<Response, NetError> {
         let mut url = self.check(link)?;
         for _ in 0..=MAX_REDIRECTS {
@@ -201,6 +277,13 @@ mod tests {
     async fn local(server: &MockServer, adjust: impl FnOnce(&mut ClientConfig)) -> HttpClient {
         let mut config = ClientConfig::new(&[]);
         config.timeout = Duration::from_secs(5);
+        config.limits.per_minute = std::num::NonZeroU32::new(60_000).unwrap();
+        config.retry = RetryPolicy {
+            attempts: 3,
+            base_delay: Duration::from_millis(10),
+            max_delay: Duration::from_millis(50),
+            max_wait: Duration::from_secs(2),
+        };
         adjust(&mut config);
         HttpClient::for_local_server(config, Url::parse(&server.uri()).unwrap())
     }
@@ -332,5 +415,116 @@ mod tests {
         let client = HttpClient::new(ClientConfig::new(&["localhost"])).unwrap();
         let result = client.fetch("https://localhost/").await;
         assert!(matches!(result, Err(NetError::Unreachable)), "{result:?}");
+    }
+
+    async fn hits(server: &MockServer) -> usize {
+        server.received_requests().await.unwrap().len()
+    }
+
+    #[tokio::test]
+    async fn a_server_error_is_tried_again_and_a_client_error_is_not() {
+        let server = MockServer::start().await;
+        Mock::given(path("/flaky"))
+            .respond_with(ResponseTemplate::new(503))
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
+        Mock::given(path("/flaky"))
+            .respond_with(ResponseTemplate::new(200).set_body_string("ok"))
+            .mount(&server)
+            .await;
+        Mock::given(path("/gone"))
+            .respond_with(ResponseTemplate::new(404))
+            .mount(&server)
+            .await;
+        Mock::given(path("/broken"))
+            .respond_with(ResponseTemplate::new(500))
+            .mount(&server)
+            .await;
+        let client = local(&server, |_| {}).await;
+        let ok = client
+            .get(&format!("{}/flaky", server.uri()))
+            .await
+            .unwrap();
+        assert_eq!(ok.body, b"ok");
+        assert_eq!(hits(&server).await, 2);
+        let gone = client.get(&format!("{}/gone", server.uri())).await;
+        assert!(matches!(gone, Err(NetError::Status(404))), "{gone:?}");
+        assert_eq!(hits(&server).await, 3);
+        let broken = client.get(&format!("{}/broken", server.uri())).await;
+        assert!(matches!(broken, Err(NetError::Status(500))), "{broken:?}");
+        assert_eq!(hits(&server).await, 6);
+    }
+
+    #[tokio::test]
+    async fn retry_after_is_waited_for_unless_it_asks_for_too_long() {
+        let server = MockServer::start().await;
+        Mock::given(path("/busy"))
+            .respond_with(ResponseTemplate::new(429).insert_header("retry-after", "1"))
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
+        Mock::given(path("/busy"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&server)
+            .await;
+        Mock::given(path("/closed"))
+            .respond_with(ResponseTemplate::new(429).insert_header("retry-after", "3600"))
+            .mount(&server)
+            .await;
+        let client = local(&server, |_| {}).await;
+        let started = std::time::Instant::now();
+        client.get(&format!("{}/busy", server.uri())).await.unwrap();
+        assert!(started.elapsed() >= Duration::from_secs(1));
+        let closed = client.get(&format!("{}/closed", server.uri())).await;
+        assert!(
+            matches!(
+                closed,
+                Err(NetError::RateLimited { retry_after: Some(wait) }) if wait == Duration::from_secs(3600)
+            ),
+            "{closed:?}"
+        );
+        assert_eq!(hits(&server).await, 3);
+    }
+
+    #[tokio::test]
+    async fn requests_to_one_host_are_spaced_and_run_one_at_a_time() {
+        let server = MockServer::start().await;
+        Mock::given(path("/slow"))
+            .respond_with(ResponseTemplate::new(200).set_delay(Duration::from_millis(200)))
+            .mount(&server)
+            .await;
+        Mock::given(path("/fast"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&server)
+            .await;
+        let spaced = local(&server, |config| {
+            config.limits = HostLimits {
+                concurrent: 4,
+                per_minute: std::num::NonZeroU32::new(240).unwrap(),
+            };
+        })
+        .await;
+        let started = std::time::Instant::now();
+        for _ in 0..3 {
+            spaced.get(&format!("{}/fast", server.uri())).await.unwrap();
+        }
+        // Four a second: the second and third request wait a quarter second each.
+        assert!(
+            started.elapsed() >= Duration::from_millis(450),
+            "{:?}",
+            started.elapsed()
+        );
+
+        let serial = local(&server, |_| {}).await;
+        let started = std::time::Instant::now();
+        let link = format!("{}/slow", server.uri());
+        let (a, b, c) = tokio::join!(serial.get(&link), serial.get(&link), serial.get(&link));
+        assert!(a.is_ok() && b.is_ok() && c.is_ok());
+        assert!(
+            started.elapsed() >= Duration::from_millis(600),
+            "{:?}",
+            started.elapsed()
+        );
     }
 }
