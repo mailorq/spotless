@@ -3,7 +3,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use spotless_core::{
-    JOB_CODE_INTERRUPTED, Job, JobCounts, JobId, JobOutcome, JobState, MAX_JOB_DELAY, NewJob,
+    JOB_CODE_INTERRUPTED, Job, JobCounts, JobId, JobOutcome, JobState, MAX_JOB_DELAY,
+    MAX_JOB_DEPTH, NewJob,
 };
 use spotless_storage::{Library, RecoveredJobs, StorageError};
 
@@ -784,4 +785,25 @@ fn a_job_at_the_edge_of_its_ranges_is_still_claimed_and_listed() {
             .unwrap()
     );
     assert_eq!(state(&library, id), JobState::Failed);
+}
+
+#[test]
+fn a_tree_cannot_grow_deeper_than_the_limit_and_one_at_the_limit_is_pruned() {
+    let (_dir, library) = create();
+    let root = plain(&library);
+    let mut deepest = root.clone();
+    for _ in 0..MAX_JOB_DEPTH {
+        deepest = child(&library, &deepest);
+    }
+    let too_deep = NewJob {
+        parent: Some(deepest.id),
+        ..NewJob::new("test", "{}")
+    };
+    assert!(matches!(
+        library.enqueue_job(&too_deep),
+        Err(StorageError::Invalid(_))
+    ));
+    library.cancel_job(root.id).unwrap();
+    assert_eq!(library.prune_jobs(Duration::ZERO).unwrap(), 1);
+    assert_eq!(library.job(deepest.id).unwrap(), None);
 }

@@ -5,8 +5,8 @@ use std::time::Duration;
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params, params_from_iter};
 use spotless_core::{
-    JOB_CODE_INTERRUPTED, Job, JobCounts, JobId, JobOutcome, JobState, MAX_JOB_DELAY, NewJob,
-    jittered_backoff,
+    DomainError, JOB_CODE_INTERRUPTED, Job, JobCounts, JobId, JobOutcome, JobState, MAX_JOB_DELAY,
+    MAX_JOB_DEPTH, NewJob, jittered_backoff,
 };
 
 use crate::db;
@@ -142,11 +142,21 @@ pub(crate) fn enqueue(transaction: &Transaction<'_>, new: &NewJob) -> Result<Enq
                     |row| row.get(0),
                 )
                 .optional()?;
-            match found.map(|state| state.parse::<JobState>()).transpose()? {
+            let state = match found.map(|state| state.parse::<JobState>()).transpose()? {
                 Some(JobState::Paused) => JobState::Paused,
                 Some(state) if state.is_active() => JobState::Queued,
                 _ => return Err(StorageError::NotFound("active parent job")),
+            };
+            // Deleting a tree removes its levels through nested cascades, which SQLite
+            // bounds; a shallow tree stays far below that bound.
+            if ancestors(transaction, parent)? >= MAX_JOB_DEPTH {
+                return Err(DomainError::InvalidField {
+                    field: "parent",
+                    reason: "nested too deeply",
+                }
+                .into());
             }
+            state
         }
     };
     let now = db::now_ms();
@@ -476,6 +486,25 @@ pub(crate) fn retry(transaction: &Transaction<'_>, id: JobId) -> Result<usize> {
         retried += requeue.execute(params![node.id, state.as_str(), now])?;
     }
     Ok(retried)
+}
+
+/// How many jobs are above `id`, counted up to one past the depth limit.
+fn ancestors(connection: &Connection, id: JobId) -> Result<usize> {
+    let mut parent_of = connection.prepare_cached("SELECT parent_id FROM jobs WHERE id = ?1")?;
+    let mut current = id.to_string();
+    let mut count = 0;
+    while count <= MAX_JOB_DEPTH {
+        let parent: Option<String> = parent_of
+            .query_row([&current], |row| row.get(0))
+            .optional()?
+            .flatten();
+        let Some(parent) = parent else {
+            break;
+        };
+        count += 1;
+        current = parent;
+    }
+    Ok(count)
 }
 
 struct TreeNode {

@@ -8,6 +8,8 @@ use crate::{DomainError, JobId};
 pub const MAX_JOB_PAYLOAD_BYTES: usize = 64 * 1024;
 pub const MAX_JOB_KEY_BYTES: usize = 512;
 pub const MAX_JOB_ATTEMPTS: u32 = 100;
+/// Levels of children below a job without a parent.
+pub const MAX_JOB_DEPTH: usize = 8;
 /// The longest a job can be put off, when it is enqueued or tried again.
 pub const MAX_JOB_DELAY: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 const MAX_JOB_CODE_BYTES: usize = 64;
