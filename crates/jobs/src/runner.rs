@@ -106,6 +106,10 @@ impl Shared {
 }
 
 /// Runs queued jobs of the library on a fixed number of worker threads.
+///
+/// One runner serves a library. It keeps a job from running twice at once only among its
+/// own runs, so a second runner for the same kinds could start a job whose earlier run has
+/// not returned yet.
 pub struct Runner {
     shared: Arc<Shared>,
     workers: Vec<JoinHandle<()>>,
