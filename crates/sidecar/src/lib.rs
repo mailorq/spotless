@@ -4,7 +4,8 @@ mod run;
 mod tool;
 
 pub use error::{RunError, ToolError};
-pub use run::{Cancel, Output, RunLimits, run};
+pub use run::{Output, RunLimits, run};
+pub use spotless_core::Cancel;
 pub use tool::{PINS, Pin, Tool, ToolKind, Toolset};
 
 /// The target triple this crate was built for.

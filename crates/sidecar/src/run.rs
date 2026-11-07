@@ -9,6 +9,8 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use spotless_core::Cancel;
+
 use crate::error::RunError;
 use crate::tool::Tool;
 
@@ -23,24 +25,6 @@ pub struct RunLimits {
     pub timeout: Duration,
     pub max_stdout: usize,
     pub max_stderr: usize,
-}
-
-/// Cooperative cancellation shared with the caller.
-#[derive(Clone, Debug, Default)]
-pub struct Cancel(Arc<AtomicBool>);
-
-impl Cancel {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn cancel(&self) {
-        self.0.store(true, Ordering::SeqCst);
-    }
-
-    pub fn is_cancelled(&self) -> bool {
-        self.0.load(Ordering::SeqCst)
-    }
 }
 
 #[derive(Debug)]

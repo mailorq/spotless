@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+mod cancel;
 mod check;
 mod error;
 mod ids;
@@ -7,6 +8,7 @@ mod model;
 mod player;
 mod url_policy;
 
+pub use cancel::Cancel;
 pub use check::{AudioCheck, AudioCheckError, DecodedAudio};
 pub use error::DomainError;
 pub use ids::{AlbumId, ArtistId, ContentHash, PlaylistId, PlaylistItemId, TrackId};
