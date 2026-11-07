@@ -58,6 +58,7 @@ fn drifted(reported: Option<Reported>, playing: bool, position: Duration, now: I
 
 /// The subset of souvlaki's event type that the mapping needs, so it can be tested on every
 /// platform.
+#[cfg_attr(not(windows), allow(dead_code))]
 mod souvlaki_types {
     use std::time::Duration;
 
@@ -308,7 +309,10 @@ mod tests {
         let at = Duration::from_secs(30);
         assert_eq!(command_for(&Event::Toggle, at), Some(Command::Toggle));
         assert_eq!(command_for(&Event::Play, at), Some(Command::Resume));
+        assert_eq!(command_for(&Event::Pause, at), Some(Command::Pause));
         assert_eq!(command_for(&Event::Next, at), Some(Command::Next));
+        assert_eq!(command_for(&Event::Previous, at), Some(Command::Previous));
+        assert_eq!(command_for(&Event::Stop, at), Some(Command::Stop));
         assert_eq!(
             command_for(&Event::SetPosition(Duration::from_secs(5)), at),
             Some(Command::Seek(Duration::from_secs(5)))
