@@ -27,7 +27,7 @@ spotless-sidecar.workspace = true
 spotless-storage.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-souvlaki = { version = "0.8.3", default-features = false }
+souvlaki = { version = "0.9.3", default-features = false }
 
 [dev-dependencies]
 serde_json.workspace = true
