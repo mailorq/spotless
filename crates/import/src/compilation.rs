@@ -49,22 +49,31 @@ pub(crate) fn shared_albums(members: &[Member]) -> Vec<Option<Album>> {
 }
 
 fn shared_album(group: &[&Member]) -> Option<Album> {
-    let artists: HashSet<&str> = group
+    // In the order of the members, so the choice between spellings does not change from one
+    // import to the next.
+    let artists: Vec<&str> = group
         .iter()
         .filter_map(|member| member.artist.as_deref())
         .collect();
-    if artists.len() < 2 {
+    // One spelling needs nothing; several spellings of one name are one artist.
+    if artists.windows(2).all(|pair| pair[0] == pair[1]) {
+        return None;
+    }
+    // Two albums of one title dumped into one folder repeat their track numbers.
+    if repeats_a_number(group) {
         return None;
     }
     // "Queen" and "Queen feat. Bowie" are one artist with guests.
-    let main = artists
-        .iter()
-        .find(|main| artists.iter().all(|other| begins_with(other, main)));
+    let main = artists.iter().find(|main| {
+        artists
+            .iter()
+            .all(|other| same_name(other, main) || is_with_guests(other, main))
+    });
     let artist = match main {
         Some(main) => (*main).to_owned(),
-        // Two albums of one title by different artists dumped into one folder repeat their
-        // track numbers; a compilation numbers every track once.
-        None if numbered_once(group) => VARIOUS_ARTISTS.to_owned(),
+        // A compilation numbers every track; without numbers nothing tells it apart from
+        // unrelated albums.
+        None if group.iter().all(|member| member.track.is_some()) => VARIOUS_ARTISTS.to_owned(),
         None => return None,
     };
     let year = group[0].year;
@@ -74,23 +83,37 @@ fn shared_album(group: &[&Member]) -> Option<Album> {
     })
 }
 
-/// Whether `name` is `start` or `start` followed by something that does not continue a word.
-fn begins_with(name: &str, start: &str) -> bool {
-    let mut name = name.chars().flat_map(char::to_lowercase);
-    for expected in start.chars().flat_map(char::to_lowercase) {
-        if name.next() != Some(expected) {
-            return false;
-        }
-    }
-    name.next().is_none_or(|next| !next.is_alphanumeric())
+fn same_name(one: &str, other: &str) -> bool {
+    one.to_lowercase() == other.to_lowercase()
 }
 
-fn numbered_once(group: &[&Member]) -> bool {
+/// Whether `name` is `main` followed by the words that add guests. A name that merely begins
+/// with another, like "Queen Latifah" after "Queen", is someone else.
+fn is_with_guests(name: &str, main: &str) -> bool {
+    const JOINS: [&str; 11] = [
+        " feat",
+        " ft.",
+        " ft ",
+        " featuring ",
+        " (feat",
+        " (ft",
+        " & ",
+        " and ",
+        ", ",
+        " with ",
+        " x ",
+    ];
+    let name = name.to_lowercase();
+    name.strip_prefix(&main.to_lowercase())
+        .is_some_and(|rest| JOINS.iter().any(|join| rest.starts_with(join)))
+}
+
+fn repeats_a_number(group: &[&Member]) -> bool {
     let mut seen = HashSet::new();
-    group.iter().all(|member| {
+    group.iter().any(|member| {
         member
             .track
-            .is_some_and(|track| seen.insert((member.disc.unwrap_or(1), track)))
+            .is_some_and(|track| !seen.insert((member.disc.unwrap_or(1), track)))
     })
 }
 
@@ -167,11 +190,39 @@ mod tests {
             member("b", "ABBA", Some(2), None),
         ];
         assert_eq!(artists(&apart), [None, None]);
-        // "Muse" does not start "Museum".
-        let words = [
-            member("a", "Muse", Some(1), None),
-            member("a", "Museum", Some(1), None),
+        // A name that merely begins with another is another artist, not a guest.
+        for (short, long) in [
+            ("Muse", "Museum"),
+            ("Air", "Air Supply"),
+            ("Queen", "Queen Latifah"),
+        ] {
+            let words = [
+                member("a", short, Some(1), None),
+                member("a", long, Some(2), None),
+                member("a", short, Some(3), None),
+            ];
+            let found = artists(&words);
+            assert!(
+                found.iter().all(|artist| artist.as_deref() != Some(short)),
+                "{short} {long}: {found:?}"
+            );
+        }
+        // Repeated numbers keep two albums apart even when one name looks like a guest.
+        let both = [
+            member("a", "Simon", Some(1), None),
+            member("a", "Simon & Garfunkel", Some(1), None),
         ];
-        assert_eq!(artists(&words), [None, None]);
+        assert_eq!(artists(&both), [None, None]);
+    }
+
+    #[test]
+    fn the_artist_of_an_album_is_the_first_one_in_path_order() {
+        let members = [
+            member("a", "QUEEN", Some(1), None),
+            member("a", "Queen", Some(2), None),
+        ];
+        for _ in 0..20 {
+            assert_eq!(artists(&members)[0].as_deref(), Some("QUEEN"));
+        }
     }
 }
