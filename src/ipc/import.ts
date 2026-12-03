@@ -59,6 +59,7 @@ export const REFUSAL_CODES = [
   "truncated",
   "undecodable",
   "timedOut",
+  "stillWriting",
 ] as const;
 export type RefusalCode = (typeof REFUSAL_CODES)[number];
 

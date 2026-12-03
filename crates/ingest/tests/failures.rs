@@ -172,3 +172,33 @@ fn a_missing_source_or_a_directory_is_an_error() {
         assert_clean(&setup);
     }
 }
+
+#[cfg(windows)]
+#[test]
+fn a_file_another_program_is_writing_is_refused() {
+    let Some(setup) = setup() else { return };
+    let source = setup.path("song.flac");
+    setup.ffmpeg(&[
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=duration=3",
+        source.to_str().unwrap(),
+    ]);
+    let writer = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&source)
+        .unwrap();
+    let refused = setup
+        .ingest
+        .ingest_file(&source, None, StorageMode::Original, &Cancel::new());
+    assert!(
+        matches!(refused, Err(IngestError::Rejected(Rejection::StillWriting))),
+        "{refused:?}"
+    );
+    drop(writer);
+    setup
+        .ingest
+        .ingest_file(&source, None, StorageMode::Original, &Cancel::new())
+        .unwrap();
+}

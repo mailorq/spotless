@@ -393,6 +393,7 @@ pub enum RefusalCode {
     Truncated,
     Undecodable,
     TimedOut,
+    StillWriting,
 }
 
 impl From<Rejection> for RefusalCode {
@@ -414,6 +415,7 @@ impl From<Rejection> for RefusalCode {
             Rejection::Truncated => Self::Truncated,
             Rejection::Undecodable => Self::Undecodable,
             Rejection::TimedOut => Self::TimedOut,
+            Rejection::StillWriting => Self::StillWriting,
         }
     }
 }
