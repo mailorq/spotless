@@ -384,3 +384,62 @@ fn a_cancelled_import_changes_no_tags() {
     assert_eq!(report.progress.updated, 0);
     assert_eq!(setup.library.tracks(10, 0).unwrap()[0].title, "Old");
 }
+
+/// The three tracks of an album with a guest, with `date` where given.
+fn guest_album(setup: &common::Setup, date: Option<&str>) {
+    for (index, artist) in ["Queen", "Queen feat. X", "Queen"].iter().enumerate() {
+        let number = (index + 1).to_string();
+        let mut tags = vec![("album", "Hot"), ("artist", *artist), ("track", &number)];
+        tags.extend(date.map(|date| ("date", date)));
+        tagged(
+            setup,
+            &format!("hot/{index}.mp3"),
+            300 + 100 * index as u32,
+            &tags,
+        );
+    }
+}
+
+#[test]
+fn an_album_keeps_its_year_when_the_files_stop_stating_it() {
+    let Some(setup) = setup() else { return };
+    guest_album(&setup, Some("1981"));
+    setup.run(&setup.scan(), &Cancel::new());
+    guest_album(&setup, None);
+    setup.run(&setup.scan(), &Cancel::new());
+    let albums = setup.library.albums(10, 0).unwrap();
+    assert_eq!(albums.len(), 1, "{albums:?}");
+    assert_eq!((albums[0].year, albums[0].track_count), (Some(1981), 3));
+}
+
+#[test]
+fn one_file_imported_again_does_not_leave_its_compilation() {
+    let Some(setup) = setup() else { return };
+    let song = |relative: &str, frequency, artist, track, date| {
+        tagged(
+            &setup,
+            relative,
+            frequency,
+            &[
+                ("album", "Hits"),
+                ("artist", artist),
+                ("track", track),
+                ("date", date),
+            ],
+        );
+    };
+    song("hits/1.mp3", 300, "Anna", "1", "2000");
+    song("hits/2.mp3", 400, "Boris", "2", "2001");
+    // A copy with its own year, read before the compilation.
+    song("copies/anna.mp3", 300, "Anna", "1", "1999");
+    let check = || {
+        let albums = setup.library.albums(10, 0).unwrap();
+        assert_eq!(albums.len(), 1, "{albums:?}");
+        assert_eq!((albums[0].year, albums[0].track_count), (None, 2));
+    };
+    setup.run(&setup.scan(), &Cancel::new());
+    check();
+    fs::remove_dir_all(setup.music.join("hits")).unwrap();
+    setup.run(&setup.scan(), &Cancel::new());
+    check();
+}

@@ -5,12 +5,16 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
+use spotless_core::TrackId;
+
 /// The name a compilation is filed under; the one common in tags themselves.
 pub(crate) const VARIOUS_ARTISTS: &str = "Various Artists";
 
 /// A file that states an album.
 #[derive(Clone, Debug)]
 pub(crate) struct Member {
+    /// The track of the file's content, which copies of it share.
+    pub(crate) content: TrackId,
     pub(crate) folder: PathBuf,
     pub(crate) album: String,
     /// Stated by the file; files that state one join the group so the others can take it.
@@ -25,7 +29,8 @@ pub(crate) struct Member {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Album {
     pub(crate) artist: String,
-    pub(crate) year: Option<i32>,
+    /// `None` when no file states a year.
+    pub(crate) year: Option<Option<i32>>,
 }
 
 /// For every member whose folder and album title join files of several artists into one
@@ -51,25 +56,38 @@ pub(crate) fn shared_albums(members: &[Member]) -> Vec<Option<Album>> {
 }
 
 fn shared_album(group: &[&Member]) -> Option<Album> {
+    // A copy of a file is not another track of the album.
+    let mut contents = HashSet::new();
+    let tracks: Vec<&Member> = group
+        .iter()
+        .copied()
+        .filter(|member| contents.insert(member.content))
+        .collect();
     // Two albums of one title dumped into one folder repeat their track numbers.
-    if repeats_a_number(group) {
+    if repeats_a_number(&tracks) {
         return None;
     }
-    let mut stated = group.iter().filter_map(|member| {
-        member
-            .album_artist
-            .as_deref()
-            .map(|artist| (artist, member.year))
-    });
-    if let Some((artist, year)) = stated.next() {
-        return stated.all(|(other, _)| other == artist).then(|| Album {
-            artist: artist.to_owned(),
-            year,
-        });
+    let tagged: Vec<&Member> = group
+        .iter()
+        .copied()
+        .filter(|member| member.album_artist.is_some())
+        .collect();
+    if let Some(artist) = tagged.first().and_then(|first| first.album_artist.as_ref()) {
+        return tagged
+            .iter()
+            .all(|member| member.album_artist.as_ref() == Some(artist))
+            .then(|| Album {
+                artist: artist.clone(),
+                year: tagged
+                    .iter()
+                    .find_map(|member| member.year)
+                    .map(Some)
+                    .or_else(|| group_year(group)),
+            });
     }
     // In the order of the members, so the choice between spellings does not change from one
     // import to the next.
-    let artists: Vec<&str> = group
+    let artists: Vec<&str> = tracks
         .iter()
         .filter_map(|member| member.artist.as_deref())
         .collect();
@@ -81,14 +99,21 @@ fn shared_album(group: &[&Member]) -> Option<Album> {
         Some(main) => main.to_owned(),
         // A compilation numbers every track; without numbers nothing tells it apart from
         // unrelated albums.
-        None if group.iter().all(|member| member.track.is_some()) => VARIOUS_ARTISTS.to_owned(),
+        None if tracks.iter().all(|member| member.track.is_some()) => VARIOUS_ARTISTS.to_owned(),
         None => return None,
     };
-    let year = group[0].year;
     Some(Album {
         artist,
-        year: year.filter(|_| group.iter().all(|member| member.year == year)),
+        year: group_year(group),
     })
+}
+
+/// The one year the files state, no year when they state different ones, and `None` when none
+/// states any. A file without a year does not disagree.
+fn group_year(group: &[&Member]) -> Option<Option<i32>> {
+    let mut years = group.iter().filter_map(|member| member.year);
+    let first = years.next()?;
+    Some(years.all(|year| year == first).then_some(first))
 }
 
 /// The artist, alone or with guests, of at least three quarters of `artists`: one stray
@@ -115,7 +140,18 @@ fn same_name(one: &str, other: &str) -> bool {
     one.to_lowercase() == other.to_lowercase()
 }
 
-const FEATURED: [&str; 6] = [" feat", " ft.", " ft ", " featuring ", " (feat", " (ft"];
+/// The marks end in a period or a space, so that "Feathers" is not read as "feat".
+const FEATURED: [&str; 9] = [
+    " feat.",
+    " feat ",
+    " ft.",
+    " ft ",
+    " featuring ",
+    " (feat.",
+    " (feat ",
+    " (ft.",
+    " (ft ",
+];
 
 /// `name` without the featured guests it names.
 fn without_featured(name: &str) -> &str {
@@ -156,6 +192,7 @@ mod tests {
 
     fn member(folder: &str, artist: &str, track: Option<u32>, year: Option<i32>) -> Member {
         Member {
+            content: TrackId::generate(),
             folder: PathBuf::from(folder),
             album: "Hits".to_owned(),
             album_artist: None,
@@ -182,7 +219,7 @@ mod tests {
         let albums = shared_albums(&members);
         let expected = Some(Album {
             artist: VARIOUS_ARTISTS.to_owned(),
-            year: None,
+            year: Some(None),
         });
         assert_eq!(albums, [expected.clone(), expected]);
     }
@@ -199,7 +236,7 @@ mod tests {
             album.as_ref()
                 == Some(&Album {
                     artist: "Queen".to_owned(),
-                    year: Some(1981),
+                    year: Some(Some(1981)),
                 })
         }));
     }
@@ -229,6 +266,8 @@ mod tests {
             ("Muse", "Museum"),
             ("Air", "Air Supply"),
             ("Queen", "Queen Latifah"),
+            ("Sun", "Sun Feathers"),
+            ("Little", "Little Feat"),
         ] {
             let words = [
                 member("a", short, Some(1), None),
@@ -309,6 +348,43 @@ mod tests {
         // The same numbers again: two albums, not one.
         let two = [tagged, member("a", "Anna", Some(1), None)];
         assert_eq!(artists(&two), [None, None]);
+    }
+
+    #[test]
+    fn a_copy_of_a_track_is_not_another_track() {
+        let first = member("a", "Anna", Some(1), None);
+        let members = [first.clone(), first, member("a", "Boris", Some(2), None)];
+        assert!(
+            artists(&members)
+                .iter()
+                .all(|artist| artist.as_deref() == Some(VARIOUS_ARTISTS))
+        );
+    }
+
+    #[test]
+    fn the_year_of_an_album_is_the_one_its_files_state() {
+        let years = |years: [Option<i32>; 3]| {
+            let members = [
+                member("a", "Queen", Some(1), years[0]),
+                member("a", "Queen feat. X", Some(2), years[1]),
+                member("a", "Queen", Some(3), years[2]),
+            ];
+            shared_albums(&members)[0].as_ref().unwrap().year
+        };
+        assert_eq!(years([None, None, None]), None);
+        assert_eq!(years([None, Some(1981), Some(1981)]), Some(Some(1981)));
+        assert_eq!(years([Some(1981), None, Some(1991)]), Some(None));
+
+        // A file with the album artist but no year does not hide the year of the others.
+        let tagged = Member {
+            album_artist: Some("Queen".to_owned()),
+            ..member("a", "Queen", Some(1), None)
+        };
+        let members = [tagged, member("a", "Queen", Some(2), Some(1981))];
+        assert_eq!(
+            shared_albums(&members)[0].as_ref().unwrap().year,
+            Some(Some(1981))
+        );
     }
 
     #[test]

@@ -161,16 +161,24 @@ fn apply_tags(library: &Library, mut seen: Vec<Seen>, cancel: &Cancel, report: &
         let Some(member) = file.member.take() else {
             continue;
         };
-        if let Some(album) = albums.next().flatten()
-            && member.album_artist.is_none()
-        {
+        let Some(album) = albums.next().flatten() else {
+            continue;
+        };
+        if member.album_artist.is_none() {
             file.tags.album = Some(AlbumUpdate {
                 title: member.album.clone(),
                 artist: Some(album.artist),
-                year: Some(album.year),
+                year: album.year,
             });
-            file.member = Some(member);
+        } else if let Some(own) = &mut file.tags.album
+            && own.year.is_none()
+            && matches!(album.year, Some(Some(_)))
+        {
+            own.year = album.year;
+        } else {
+            continue;
         }
+        file.member = Some(member);
     }
 
     let mut tracks: BTreeMap<TrackId, Vec<Seen>> = BTreeMap::new();
@@ -298,7 +306,7 @@ fn import_one(
             track: track_id,
             created,
             tags: stated_tags(&ingested),
-            member: member(&ingested, &candidate.relative),
+            member: member(&ingested, &candidate.relative, track_id),
             relative: candidate.relative.clone(),
         })
     };
@@ -326,21 +334,31 @@ fn stated_tags(ingested: &Ingested) -> TagUpdate {
     }
 }
 
-/// The album of an earlier file over that of a later one; for one title, field by field.
+/// The album of an earlier file over that of a later one; for one title, field by field. A
+/// file that knows the album artist, from its tag or its folder, also decides the year: a
+/// stray copy would otherwise move a track to an album of another year.
 fn merge_albums(first: Option<AlbumUpdate>, later: Option<AlbumUpdate>) -> Option<AlbumUpdate> {
     match (first, later) {
-        (Some(first), Some(later)) if first.title == later.title => Some(AlbumUpdate {
-            title: first.title,
-            artist: first.artist.or(later.artist),
-            year: first.year.or(later.year),
-        }),
+        (Some(first), Some(later)) if first.title == later.title => {
+            let (decides, other) = if first.artist.is_none() && later.artist.is_some() {
+                (later, first)
+            } else {
+                (first, later)
+            };
+            Some(AlbumUpdate {
+                title: decides.title,
+                artist: decides.artist.or(other.artist),
+                year: decides.year.or(other.year),
+            })
+        }
         (first, later) => first.or(later),
     }
 }
 
-fn member(ingested: &Ingested, relative: &Path) -> Option<Member> {
+fn member(ingested: &Ingested, relative: &Path, content: TrackId) -> Option<Member> {
     let tags = &ingested.tags;
     Some(Member {
+        content,
         folder: relative.parent().map(Path::to_path_buf).unwrap_or_default(),
         album: tags.album.clone()?,
         album_artist: tags.album_artist.clone(),
