@@ -148,7 +148,7 @@ pub(crate) struct Store {
     commits: AtomicU32,
     gate: ReaderGate,
     /// Present when SQLite locks the shared memory through one handle per process
-    /// (`db::uses_shared_lock_handle`); every transaction then holds it.
+    /// (`db::runs_one_transaction_at_a_time`); every transaction then holds it.
     serial: Option<Turns>,
 }
 
@@ -166,7 +166,7 @@ impl Drop for Store {
 
 impl Store {
     pub(crate) fn new(writer: Connection, path: PathBuf) -> Self {
-        let serial = db::uses_shared_lock_handle(&path).then(Turns::default);
+        let serial = db::runs_one_transaction_at_a_time(&path).then(Turns::default);
         Self {
             readers: Mutex::new(Vec::new()),
             writer: Mutex::new(writer),
@@ -1116,7 +1116,7 @@ mod tests {
         while deep.as_os_str().len() < 300 {
             deep.push("a-rather-long-directory-name");
         }
-        assert!(db::uses_shared_lock_handle(&deep.join("library.db")));
+        assert!(db::runs_one_transaction_at_a_time(&deep.join("library.db")));
         assert_log_truncated_after_overlap(&deep, 150);
     }
 

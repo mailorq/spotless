@@ -1,32 +1,38 @@
 # Spotless
 
-Lightweight open-source desktop audio player and importer for a local, offline-first music library.
+Lightweight open-source desktop audio player for a local music library of your own files. It works without a network.
 
-Status: early development. Implemented: the workspace and CI, the library storage layer (database, file pool, playlists), the audio engine (decoding of FLAC, MP3, AAC, ALAC and Vorbis, queue, shuffle and repeat, seek, volume, output device handling), a player interface (track list, queue, transport controls, light and dark themes, Russian and English), and the checking pipeline for incoming files (container detection, ffprobe rules, remux into a clean container, decode check). The pipeline is not connected to the interface yet, and no build of ffmpeg ships with the application, so the library is filled only through the storage API. Everything else under "Design goals" is not implemented yet.
+Status: early development. Implemented: the library storage layer (SQLite database, content-addressed file pool), the audio engine (FLAC, MP3, AAC, ALAC and Vorbis, queue, shuffle and repeat, seek, volume, output device handling), the import of a folder with a preview and a report, and an interface with track, album and artist lists, a queue, a player bar, light and dark themes, Russian and English. Playlists exist in the storage layer only; search, settings and the editing of tags are not implemented.
 
-## Design goals (mostly not implemented yet)
+Release builds cannot import yet: the import needs `ffmpeg` and `ffprobe`, and no build of them ships with the application (decision 0012). A development build takes them from the folder in `SPOTLESS_TOOLS_DIR`.
 
-- Offline-first: playback, search and library management work without a network. The network is meant to be used only for import, metadata lookup and updates.
+## How it works
+
+- Put your music in a folder and import it. The files are copied into the library; yours are only read. Every file is checked and rewritten into a clean container before it enters.
+- Titles, artists and albums come from the tags of the files. A missing title is replaced by the file name, a missing artist is shown as unknown. Nothing is looked up online.
+- The library is a SQLite database plus a file pool. A track in many playlists is stored once. Keep the library on a local disk: network shares and cloud-synchronized folders are not supported.
 - No telemetry, no accounts, no server component. This describes the application's own code; the operating system's web component (WebView2 on Windows, WebKit elsewhere) is outside the project's control.
-- Local library: a SQLite database plus a content-addressed file pool (implemented). Playlists are references to tracks, so a track added to many playlists is stored once. A library must be kept on a local disk: network shares and cloud-synchronized folders are not supported.
-- Spotify and Apple Music links are meant to be used only to read track lists. The project's own code does not download or record audio from them and does not decrypt DRM-protected content. See [DISCLAIMER.md](DISCLAIMER.md).
+- The application brings no music itself and has no downloader. Other places to bring audio from can be added as [track sources](docs/extending.md).
 
 ## Stack
 
-Tauri v2, Rust workspace, React and TypeScript frontend. `ffmpeg` and `ffprobe` run as independent sidecar binaries that are checked against pinned hashes before they start; `yt-dlp` is planned the same way.
+Tauri v2, Rust workspace, React and TypeScript frontend. `ffmpeg` and `ffprobe` run as independent sidecar binaries that are checked against pinned hashes before they start.
 
 ## Layout
 
 | Path | Purpose |
 |---|---|
-| `crates/core` | Domain types and validation, no I/O |
+| `crates/core` | Domain types and validation, the track source trait, no I/O |
 | `crates/audio` | Playback engine, queue, decoding, resampling, output device |
+| `crates/import` | Folder scan and import of the files found |
 | `crates/ingest` | Quarantine, container detection, ffprobe rules, remux or conversion, result checks |
-| `crates/metadata` | Source resolving, track matching, tags, cover art (empty) |
+| `crates/metadata` | Reading of the tags |
 | `crates/sidecar` | Lookup, hash check and constrained execution of ffmpeg and ffprobe |
-| `crates/storage` | SQLite library database, content-addressed file pool, playlists, library lock |
+| `crates/storage` | SQLite library database, content-addressed file pool, playlists, job table, library lock |
+| `crates/net` | Checked https client for track sources, unused by the application |
+| `crates/jobs` | Background job runner, unused by the application |
 | `src-tauri` | Tauri adapter: commands, events, window, navigation guard, media keys (Windows) |
-| `src` | React frontend: track list, queue, player bar, themes, translations |
+| `src` | React frontend: lists, queue, player bar, import dialog, themes, translations |
 | `docs/decisions` | Decision records with sources |
 
 ## Development

@@ -24,7 +24,7 @@ Date verified: 2026-10-19 (docs.rs, doc.rust-lang.org, learn.microsoft.com)
 - Garbage collection deletes a file only if no track references it and both the database record and the marker exist. A record copied into a backup or an older database has no marker once the operation finished, because markers live outside the database and markers without a record are removed on open; such files are reported as unindexed and kept, so a stale or replaced database can never cause music to be deleted. Importing the same content again indexes such a file. It refuses to run when `quick_check` fails or a pool directory is a link, and it continues past files that cannot be removed. Unknown entries and database rows are never removed.
 - Staging files left by an interrupted import are handled when the library is opened: a copy matching a track whose file is missing or damaged restores that file, a copy that cannot be moved yet (for example, the damaged file is held open) is kept for the next open, anything else is discarded. Only names of the form `{hyphenated uuid}.part` are touched.
 - The library root must not be writable by other users; hard links planted by someone with write access to the root are outside this design.
-- Deduplication by content hash only catches identical bytes; identity-based deduplication (ISRC, MusicBrainz, provider id) is a separate mechanism that the pool does not provide.
+- Deduplication by content hash only catches identical bytes; recognizing the same recording by an identifier such as ISRC is a separate mechanism that the pool does not provide.
 
 ## Sources
 

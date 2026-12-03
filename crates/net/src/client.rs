@@ -105,13 +105,13 @@ enum Links {
 ///
 /// ```no_run
 /// # async fn load(client: &spotless_net::HttpClient) {
-/// let _ = client.get("https://musicbrainz.org/").await;
+/// let _ = client.get("https://example.org/").await;
 /// # }
 /// ```
 ///
 /// ```compile_fail
 /// # async fn load(client: &spotless_net::HttpClient) {
-/// let _ = client.fetch("https://musicbrainz.org/").await;
+/// let _ = client.fetch("https://example.org/").await;
 /// # }
 /// ```
 #[derive(Debug)]

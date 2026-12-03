@@ -1,6 +1,6 @@
 [package]
 name = "spotless-metadata"
-description = "Source resolving, track matching, tags and cover art"
+description = "Reading of the tags that ffprobe reports"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
