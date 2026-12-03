@@ -358,6 +358,7 @@ pub struct ImportProgress {
     pub duplicates: usize,
     pub refused: usize,
     pub failed: usize,
+    pub updated: usize,
 }
 
 impl From<Progress> for ImportProgress {
@@ -369,6 +370,7 @@ impl From<Progress> for ImportProgress {
             duplicates: progress.duplicates,
             refused: progress.refused,
             failed: progress.failed,
+            updated: progress.updated,
         }
     }
 }
@@ -629,6 +631,7 @@ mod tests {
                 duplicates: 0,
                 refused: 1,
                 failed: 0,
+                updated: 0,
             },
             refused: vec![(PathBuf::from("cut.flac"), Rejection::Truncated)],
             failed: vec![(PathBuf::from("gone.mp3"), Failure::Io)],
@@ -639,7 +642,7 @@ mod tests {
             serde_json::json!({
                 "progress": {
                     "total": 3, "done": 2, "imported": 1,
-                    "duplicates": 0, "refused": 1, "failed": 0,
+                    "duplicates": 0, "refused": 1, "failed": 0, "updated": 0,
                 },
                 "refused": [{ "path": "cut.flac", "reason": "truncated" }],
                 "failed": [{ "path": "gone.mp3", "reason": "io" }],

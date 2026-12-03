@@ -227,3 +227,94 @@ fn albums_of_different_artists_with_the_same_title_stay_apart() {
         ]
     );
 }
+
+/// Writes a tone of `frequency` with `tags` to `relative` below the music folder.
+fn tagged(setup: &common::Setup, relative: &str, frequency: u32, tags: &[(&str, &str)]) {
+    let path = setup.music.join(relative);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let ffmpeg = setup
+        .tools
+        .join(format!("ffmpeg{}", std::env::consts::EXE_SUFFIX));
+    let mut command = std::process::Command::new(ffmpeg);
+    command.args(["-v", "error", "-y", "-f", "lavfi", "-i"]);
+    command.arg(format!("sine=frequency={frequency}:duration=3"));
+    command.args(["-c:a", "libmp3lame"]);
+    for (key, value) in tags {
+        command.args(["-metadata", &format!("{key}={value}")]);
+    }
+    assert!(command.arg(&path).status().unwrap().success());
+}
+
+#[test]
+fn importing_again_after_editing_tags_updates_the_track() {
+    let Some(setup) = setup() else { return };
+    tagged(
+        &setup,
+        "song.mp3",
+        440,
+        &[("title", "Wrong"), ("artist", "A"), ("album", "Old")],
+    );
+    setup.run(&setup.scan(), &Cancel::new());
+    let before = setup.library.tracks(10, 0).unwrap();
+
+    tagged(
+        &setup,
+        "song.mp3",
+        440,
+        &[("title", "Right"), ("artist", "B")],
+    );
+    let report = setup.run(&setup.scan(), &Cancel::new());
+    assert_eq!(
+        (report.progress.duplicates, report.progress.updated),
+        (1, 1)
+    );
+    let after = setup.library.tracks(10, 0).unwrap();
+    assert_eq!(after.len(), 1);
+    assert_eq!(after[0].id, before[0].id);
+    assert_eq!(after[0].title, "Right");
+    assert_eq!(after[0].artists, ["B"]);
+    // A tag the file no longer states stays.
+    assert_eq!(after[0].album.as_ref().unwrap().title, "Old");
+
+    let again = setup.run(&setup.scan(), &Cancel::new());
+    assert_eq!(again.progress.updated, 0);
+}
+
+#[test]
+fn copies_with_other_tags_take_those_of_the_first_file() {
+    let Some(setup) = setup() else { return };
+    tagged(
+        &setup,
+        "b/copy.mp3",
+        440,
+        &[("title", "Second"), ("track", "7")],
+    );
+    tagged(&setup, "a/copy.mp3", 440, &[("title", "First")]);
+    let report = setup.run(&setup.scan(), &Cancel::new());
+    assert_eq!(report.progress.imported, 1);
+    assert_eq!(report.progress.updated, 0);
+    let tracks = setup.library.tracks(10, 0).unwrap();
+    assert_eq!(tracks[0].title, "First");
+    assert_eq!(tracks[0].track_number, Some(7));
+}
+
+#[test]
+fn a_compilation_in_one_folder_is_one_album() {
+    let Some(setup) = setup() else { return };
+    for (index, artist) in ["Anna", "Boris", "Clara"].iter().enumerate() {
+        let number = (index + 1).to_string();
+        tagged(
+            &setup,
+            &format!("hits/{index}.mp3"),
+            300 + 100 * index as u32,
+            &[("album", "Hits"), ("artist", artist), ("track", &number)],
+        );
+    }
+    setup.run(&setup.scan(), &Cancel::new());
+    let albums = setup.library.albums(10, 0).unwrap();
+    assert_eq!(albums.len(), 1);
+    assert_eq!(albums[0].artist.as_deref(), Some("Various Artists"));
+    assert_eq!(albums[0].track_count, 3);
+    let again = setup.run(&setup.scan(), &Cancel::new());
+    assert_eq!(again.progress.updated, 0);
+}

@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use spotless_core::{NewAlbum, NewTrack, TextKind, storable_text};
+use spotless_core::{NewAlbum, NewTrack, TagUpdate, TextKind, TrackId, storable_text};
 use spotless_ingest::{Ingest, IngestError, Ingested, Rejection, StorageMode};
 use spotless_sidecar::Cancel;
 use spotless_storage::Library;
 
+use crate::compilation::{Member, shared_albums};
 use crate::scan::Candidate;
 
 /// The shortest time between two progress reports; the last one always comes.
@@ -41,6 +43,9 @@ pub struct Progress {
     pub duplicates: usize,
     pub refused: usize,
     pub failed: usize,
+    /// Tracks that were in the library before and got other tags. Known once all files
+    /// are done.
+    pub updated: usize,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -52,18 +57,30 @@ pub struct ImportReport {
     pub stopped: Option<Stop>,
 }
 
+/// A file that reached the library, as a new track or as a copy of one already there.
+struct Seen {
+    /// Its place among the candidates.
+    index: usize,
+    track: TrackId,
+    created: bool,
+    tags: TagUpdate,
+    /// Present when the file states an album and no album artist.
+    member: Option<Member>,
+    relative: PathBuf,
+}
+
 enum Outcome {
-    Imported,
-    Duplicate,
+    Imported(Box<Seen>),
+    Duplicate(Box<Seen>),
     Refused(Rejection),
     Failed(Failure),
     Stopped(Stop),
 }
 
 /// Imports the scanned files, `workers` at a time: each goes through the ingest pipeline
-/// and, if it passes, into the library with the metadata its tags give. The source files are
-/// only read. `progress` hears from the import at most ten times a second and once at the
-/// end.
+/// and, if it passes, into the library with the metadata its tags give. A file whose content
+/// is already there updates that track with the tags it states. The source files are only
+/// read. `progress` hears from the import at most ten times a second and once at the end.
 pub fn import(
     candidates: &[Candidate],
     ingest: &Ingest,
@@ -83,17 +100,23 @@ pub fn import(
         ..ImportReport::default()
     });
     let reported = Mutex::new(None::<Instant>);
+    let seen = Mutex::new(Vec::new());
     let worker = || {
         loop {
             if stopping.load(Ordering::SeqCst) {
                 return;
             }
-            let Some(candidate) = candidates.get(next.fetch_add(1, Ordering::SeqCst)) else {
+            let index = next.fetch_add(1, Ordering::SeqCst);
+            let Some(candidate) = candidates.get(index) else {
                 return;
             };
-            let outcome = import_one(candidate, ingest, library, mode, cancel);
+            let mut outcome = import_one(candidate, ingest, library, mode, cancel);
+            if let Outcome::Imported(file) | Outcome::Duplicate(file) = &mut outcome {
+                file.index = index;
+            }
             let mut report = report.lock().unwrap_or_else(PoisonError::into_inner);
-            if record(&mut report, candidate, outcome) {
+            let mut seen = seen.lock().unwrap_or_else(PoisonError::into_inner);
+            if record(&mut report, &mut seen, candidate, outcome) {
                 stopping.store(true, Ordering::SeqCst);
             }
             let mut last = reported.lock().unwrap_or_else(PoisonError::into_inner);
@@ -112,18 +135,90 @@ pub fn import(
     if report.stopped.is_none() && cancel.is_cancelled() {
         report.stopped = Some(Stop::Cancelled);
     }
+    let seen = seen.into_inner().unwrap_or_else(PoisonError::into_inner);
+    apply_tags(library, seen, &mut report);
     report.refused.sort_by(|a, b| a.0.cmp(&b.0));
     report.failed.sort_by(|a, b| a.0.cmp(&b.0));
     progress(report.progress);
     report
 }
 
+/// Gives every track the tags of all files that hold its content, those of the first file
+/// first, so the result does not depend on which worker finished first, and files the albums
+/// that several artists share.
+fn apply_tags(library: &Library, mut seen: Vec<Seen>, report: &mut ImportReport) {
+    seen.sort_by_key(|file| file.index);
+    let members: Vec<Member> = seen.iter().filter_map(|file| file.member.clone()).collect();
+    let mut albums = shared_albums(&members).into_iter();
+    for file in &mut seen {
+        if let Some(member) = &file.member
+            && let Some(album) = albums.next().flatten()
+        {
+            file.tags.album = Some(NewAlbum {
+                title: member.album.clone(),
+                artist: Some(album.artist),
+                year: album.year,
+            });
+        }
+    }
+
+    let mut tracks: BTreeMap<TrackId, Vec<Seen>> = BTreeMap::new();
+    for file in seen {
+        tracks.entry(file.track).or_default().push(file);
+    }
+    for (track, files) in tracks {
+        let created = files.iter().any(|file| file.created);
+        // A new track of one file already holds its tags unless its album is shared.
+        if created && files.len() == 1 && files[0].member.is_none() {
+            continue;
+        }
+        let tags = files
+            .iter()
+            .rev()
+            .fold(TagUpdate::default(), |tags, file| TagUpdate {
+                title: file.tags.title.clone().or(tags.title),
+                artists: if file.tags.artists.is_empty() {
+                    tags.artists
+                } else {
+                    file.tags.artists.clone()
+                },
+                album: file.tags.album.clone().or(tags.album),
+                track_number: file.tags.track_number.or(tags.track_number),
+                disc_number: file.tags.disc_number.or(tags.disc_number),
+            });
+        match library.update_tags(track, &tags) {
+            Ok(changed) => report.progress.updated += usize::from(changed && !created),
+            Err(error) if error.is_disk_full() => {
+                report.stopped = Some(Stop::NoSpace);
+                return;
+            }
+            Err(_) => {
+                report.progress.failed += 1;
+                report
+                    .failed
+                    .push((files[0].relative.clone(), Failure::Storage));
+            }
+        }
+    }
+}
+
 /// Adds the outcome of one file and returns whether the import has to stop.
-fn record(report: &mut ImportReport, candidate: &Candidate, outcome: Outcome) -> bool {
+fn record(
+    report: &mut ImportReport,
+    seen: &mut Vec<Seen>,
+    candidate: &Candidate,
+    outcome: Outcome,
+) -> bool {
     let relative = candidate.relative.clone();
     match outcome {
-        Outcome::Imported => report.progress.imported += 1,
-        Outcome::Duplicate => report.progress.duplicates += 1,
+        Outcome::Imported(file) => {
+            report.progress.imported += 1;
+            seen.push(*file);
+        }
+        Outcome::Duplicate(file) => {
+            report.progress.duplicates += 1;
+            seen.push(*file);
+        }
         Outcome::Refused(rejection) => {
             report.progress.refused += 1;
             report.refused.push((relative, rejection));
@@ -161,12 +256,56 @@ fn import_one(
         Err(IngestError::Io { .. }) => return Outcome::Failed(Failure::Io),
     };
     let track = new_track(&ingested, &candidate.relative);
+    let seen = |track_id, created| {
+        Box::new(Seen {
+            index: 0,
+            track: track_id,
+            created,
+            tags: stated_tags(&ingested),
+            member: member(&ingested, &candidate.relative),
+            relative: candidate.relative.clone(),
+        })
+    };
     match library.import_file(ingested.path(), &track) {
-        Ok(outcome) if outcome.created => Outcome::Imported,
-        Ok(_) => Outcome::Duplicate,
+        Ok(outcome) if outcome.created => Outcome::Imported(seen(outcome.track_id, true)),
+        Ok(outcome) => Outcome::Duplicate(seen(outcome.track_id, false)),
         Err(error) if error.is_disk_full() => Outcome::Stopped(Stop::NoSpace),
         Err(_) => Outcome::Failed(Failure::Storage),
     }
+}
+
+/// The tags the file states, without the stand-ins of `new_track`.
+fn stated_tags(ingested: &Ingested) -> TagUpdate {
+    let tags = &ingested.tags;
+    TagUpdate {
+        title: tags.title.clone(),
+        artists: tags.artists.clone(),
+        album: tags.album.clone().map(|title| NewAlbum {
+            title,
+            artist: tags
+                .album_artist
+                .clone()
+                .or_else(|| tags.artists.first().cloned()),
+            year: tags.year,
+        }),
+        track_number: tags.track_number,
+        disc_number: tags.disc_number,
+    }
+}
+
+fn member(ingested: &Ingested, relative: &Path) -> Option<Member> {
+    let tags = &ingested.tags;
+    if tags.album_artist.is_some() {
+        return None;
+    }
+    Some(Member {
+        folder: relative.parent().map(Path::to_path_buf).unwrap_or_default(),
+        album: tags.album.clone()?,
+        artist: tags.artists.first().cloned(),
+        disc: tags.disc_number,
+        track: tags.track_number,
+        year: tags.year,
+    })
 }
 
 /// The metadata of a checked file: its tags, with the file name as the title where the tags
