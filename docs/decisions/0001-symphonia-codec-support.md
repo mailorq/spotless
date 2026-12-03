@@ -13,7 +13,7 @@ Date verified: 2026-10-18
 ## Decision
 
 - Enable `aac`, `alac`, `mp3`, `isomp4` in addition to the defaults.
-- Opus is not decoded natively. For sources that only offer Opus the ingest pipeline transcodes to a supported format with ffmpeg and shows a warning. The yt-dlp format selector prefers decodable codecs (AAC in m4a) in "Original" mode.
+- Opus is not decoded natively. The ingest pipeline converts an Opus file to a supported format with ffmpeg and says so in the result.
 - Using libopus through the adapter requires a separate ADR because it adds a C dependency.
 
 ## License notes
