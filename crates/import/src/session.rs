@@ -66,7 +66,8 @@ struct Seen {
     tags: TagUpdate,
     /// The title the track gets when no file of its content states one.
     stand_in: String,
-    /// Present when the file states an album and no album artist.
+    /// Present when the file states an album; after the albums of folders are known, only
+    /// when its album is to be changed.
     member: Option<Member>,
     relative: PathBuf,
 }
@@ -157,14 +158,18 @@ fn apply_tags(library: &Library, mut seen: Vec<Seen>, cancel: &Cancel, report: &
     let members: Vec<Member> = seen.iter().filter_map(|file| file.member.clone()).collect();
     let mut albums = shared_albums(&members).into_iter();
     for file in &mut seen {
-        if let Some(member) = &file.member
-            && let Some(album) = albums.next().flatten()
+        let Some(member) = file.member.take() else {
+            continue;
+        };
+        if let Some(album) = albums.next().flatten()
+            && member.album_artist.is_none()
         {
             file.tags.album = Some(AlbumUpdate {
                 title: member.album.clone(),
                 artist: Some(album.artist),
                 year: Some(album.year),
             });
+            file.member = Some(member);
         }
     }
 
@@ -328,12 +333,10 @@ fn merge_albums(first: Option<AlbumUpdate>, later: Option<AlbumUpdate>) -> Optio
 
 fn member(ingested: &Ingested, relative: &Path) -> Option<Member> {
     let tags = &ingested.tags;
-    if tags.album_artist.is_some() {
-        return None;
-    }
     Some(Member {
         folder: relative.parent().map(Path::to_path_buf).unwrap_or_default(),
         album: tags.album.clone()?,
+        album_artist: tags.album_artist.clone(),
         artist: tags.artists.first().cloned(),
         disc: tags.disc_number,
         track: tags.track_number,

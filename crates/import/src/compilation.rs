@@ -8,11 +8,13 @@ use std::path::PathBuf;
 /// The name a compilation is filed under; the one common in tags themselves.
 pub(crate) const VARIOUS_ARTISTS: &str = "Various Artists";
 
-/// A file that states an album and no album artist.
+/// A file that states an album.
 #[derive(Clone, Debug)]
 pub(crate) struct Member {
     pub(crate) folder: PathBuf,
     pub(crate) album: String,
+    /// Stated by the file; files that state one join the group so the others can take it.
+    pub(crate) album_artist: Option<String>,
     pub(crate) artist: Option<String>,
     pub(crate) disc: Option<u32>,
     pub(crate) track: Option<u32>,
@@ -49,28 +51,34 @@ pub(crate) fn shared_albums(members: &[Member]) -> Vec<Option<Album>> {
 }
 
 fn shared_album(group: &[&Member]) -> Option<Album> {
+    // Two albums of one title dumped into one folder repeat their track numbers.
+    if repeats_a_number(group) {
+        return None;
+    }
+    let mut stated = group.iter().filter_map(|member| {
+        member
+            .album_artist
+            .as_deref()
+            .map(|artist| (artist, member.year))
+    });
+    if let Some((artist, year)) = stated.next() {
+        return stated.all(|(other, _)| other == artist).then(|| Album {
+            artist: artist.to_owned(),
+            year,
+        });
+    }
     // In the order of the members, so the choice between spellings does not change from one
     // import to the next.
     let artists: Vec<&str> = group
         .iter()
         .filter_map(|member| member.artist.as_deref())
         .collect();
-    // One spelling needs nothing; several spellings of one name are one artist.
+    // One spelling needs nothing.
     if artists.windows(2).all(|pair| pair[0] == pair[1]) {
         return None;
     }
-    // Two albums of one title dumped into one folder repeat their track numbers.
-    if repeats_a_number(group) {
-        return None;
-    }
-    // "Queen" and "Queen feat. Bowie" are one artist with guests.
-    let main = artists.iter().find(|main| {
-        artists
-            .iter()
-            .all(|other| same_name(other, main) || is_with_guests(other, main))
-    });
-    let artist = match main {
-        Some(main) => (*main).to_owned(),
+    let artist = match main_artist(&artists) {
+        Some(main) => main.to_owned(),
         // A compilation numbers every track; without numbers nothing tells it apart from
         // unrelated albums.
         None if group.iter().all(|member| member.track.is_some()) => VARIOUS_ARTISTS.to_owned(),
@@ -83,29 +91,54 @@ fn shared_album(group: &[&Member]) -> Option<Album> {
     })
 }
 
+/// The artist, alone or with guests, of at least three quarters of `artists`: one stray
+/// track does not turn an album into a compilation.
+fn main_artist<'a>(artists: &[&'a str]) -> Option<&'a str> {
+    let mut best: Option<(&str, usize)> = None;
+    for candidate in artists
+        .iter()
+        .flat_map(|artist| [*artist, without_featured(artist)])
+    {
+        let count = artists
+            .iter()
+            .filter(|artist| same_name(artist, candidate) || is_with_guests(artist, candidate))
+            .count();
+        if best.is_none_or(|(_, most)| count > most) {
+            best = Some((candidate, count));
+        }
+    }
+    best.filter(|(_, count)| count * 4 >= artists.len() * 3)
+        .map(|(artist, _)| artist)
+}
+
 fn same_name(one: &str, other: &str) -> bool {
     one.to_lowercase() == other.to_lowercase()
+}
+
+const FEATURED: [&str; 6] = [" feat", " ft.", " ft ", " featuring ", " (feat", " (ft"];
+
+/// `name` without the featured guests it names.
+fn without_featured(name: &str) -> &str {
+    name.char_indices()
+        .map(|(index, _)| index)
+        .find(|&index| {
+            let rest = name[index..].to_lowercase();
+            FEATURED.iter().any(|mark| rest.starts_with(mark))
+        })
+        .map_or(name, |index| name[..index].trim_end())
 }
 
 /// Whether `name` is `main` followed by the words that add guests. A name that merely begins
 /// with another, like "Queen Latifah" after "Queen", is someone else.
 fn is_with_guests(name: &str, main: &str) -> bool {
-    const JOINS: [&str; 11] = [
-        " feat",
-        " ft.",
-        " ft ",
-        " featuring ",
-        " (feat",
-        " (ft",
-        " & ",
-        " and ",
-        ", ",
-        " with ",
-        " x ",
-    ];
+    const JOINS: [&str; 5] = [" & ", " and ", ", ", " with ", " x "];
     let name = name.to_lowercase();
-    name.strip_prefix(&main.to_lowercase())
-        .is_some_and(|rest| JOINS.iter().any(|join| rest.starts_with(join)))
+    name.strip_prefix(&main.to_lowercase()).is_some_and(|rest| {
+        FEATURED
+            .iter()
+            .chain(&JOINS)
+            .any(|join| rest.starts_with(join))
+    })
 }
 
 fn repeats_a_number(group: &[&Member]) -> bool {
@@ -125,6 +158,7 @@ mod tests {
         Member {
             folder: PathBuf::from(folder),
             album: "Hits".to_owned(),
+            album_artist: None,
             artist: Some(artist.to_owned()),
             disc: None,
             track,
@@ -213,6 +247,68 @@ mod tests {
             member("a", "Simon & Garfunkel", Some(1), None),
         ];
         assert_eq!(artists(&both), [None, None]);
+    }
+
+    #[test]
+    fn an_artist_of_most_tracks_keeps_the_album() {
+        let mut mostly: Vec<Member> = (1..=9)
+            .map(|track| member("a", "Queen", Some(track), None))
+            .collect();
+        mostly.push(member("a", "Freddie Mercury", Some(10), None));
+        assert!(
+            artists(&mostly)
+                .iter()
+                .all(|a| a.as_deref() == Some("Queen"))
+        );
+
+        let guests = [
+            member("a", "Santana feat. Rob Thomas", Some(1), None),
+            member("a", "Santana feat. Eric Clapton", Some(2), None),
+            member("a", "Santana & Everlast", Some(3), None),
+        ];
+        assert!(
+            artists(&guests)
+                .iter()
+                .all(|a| a.as_deref() == Some("Santana"))
+        );
+
+        let band = [
+            member("a", "Earth, Wind & Fire", Some(1), None),
+            member("a", "Earth, Wind & Fire feat. The Emotions", Some(2), None),
+        ];
+        assert_eq!(artists(&band)[1].as_deref(), Some("Earth, Wind & Fire"));
+
+        // Two of three is not most of a compilation.
+        let two_of_three = [
+            member("a", "Anna", Some(1), None),
+            member("a", "Anna", Some(2), None),
+            member("a", "Boris", Some(3), None),
+        ];
+        assert_eq!(artists(&two_of_three)[0].as_deref(), Some(VARIOUS_ARTISTS));
+    }
+
+    #[test]
+    fn a_stated_album_artist_serves_the_files_without_one() {
+        let tagged = Member {
+            album_artist: Some("Queen".to_owned()),
+            ..member("a", "Queen", Some(1), None)
+        };
+        let members = [
+            tagged.clone(),
+            member("a", "Anna", Some(2), None),
+            member("a", "Boris", Some(3), None),
+        ];
+        assert_eq!(
+            artists(&members),
+            [
+                Some("Queen".to_owned()),
+                Some("Queen".to_owned()),
+                Some("Queen".to_owned())
+            ]
+        );
+        // The same numbers again: two albums, not one.
+        let two = [tagged, member("a", "Anna", Some(1), None)];
+        assert_eq!(artists(&two), [None, None]);
     }
 
     #[test]
