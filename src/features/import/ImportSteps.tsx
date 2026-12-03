@@ -245,6 +245,7 @@ function Counts({ progress }: { progress: ImportProgress }) {
   const counts = [
     ["import.count.imported", progress.imported],
     ["import.count.duplicates", progress.duplicates],
+    ["import.count.updated", progress.updated],
     ["import.count.refused", progress.refused],
     ["import.count.failed", progress.failed],
   ] as const;

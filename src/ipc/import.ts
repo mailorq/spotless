@@ -40,6 +40,8 @@ export interface ImportProgress {
   duplicates: number;
   refused: number;
   failed: number;
+  /** Tracks already in the library that got other tags; counted once all files are done. */
+  updated: number;
 }
 
 export const REFUSAL_CODES = [

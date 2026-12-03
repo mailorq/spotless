@@ -49,7 +49,7 @@ describe("import events", () => {
     const onProgress = vi.fn();
     const onFinished = vi.fn();
     await listenToImport({ onProgress, onFinished });
-    const progress = { total: 2, done: 1, imported: 1, duplicates: 0, refused: 0, failed: 0 };
+    const progress = { total: 2, done: 1, imported: 1, duplicates: 0, refused: 0, failed: 0, updated: 0 };
     const report: ImportFinished = { progress, refused: [], failed: [], stopped: "cancelled" };
     handlers.get("import://progress")?.({ payload: progress });
     handlers.get("import://finished")?.({ payload: report });

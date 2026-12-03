@@ -138,7 +138,7 @@ describe("import dialog", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Start import" }));
     await flush();
     act(() =>
-      useImportStore.getState().onProgress({ total: 1234, done: 617, imported: 600, duplicates: 10, refused: 5, failed: 2 }),
+      useImportStore.getState().onProgress({ total: 1234, done: 617, imported: 600, duplicates: 10, refused: 5, failed: 2, updated: 0 }),
     );
     const progress = screen.getByRole("progressbar", { name: "Importing" });
     expect(progress).toHaveAttribute("aria-valuenow", "617");
@@ -160,7 +160,7 @@ describe("import dialog", () => {
     await flush();
     act(() =>
       useImportStore.getState().onFinished({
-        progress: { total: 1234, done: 1234, imported: 1234, duplicates: 0, refused: 0, failed: 0 },
+        progress: { total: 1234, done: 1234, imported: 1234, duplicates: 0, refused: 0, failed: 0, updated: 0 },
         refused: [],
         failed: [],
         stopped: null,
@@ -175,7 +175,7 @@ describe("import dialog", () => {
 
   it("reports refused and failed files with their reasons in words", async () => {
     const report: ImportFinished = {
-      progress: { total: 10, done: 6, imported: 2, duplicates: 1, refused: 2, failed: 1 },
+      progress: { total: 10, done: 6, imported: 2, duplicates: 1, refused: 2, failed: 1, updated: 1 },
       refused: [
         { path: "a/cut.flac", reason: "truncated" },
         { path: "b/long.mp3", reason: "tooLong" },
@@ -189,6 +189,7 @@ describe("import dialog", () => {
     fireEvent.click(screen.getByRole("button", { name: "Import report" }));
     const dialog = screen.getByRole("dialog", { name: "Import stopped: the disk is full" });
     expect(dialog).toHaveTextContent("4 files were not tried.");
+    expect(dialog).toHaveTextContent("Tags updated1");
     expect(dialog).toHaveTextContent("Free some space");
     const refused = within(dialog).getByRole("region", { name: "Refused files" });
     expect(refused).toHaveTextContent("a/cut.flacThe file is shorter than its header says: it is cut off.");
@@ -205,7 +206,7 @@ describe("import dialog", () => {
     renderImport();
     act(() =>
       useImportStore.getState().onFinished({
-        progress: { total: 5, done: 2, imported: 2, duplicates: 0, refused: 0, failed: 0 },
+        progress: { total: 5, done: 2, imported: 2, duplicates: 0, refused: 0, failed: 0, updated: 0 },
         refused: [],
         failed: [],
         stopped: "failed",
@@ -221,7 +222,7 @@ describe("import dialog", () => {
     renderImport();
     act(() =>
       useImportStore.getState().onFinished({
-        progress: { total: 3, done: 3, imported: 3, duplicates: 0, refused: 0, failed: 0 },
+        progress: { total: 3, done: 3, imported: 3, duplicates: 0, refused: 0, failed: 0, updated: 0 },
         refused: [],
         failed: [],
         stopped: "cancelled",
