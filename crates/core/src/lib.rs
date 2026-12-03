@@ -8,6 +8,7 @@ mod job;
 mod media;
 mod model;
 mod player;
+mod source;
 mod url_policy;
 
 pub use backoff::jittered_backoff;
@@ -26,4 +27,5 @@ pub use model::{
     PlaylistItem, TextKind, Track, normalize_playlist_name, storable_text,
 };
 pub use player::{PlaybackStatus, RepeatMode, Volume};
+pub use source::{SourceError, SourceItem, TrackSource};
 pub use url_policy::{MAX_URL_LEN, UrlError, check_url, is_public_address};
