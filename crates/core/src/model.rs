@@ -19,6 +19,35 @@ pub struct NewAlbum {
     pub year: Option<i32>,
 }
 
+/// Metadata read from a file of a track already in the library. A field the file does not
+/// state stays as stored.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TagUpdate {
+    pub title: Option<String>,
+    pub artists: Vec<String>,
+    pub album: Option<NewAlbum>,
+    pub track_number: Option<u32>,
+    pub disc_number: Option<u32>,
+}
+
+impl TagUpdate {
+    /// Like `NewTrack::normalized`, for the fields that are present.
+    pub fn normalized(&self) -> Result<Self, DomainError> {
+        check_numbers(self.track_number, self.disc_number)?;
+        Ok(Self {
+            title: self
+                .title
+                .as_deref()
+                .map(|title| clean_text(title, "title", MAX_TITLE_CHARS))
+                .transpose()?,
+            artists: normalized_artists(&self.artists)?,
+            album: normalized_album(self.album.as_ref())?,
+            track_number: self.track_number,
+            disc_number: self.disc_number,
+        })
+    }
+}
+
 /// Metadata of a track that is about to enter the library. The content hash and the size
 /// are taken from the file pool, not from the caller.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -38,44 +67,10 @@ impl NewTrack {
     pub fn normalized(&self) -> Result<Self, DomainError> {
         let title = clean_text(&self.title, "title", MAX_TITLE_CHARS)?;
 
-        let mut artists: Vec<String> = Vec::new();
-        let mut seen: HashSet<&str> = HashSet::new();
-        for artist in &self.artists {
-            let trimmed = artist.trim();
-            if trimmed.is_empty() || !seen.insert(trimmed) {
-                continue;
-            }
-            if artists.len() == MAX_ARTISTS {
-                return Err(DomainError::field("artists", "too many artists"));
-            }
-            artists.push(clean_text(trimmed, "artist", MAX_NAME_CHARS)?);
-        }
+        let artists = normalized_artists(&self.artists)?;
+        let album = normalized_album(self.album.as_ref())?;
 
-        let album = match &self.album {
-            Some(album) if !album.title.trim().is_empty() => Some(NewAlbum {
-                title: clean_text(&album.title, "album", MAX_TITLE_CHARS)?,
-                artist: match album.artist.as_deref().map(str::trim) {
-                    Some(name) if !name.is_empty() => {
-                        Some(clean_text(name, "album artist", MAX_NAME_CHARS)?)
-                    }
-                    _ => None,
-                },
-                year: match album.year {
-                    Some(year) if !(0..=9999).contains(&year) => {
-                        return Err(DomainError::field("year", "out of range"));
-                    }
-                    year => year,
-                },
-            }),
-            _ => None,
-        };
-
-        if self.track_number == Some(0) {
-            return Err(DomainError::field("track number", "must be positive"));
-        }
-        if self.disc_number == Some(0) {
-            return Err(DomainError::field("disc number", "must be positive"));
-        }
+        check_numbers(self.track_number, self.disc_number)?;
         if self
             .duration_ms
             .is_some_and(|duration| i64::try_from(duration).is_err())
@@ -263,6 +258,54 @@ fn is_invisible(c: char) -> bool {
                 | '\u{E0000}'..='\u{E007F}'
                 | '\u{E0100}'..='\u{E01EF}'
         )
+}
+
+fn normalized_artists(names: &[String]) -> Result<Vec<String>, DomainError> {
+    let mut artists: Vec<String> = Vec::new();
+    let mut seen: HashSet<&str> = HashSet::new();
+    for artist in names {
+        let trimmed = artist.trim();
+        if trimmed.is_empty() || !seen.insert(trimmed) {
+            continue;
+        }
+        if artists.len() == MAX_ARTISTS {
+            return Err(DomainError::field("artists", "too many artists"));
+        }
+        artists.push(clean_text(trimmed, "artist", MAX_NAME_CHARS)?);
+    }
+    Ok(artists)
+}
+
+/// An album without a title is none.
+fn normalized_album(album: Option<&NewAlbum>) -> Result<Option<NewAlbum>, DomainError> {
+    let Some(album) = album.filter(|album| !album.title.trim().is_empty()) else {
+        return Ok(None);
+    };
+    Ok(Some(NewAlbum {
+        title: clean_text(&album.title, "album", MAX_TITLE_CHARS)?,
+        artist: match album.artist.as_deref().map(str::trim) {
+            Some(name) if !name.is_empty() => {
+                Some(clean_text(name, "album artist", MAX_NAME_CHARS)?)
+            }
+            _ => None,
+        },
+        year: match album.year {
+            Some(year) if !(0..=9999).contains(&year) => {
+                return Err(DomainError::field("year", "out of range"));
+            }
+            year => year,
+        },
+    }))
+}
+
+fn check_numbers(track: Option<u32>, disc: Option<u32>) -> Result<(), DomainError> {
+    if track == Some(0) {
+        return Err(DomainError::field("track number", "must be positive"));
+    }
+    if disc == Some(0) {
+        return Err(DomainError::field("disc number", "must be positive"));
+    }
+    Ok(())
 }
 
 fn clean_text(value: &str, field: &'static str, max_chars: usize) -> Result<String, DomainError> {

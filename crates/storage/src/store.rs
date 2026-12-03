@@ -10,7 +10,7 @@ use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehav
 use spotless_core::{
     AlbumId, AlbumRef, AlbumSummary, ArtistId, ArtistSummary, AudioContainer, AudioProperties,
     ContentHash, DomainError, NewAlbum, NewTrack, Playlist, PlaylistId, PlaylistItem,
-    PlaylistItemId, Track, TrackId,
+    PlaylistItemId, TagUpdate, Track, TrackId,
 };
 
 use crate::db;
@@ -713,6 +713,50 @@ pub(crate) enum DeletedFile {
 /// Deletes the database row and records its file as pending. The caller removes the file
 /// afterwards: a crash in between leaves a pending file for garbage collection, never a row
 /// without a file.
+/// Writes the fields `update` states over those of the track; returns whether any changed.
+/// Albums and artists left without tracks stay, as after a deletion.
+pub(crate) fn update_tags(
+    transaction: &Transaction<'_>,
+    id: TrackId,
+    update: &TagUpdate,
+) -> Result<bool> {
+    let track = get_track(transaction, id)?.ok_or(StorageError::NotFound("track"))?;
+    let old_album = track.album.as_ref().map(|album| album.id.to_string());
+    let album = match &update.album {
+        Some(album) => Some(find_or_create_album(transaction, album)?.to_string()),
+        None => old_album.clone(),
+    };
+    let title = update.title.clone().unwrap_or_else(|| track.title.clone());
+    let track_number = update.track_number.or(track.track_number);
+    let disc_number = update.disc_number.or(track.disc_number);
+    let artists_changed = !update.artists.is_empty() && update.artists != track.artists;
+    if title == track.title
+        && album == old_album
+        && track_number == track.track_number
+        && disc_number == track.disc_number
+        && !artists_changed
+    {
+        return Ok(false);
+    }
+    let key = id.to_string();
+    transaction.execute(
+        "UPDATE tracks SET title = ?2, album_id = ?3, track_number = ?4, disc_number = ?5 \
+         WHERE id = ?1",
+        params![key, title, album, track_number, disc_number],
+    )?;
+    if artists_changed {
+        transaction.execute("DELETE FROM track_artists WHERE track_id = ?1", [&key])?;
+        for (position, name) in update.artists.iter().enumerate() {
+            let artist = find_or_create_artist(transaction, name)?;
+            transaction.execute(
+                "INSERT INTO track_artists (track_id, artist_id, position) VALUES (?1, ?2, ?3)",
+                params![key, artist.to_string(), sql_index(position)?],
+            )?;
+        }
+    }
+    Ok(true)
+}
+
 pub(crate) fn delete_track(
     transaction: &Transaction<'_>,
     id: TrackId,

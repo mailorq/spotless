@@ -7,7 +7,8 @@ use std::sync::{Arc, Barrier};
 use std::thread;
 
 use spotless_core::{
-    AudioContainer, AudioProperties, NewAlbum, NewTrack, PlaylistId, PlaylistItemId, TrackId,
+    AudioContainer, AudioProperties, NewAlbum, NewTrack, PlaylistId, PlaylistItemId, TagUpdate,
+    TrackId,
 };
 use spotless_storage::{Library, StorageError};
 
@@ -942,4 +943,47 @@ fn a_checkpoint_puts_every_commit_into_the_database_file() {
     );
     assert!(library.track(first).unwrap().is_some());
     import(&library, b"third song", "Third");
+}
+
+#[test]
+fn updating_tags_changes_only_what_is_stated() {
+    let (_dir, library) = create();
+    let id = import(&library, b"audio", "Old title");
+    let before = library.track(id).unwrap().unwrap();
+    let update = TagUpdate {
+        title: Some("New title".to_owned()),
+        artists: vec!["One".to_owned(), "Two".to_owned()],
+        album: Some(NewAlbum {
+            title: "Album".to_owned(),
+            artist: Some("One".to_owned()),
+            year: Some(2001),
+        }),
+        track_number: Some(3),
+        disc_number: None,
+    };
+    assert!(library.update_tags(id, &update).unwrap());
+    let after = library.track(id).unwrap().unwrap();
+    assert_eq!(after.title, "New title");
+    assert_eq!(after.artists, ["One", "Two"]);
+    assert_eq!(after.album.as_ref().unwrap().title, "Album");
+    assert_eq!(after.track_number, Some(3));
+    assert_eq!(after.content_hash, before.content_hash);
+    assert!(!library.update_tags(id, &update).unwrap());
+    assert!(!library.update_tags(id, &TagUpdate::default()).unwrap());
+    let kept = library.track(id).unwrap().unwrap();
+    assert_eq!(kept, after);
+    assert_eq!(library.albums(10, 0).unwrap().len(), 1);
+
+    let invalid = TagUpdate {
+        track_number: Some(0),
+        ..TagUpdate::default()
+    };
+    assert!(matches!(
+        library.update_tags(id, &invalid),
+        Err(StorageError::Invalid(_))
+    ));
+    assert!(matches!(
+        library.update_tags(TrackId::generate(), &update),
+        Err(StorageError::NotFound("track"))
+    ));
 }

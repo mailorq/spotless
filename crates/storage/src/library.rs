@@ -9,7 +9,7 @@ use std::time::Duration;
 use spotless_core::{
     AlbumId, AlbumSummary, ArtistId, ArtistSummary, AudioContainer, ContentHash, DomainError, Job,
     JobCounts, JobId, JobOutcome, NewJob, NewTrack, Playlist, PlaylistId, PlaylistItem,
-    PlaylistItemId, Track, TrackId, normalize_playlist_name,
+    PlaylistItemId, TagUpdate, Track, TrackId, normalize_playlist_name,
 };
 
 use crate::db;
@@ -407,6 +407,14 @@ impl Library {
     }
 
     /// Removes the track from the library and from every playlist, then its file.
+    /// Replaces the stored metadata of a track with what `update` states and returns whether
+    /// anything changed. The file in the pool is not touched.
+    pub fn update_tags(&self, id: TrackId, update: &TagUpdate) -> Result<bool> {
+        let update = update.normalized()?;
+        self.store
+            .write(|transaction| store::update_tags(transaction, id, &update))
+    }
+
     pub fn delete_track(&self, id: TrackId) -> Result<DeleteOutcome> {
         let _exclusive = self
             .maintenance
