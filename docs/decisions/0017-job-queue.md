@@ -1,6 +1,6 @@
 # 0017 Job queue
 
-Date verified: 2026-11-07 (sqlite.org documentation; behaviour checked against the bundled SQLite 3.53.2 by the storage tests)
+Date verified: 2026-11-07 (sqlite.org documentation; behaviour checked by the storage tests with the bundled SQLite 3.54.1)
 
 ## Finding
 

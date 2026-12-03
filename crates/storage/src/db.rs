@@ -38,10 +38,8 @@ const SQLITE_MAX_PATH: usize = 260;
 
 /// The path SQLite opens the database with. The path must be absolute; `.` and `..` are
 /// resolved here, without lossy text conversion. SQLite on Windows takes paths of up to
-/// `MAX_PATH` only, longer ones in the `\\?\` form, but it treats every path that starts with
-/// `\\` as a network path and then locks its shared memory through one handle per process
-/// (see `uses_shared_lock_handle`). So the plain form is used whenever it fits, and the
-/// verbatim form only for paths that need it.
+/// `MAX_PATH` only, longer ones in the `\\?\` form. The plain form is used whenever it fits,
+/// and the verbatim form only for paths that need it (see `runs_one_transaction_at_a_time`).
 #[cfg(windows)]
 pub(crate) fn sqlite_path(path: &Path) -> PathBuf {
     use std::ffi::{OsStr, OsString};
@@ -112,15 +110,16 @@ pub(crate) fn sqlite_path(path: &Path) -> PathBuf {
     path.to_path_buf()
 }
 
-/// Whether SQLite locks the shared memory of this database through one handle for the whole
-/// process. It does so for every path that starts with `\\` (a network share, or a path in
-/// the `\\?\` form). In that mode it checks the locks other connections of the process hold
+/// For a network path SQLite locks the shared memory of the database through one handle for
+/// the whole process. In that mode it checks the locks other connections of the process hold
 /// before it takes the operating system lock, but does not hold its mutex across both: two
 /// transactions that start at once take a shared lock twice and release it once, and the lock
 /// left behind stops every later checkpoint at that point of the log. The library therefore
-/// runs one transaction at a time in this mode.
+/// runs one transaction at a time for every path that starts with `\\`, which covers network
+/// shares and the `\\?\` form of long paths without asking the system what a volume is. A
+/// drive letter mapped to a share is not detected; libraries on the network are not supported.
 #[cfg(windows)]
-pub(crate) fn uses_shared_lock_handle(path: &Path) -> bool {
+pub(crate) fn runs_one_transaction_at_a_time(path: &Path) -> bool {
     use std::os::windows::ffi::OsStrExt;
     let path = sqlite_path(path);
     let mut units = path.as_os_str().encode_wide();
@@ -129,7 +128,7 @@ pub(crate) fn uses_shared_lock_handle(path: &Path) -> bool {
 }
 
 #[cfg(not(windows))]
-pub(crate) fn uses_shared_lock_handle(_path: &Path) -> bool {
+pub(crate) fn runs_one_transaction_at_a_time(_path: &Path) -> bool {
     false
 }
 
@@ -543,13 +542,15 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn only_network_and_verbatim_paths_share_one_lock_handle() {
-        assert!(!uses_shared_lock_handle(Path::new(r"C:\music\library.db")));
-        assert!(uses_shared_lock_handle(Path::new(
+    fn only_network_and_verbatim_paths_run_one_transaction_at_a_time() {
+        assert!(!runs_one_transaction_at_a_time(Path::new(
+            r"C:\music\library.db"
+        )));
+        assert!(runs_one_transaction_at_a_time(Path::new(
             r"\\server\share\library.db"
         )));
         let deep = format!(r"C:\{}\library.db", "a".repeat(250));
-        assert!(uses_shared_lock_handle(Path::new(&deep)));
+        assert!(runs_one_transaction_at_a_time(Path::new(&deep)));
     }
 
     #[test]
