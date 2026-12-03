@@ -710,9 +710,6 @@ pub(crate) enum DeletedFile {
     InUse,
 }
 
-/// Deletes the database row and records its file as pending. The caller removes the file
-/// afterwards: a crash in between leaves a pending file for garbage collection, never a row
-/// without a file.
 /// The album `update` means for `track`: stated fields as they are. For the same title an
 /// album artist of its own, such as the one of a compilation, and the year stay; an album
 /// artist that only stood in for the track's artist follows the artist.
@@ -788,6 +785,9 @@ pub(crate) fn update_tags(
     Ok(true)
 }
 
+/// Deletes the database row and records its file as pending. The caller removes the file
+/// afterwards: a crash in between leaves a pending file for garbage collection, never a row
+/// without a file.
 pub(crate) fn delete_track(
     transaction: &Transaction<'_>,
     id: TrackId,

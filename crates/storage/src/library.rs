@@ -406,7 +406,6 @@ impl Library {
         }))
     }
 
-    /// Removes the track from the library and from every playlist, then its file.
     /// Replaces the stored metadata of a track with what `update` states and returns whether
     /// anything changed. The file in the pool is not touched.
     pub fn update_tags(&self, id: TrackId, update: &TagUpdate) -> Result<bool> {
@@ -415,6 +414,7 @@ impl Library {
             .write(|transaction| store::update_tags(transaction, id, &update))
     }
 
+    /// Removes the track from the library and from every playlist, then its file.
     pub fn delete_track(&self, id: TrackId) -> Result<DeleteOutcome> {
         let _exclusive = self
             .maintenance
