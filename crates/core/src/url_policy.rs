@@ -3,7 +3,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use url::{Host, Url};
 
-/// Longer links are refused; no provider page needs more.
+/// Longer links are refused; no page needs more.
 pub const MAX_URL_LEN: usize = 2048;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -129,16 +129,16 @@ fn is_public_v6(address: Ipv6Addr) -> bool {
 mod tests {
     use super::*;
 
-    const HOSTS: &[&str] = &["music.youtube.com", "soundcloud.com"];
+    const HOSTS: &[&str] = &["media.example.com", "example.org"];
 
     #[test]
     fn https_links_to_listed_hosts_are_accepted() {
         for link in [
-            "https://music.youtube.com/watch?v=abc",
-            "https://SoundCloud.com/artist/track",
-            "https://soundcloud.com./artist/track",
-            "https://soundcloud.com:443/artist",
-            "  https://soundcloud.com/artist  ",
+            "https://media.example.com/watch?v=abc",
+            "https://Example.ORG/artist/track",
+            "https://example.org./artist/track",
+            "https://example.org:443/artist",
+            "  https://example.org/artist  ",
         ] {
             assert!(check_url(link, HOSTS).is_ok(), "{link}");
         }
@@ -148,31 +148,28 @@ mod tests {
     fn everything_else_is_refused_with_a_reason() {
         let cases = [
             ("not a url", UrlError::Invalid),
-            ("http://soundcloud.com/a", UrlError::NotHttps),
+            ("http://example.org/a", UrlError::NotHttps),
             ("file:///etc/passwd", UrlError::NotHttps),
             ("javascript:alert(1)", UrlError::NotHttps),
-            ("https://user:pass@soundcloud.com/a", UrlError::Credentials),
-            (
-                "https://soundcloud.com@evil.example/a",
-                UrlError::Credentials,
-            ),
-            ("https://soundcloud.com:8443/a", UrlError::Port),
+            ("https://user:pass@example.org/a", UrlError::Credentials),
+            ("https://example.org@evil.example/a", UrlError::Credentials),
+            ("https://example.org:8443/a", UrlError::Port),
             ("https://127.0.0.1/a", UrlError::IpAddress),
             ("https://[::1]/a", UrlError::IpAddress),
             ("https://2130706433/a", UrlError::IpAddress),
             ("https://0x7f.1/a", UrlError::IpAddress),
             (
-                "https://soundcloud.com.evil.example/a",
+                "https://example.org.evil.example/a",
                 UrlError::HostNotAllowed,
             ),
-            ("https://evilsoundcloud.com/a", UrlError::HostNotAllowed),
-            ("https://www.soundcloud.com/a", UrlError::HostNotAllowed),
-            ("https://ѕoundcloud.com/a", UrlError::HostNotAllowed),
+            ("https://evilexample.org/a", UrlError::HostNotAllowed),
+            ("https://www.example.org/a", UrlError::HostNotAllowed),
+            ("https://exаmple.org/a", UrlError::HostNotAllowed),
         ];
         for (link, error) in cases {
             assert_eq!(check_url(link, HOSTS), Err(error), "{link}");
         }
-        let long = format!("https://soundcloud.com/{}", "a".repeat(MAX_URL_LEN));
+        let long = format!("https://example.org/{}", "a".repeat(MAX_URL_LEN));
         assert_eq!(check_url(&long, HOSTS), Err(UrlError::TooLong));
     }
 
