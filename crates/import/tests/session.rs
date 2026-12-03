@@ -318,3 +318,36 @@ fn a_compilation_in_one_folder_is_one_album() {
     let again = setup.run(&setup.scan(), &Cancel::new());
     assert_eq!(again.progress.updated, 0);
 }
+
+#[test]
+fn a_copy_elsewhere_does_not_take_a_track_out_of_its_compilation() {
+    let Some(setup) = setup() else { return };
+    for (index, artist) in ["Anna", "Boris"].iter().enumerate() {
+        let number = (index + 1).to_string();
+        tagged(
+            &setup,
+            &format!("hits/{index}.mp3"),
+            300 + 100 * index as u32,
+            &[
+                ("album", "Hits"),
+                ("artist", artist),
+                ("track", &number),
+                ("date", "2000"),
+            ],
+        );
+    }
+    setup.run(&setup.scan(), &Cancel::new());
+    // Only the copy is imported the second time.
+    fs::remove_dir_all(setup.music.join("hits")).unwrap();
+    tagged(
+        &setup,
+        "favorites/a.mp3",
+        300,
+        &[("album", "Hits"), ("artist", "Anna")],
+    );
+    setup.run(&setup.scan(), &Cancel::new());
+    let albums = setup.library.albums(10, 0).unwrap();
+    assert_eq!(albums.len(), 1, "{albums:?}");
+    assert_eq!(albums[0].artist.as_deref(), Some("Various Artists"));
+    assert_eq!((albums[0].year, albums[0].track_count), (Some(2000), 2));
+}

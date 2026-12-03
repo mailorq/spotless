@@ -6,7 +6,7 @@ use std::sync::{Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use spotless_core::{NewAlbum, NewTrack, TagUpdate, TextKind, TrackId, storable_text};
+use spotless_core::{AlbumUpdate, NewAlbum, NewTrack, TagUpdate, TextKind, TrackId, storable_text};
 use spotless_ingest::{Ingest, IngestError, Ingested, Rejection, StorageMode};
 use spotless_sidecar::Cancel;
 use spotless_storage::Library;
@@ -154,10 +154,10 @@ fn apply_tags(library: &Library, mut seen: Vec<Seen>, report: &mut ImportReport)
         if let Some(member) = &file.member
             && let Some(album) = albums.next().flatten()
         {
-            file.tags.album = Some(NewAlbum {
+            file.tags.album = Some(AlbumUpdate {
                 title: member.album.clone(),
                 artist: Some(album.artist),
-                year: album.year,
+                year: Some(album.year),
             });
         }
     }
@@ -182,7 +182,7 @@ fn apply_tags(library: &Library, mut seen: Vec<Seen>, report: &mut ImportReport)
                 } else {
                     file.tags.artists.clone()
                 },
-                album: file.tags.album.clone().or(tags.album),
+                album: merge_albums(file.tags.album.clone(), tags.album),
                 track_number: file.tags.track_number.or(tags.track_number),
                 disc_number: file.tags.disc_number.or(tags.disc_number),
             });
@@ -280,16 +280,25 @@ fn stated_tags(ingested: &Ingested) -> TagUpdate {
     TagUpdate {
         title: tags.title.clone(),
         artists: tags.artists.clone(),
-        album: tags.album.clone().map(|title| NewAlbum {
+        album: tags.album.clone().map(|title| AlbumUpdate {
             title,
-            artist: tags
-                .album_artist
-                .clone()
-                .or_else(|| tags.artists.first().cloned()),
-            year: tags.year,
+            artist: tags.album_artist.clone(),
+            year: tags.year.map(Some),
         }),
         track_number: tags.track_number,
         disc_number: tags.disc_number,
+    }
+}
+
+/// The album of an earlier file over that of a later one; for one title, field by field.
+fn merge_albums(first: Option<AlbumUpdate>, later: Option<AlbumUpdate>) -> Option<AlbumUpdate> {
+    match (first, later) {
+        (Some(first), Some(later)) if first.title == later.title => Some(AlbumUpdate {
+            title: first.title,
+            artist: first.artist.or(later.artist),
+            year: first.year.or(later.year),
+        }),
+        (first, later) => first.or(later),
     }
 }
 

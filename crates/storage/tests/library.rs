@@ -7,8 +7,8 @@ use std::sync::{Arc, Barrier};
 use std::thread;
 
 use spotless_core::{
-    AudioContainer, AudioProperties, NewAlbum, NewTrack, PlaylistId, PlaylistItemId, TagUpdate,
-    TrackId,
+    AlbumUpdate, AudioContainer, AudioProperties, NewAlbum, NewTrack, PlaylistId, PlaylistItemId,
+    TagUpdate, TrackId,
 };
 use spotless_storage::{Library, StorageError};
 
@@ -953,10 +953,10 @@ fn updating_tags_changes_only_what_is_stated() {
     let update = TagUpdate {
         title: Some("New title".to_owned()),
         artists: vec!["One".to_owned(), "Two".to_owned()],
-        album: Some(NewAlbum {
+        album: Some(AlbumUpdate {
             title: "Album".to_owned(),
             artist: Some("One".to_owned()),
-            year: Some(2001),
+            year: Some(Some(2001)),
         }),
         track_number: Some(3),
         disc_number: None,
@@ -986,4 +986,66 @@ fn updating_tags_changes_only_what_is_stated() {
         library.update_tags(TrackId::generate(), &update),
         Err(StorageError::NotFound("track"))
     ));
+}
+
+fn album_of(library: &Library, id: TrackId) -> (String, Option<String>, Option<i32>) {
+    let album = library.track(id).unwrap().unwrap().album.unwrap();
+    (album.title, album.artist, album.year)
+}
+
+#[test]
+fn an_update_keeps_the_year_and_the_album_artist_a_file_does_not_state() {
+    let (_dir, library) = create();
+    let id = import(&library, b"audio", "Song");
+    let album = |artist: Option<&str>, year| TagUpdate {
+        album: Some(AlbumUpdate {
+            title: "Hits".to_owned(),
+            artist: artist.map(str::to_owned),
+            year,
+        }),
+        ..TagUpdate::default()
+    };
+    let artists = |name: &str| TagUpdate {
+        artists: vec![name.to_owned()],
+        ..TagUpdate::default()
+    };
+    library.update_tags(id, &artists("Anna")).unwrap();
+    library
+        .update_tags(id, &album(Some("Various Artists"), Some(Some(2000))))
+        .unwrap();
+    // A copy with only the album title: neither the year nor the compilation is lost.
+    assert!(!library.update_tags(id, &album(None, None)).unwrap());
+    let compilation = (
+        "Hits".to_owned(),
+        Some("Various Artists".to_owned()),
+        Some(2000),
+    );
+    assert_eq!(album_of(&library, id), compilation);
+
+    // An album artist that stood in for the track artist follows a corrected one.
+    library.update_tags(id, &album(Some("Anna"), None)).unwrap();
+    let corrected = TagUpdate {
+        artists: vec!["Boris".to_owned()],
+        ..album(None, None)
+    };
+    library.update_tags(id, &corrected).unwrap();
+    assert_eq!(
+        album_of(&library, id),
+        ("Hits".to_owned(), Some("Boris".to_owned()), Some(2000))
+    );
+
+    // Another album brings its own year, none when the file states none.
+    let renamed = TagUpdate {
+        album: Some(AlbumUpdate {
+            title: "Other".to_owned(),
+            artist: None,
+            year: None,
+        }),
+        ..TagUpdate::default()
+    };
+    library.update_tags(id, &renamed).unwrap();
+    assert_eq!(
+        album_of(&library, id),
+        ("Other".to_owned(), Some("Boris".to_owned()), None)
+    );
 }

@@ -19,13 +19,23 @@ pub struct NewAlbum {
     pub year: Option<i32>,
 }
 
+/// The album of a track update. `title` is stated; the rest may be left to the stored album.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AlbumUpdate {
+    pub title: String,
+    /// The album artist the file states or its folder shows; `None` derives it.
+    pub artist: Option<String>,
+    /// `None` keeps the year of a stored album with the same title.
+    pub year: Option<Option<i32>>,
+}
+
 /// Metadata read from a file of a track already in the library. A field the file does not
 /// state stays as stored.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TagUpdate {
     pub title: Option<String>,
     pub artists: Vec<String>,
-    pub album: Option<NewAlbum>,
+    pub album: Option<AlbumUpdate>,
     pub track_number: Option<u32>,
     pub disc_number: Option<u32>,
 }
@@ -41,11 +51,29 @@ impl TagUpdate {
                 .map(|title| clean_text(title, "title", MAX_TITLE_CHARS))
                 .transpose()?,
             artists: normalized_artists(&self.artists)?,
-            album: normalized_album(self.album.as_ref())?,
+            album: normalized_album_update(self.album.as_ref())?,
             track_number: self.track_number,
             disc_number: self.disc_number,
         })
     }
+}
+
+fn normalized_album_update(
+    album: Option<&AlbumUpdate>,
+) -> Result<Option<AlbumUpdate>, DomainError> {
+    let Some(album) = album else {
+        return Ok(None);
+    };
+    let stated = NewAlbum {
+        title: album.title.clone(),
+        artist: album.artist.clone(),
+        year: album.year.flatten(),
+    };
+    Ok(normalized_album(Some(&stated))?.map(|clean| AlbumUpdate {
+        title: clean.title,
+        artist: clean.artist,
+        year: album.year.map(|_| clean.year),
+    }))
 }
 
 /// Metadata of a track that is about to enter the library. The content hash and the size

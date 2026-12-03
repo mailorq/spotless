@@ -8,9 +8,9 @@ use std::sync::{Condvar, Mutex, PoisonError};
 use rusqlite::types::Type;
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
 use spotless_core::{
-    AlbumId, AlbumRef, AlbumSummary, ArtistId, ArtistSummary, AudioContainer, AudioProperties,
-    ContentHash, DomainError, NewAlbum, NewTrack, Playlist, PlaylistId, PlaylistItem,
-    PlaylistItemId, TagUpdate, Track, TrackId,
+    AlbumId, AlbumRef, AlbumSummary, AlbumUpdate, ArtistId, ArtistSummary, AudioContainer,
+    AudioProperties, ContentHash, DomainError, NewAlbum, NewTrack, Playlist, PlaylistId,
+    PlaylistItem, PlaylistItemId, TagUpdate, Track, TrackId,
 };
 
 use crate::db;
@@ -713,6 +713,34 @@ pub(crate) enum DeletedFile {
 /// Deletes the database row and records its file as pending. The caller removes the file
 /// afterwards: a crash in between leaves a pending file for garbage collection, never a row
 /// without a file.
+/// The album `update` means for `track`: stated fields as they are. For the same title an
+/// album artist of its own, such as the one of a compilation, and the year stay; an album
+/// artist that only stood in for the track's artist follows the artist.
+fn resolve_album(track: &Track, update: &TagUpdate, album: &AlbumUpdate) -> NewAlbum {
+    let current = track
+        .album
+        .as_ref()
+        .filter(|current| current.title == album.title);
+    let artist = album.artist.clone().or_else(|| match current {
+        Some(current) if current.artist.as_ref() != track.artists.first() => current.artist.clone(),
+        _ => {
+            let artists = if update.artists.is_empty() {
+                &track.artists
+            } else {
+                &update.artists
+            };
+            artists.first().cloned()
+        }
+    });
+    NewAlbum {
+        title: album.title.clone(),
+        artist,
+        year: album
+            .year
+            .unwrap_or_else(|| current.and_then(|current| current.year)),
+    }
+}
+
 /// Writes the fields `update` states over those of the track; returns whether any changed.
 /// Albums and artists left without tracks stay, as after a deletion.
 pub(crate) fn update_tags(
@@ -723,7 +751,10 @@ pub(crate) fn update_tags(
     let track = get_track(transaction, id)?.ok_or(StorageError::NotFound("track"))?;
     let old_album = track.album.as_ref().map(|album| album.id.to_string());
     let album = match &update.album {
-        Some(album) => Some(find_or_create_album(transaction, album)?.to_string()),
+        Some(album) => {
+            let album = resolve_album(&track, update, album);
+            Some(find_or_create_album(transaction, &album)?.to_string())
+        }
         None => old_album.clone(),
     };
     let title = update.title.clone().unwrap_or_else(|| track.title.clone());
