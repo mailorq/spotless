@@ -605,6 +605,33 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn a_source_that_changed_while_copied_is_noticed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("source");
+        fs::write(&path, b"one").unwrap();
+        let before = fs::metadata(&path).unwrap();
+        assert!(!changed_while_copied(&before, &before, 3));
+        // The copy read another number of bytes than the file holds.
+        assert!(changed_while_copied(&before, &before, 2));
+        fs::write(&path, b"longer").unwrap();
+        assert!(changed_while_copied(
+            &before,
+            &fs::metadata(&path).unwrap(),
+            3
+        ));
+        let grown = fs::metadata(&path).unwrap();
+        let file = OpenOptions::new().write(true).open(&path).unwrap();
+        file.set_modified(std::time::SystemTime::UNIX_EPOCH)
+            .unwrap();
+        drop(file);
+        assert!(changed_while_copied(
+            &grown,
+            &fs::metadata(&path).unwrap(),
+            6
+        ));
+    }
+
     struct Refuse;
 
     impl AudioCheck for Refuse {
