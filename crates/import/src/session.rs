@@ -208,6 +208,25 @@ fn apply_tags(library: &Library, mut seen: Vec<Seen>, cancel: &Cancel, report: &
                 track_number: file.tags.track_number.or(tags.track_number),
                 disc_number: file.tags.disc_number.or(tags.disc_number),
             });
+        // A copy elsewhere knows less of the album than the folder does. A new track holds
+        // the year of whichever copy was stored first, so the folder's lack of one is
+        // written too.
+        if let Some(folder) = files
+            .iter()
+            .find(|file| file.member.is_some())
+            .and_then(|file| file.tags.album.clone())
+            && tags
+                .album
+                .as_ref()
+                .is_some_and(|album| album.title == folder.title)
+        {
+            let year = if created {
+                Some(folder.year.flatten())
+            } else {
+                folder.year
+            };
+            tags.album = Some(AlbumUpdate { year, ..folder });
+        }
         // A new track was named after whichever copy a worker stored first.
         if created && tags.title.is_none() {
             tags.title = Some(files[0].stand_in.clone());

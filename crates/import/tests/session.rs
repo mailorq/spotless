@@ -443,3 +443,21 @@ fn one_file_imported_again_does_not_leave_its_compilation() {
     setup.run(&setup.scan(), &Cancel::new());
     check();
 }
+
+#[test]
+fn the_year_of_a_copy_does_not_split_a_compilation_without_one() {
+    let Some(setup) = setup() else { return };
+    for (relative, frequency, artist, number) in [
+        ("hits/1.mp3", 300, "Anna", "1"),
+        ("hits/2.mp3", 400, "Boris", "2"),
+    ] {
+        let tags = [("album", "Hits"), ("artist", artist), ("track", number)];
+        tagged(&setup, relative, frequency, &tags);
+    }
+    let copy = [("album", "Hits"), ("artist", "Anna"), ("date", "1999")];
+    tagged(&setup, "copies/anna.mp3", 300, &copy);
+    setup.run(&setup.scan(), &Cancel::new());
+    let albums = setup.library.albums(10, 0).unwrap();
+    assert_eq!(albums.len(), 1, "{albums:?}");
+    assert_eq!((albums[0].year, albums[0].track_count), (None, 2));
+}
