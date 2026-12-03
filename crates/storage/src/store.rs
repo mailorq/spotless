@@ -8,9 +8,9 @@ use std::sync::{Condvar, Mutex, PoisonError};
 use rusqlite::types::Type;
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
 use spotless_core::{
-    AlbumId, AlbumRef, AlbumSummary, ArtistId, ArtistSummary, AudioContainer, AudioProperties,
-    ContentHash, DomainError, NewAlbum, NewTrack, Playlist, PlaylistId, PlaylistItem,
-    PlaylistItemId, Track, TrackId,
+    AlbumId, AlbumRef, AlbumSummary, AlbumUpdate, ArtistId, ArtistSummary, AudioContainer,
+    AudioProperties, ContentHash, DomainError, NewAlbum, NewTrack, Playlist, PlaylistId,
+    PlaylistItem, PlaylistItemId, TagUpdate, Track, TrackId,
 };
 
 use crate::db;
@@ -708,6 +708,90 @@ pub(crate) enum DeletedFile {
     Unused,
     /// Another row still references the file, which only a damaged unique index allows.
     InUse,
+}
+
+/// The album `update` means for `track`: stated fields as they are. For the same title the
+/// year stays unless stated, and an album artist that only stood in for the track's artist
+/// follows the artist. An album artist of its own, such as the one of a compilation, stays
+/// together with its year when `update` names none: one file cannot tell the year of such an
+/// album.
+fn resolve_album(track: &Track, update: &TagUpdate, album: &AlbumUpdate) -> NewAlbum {
+    let current = track
+        .album
+        .as_ref()
+        .filter(|current| current.title == album.title);
+    if album.artist.is_none()
+        && let Some(current) = current
+        && current.artist.as_ref() != track.artists.first()
+    {
+        return NewAlbum {
+            title: album.title.clone(),
+            artist: current.artist.clone(),
+            year: current.year,
+        };
+    }
+    let artist = album.artist.clone().or_else(|| {
+        let artists = if update.artists.is_empty() {
+            &track.artists
+        } else {
+            &update.artists
+        };
+        artists.first().cloned()
+    });
+    NewAlbum {
+        title: album.title.clone(),
+        artist,
+        year: album
+            .year
+            .unwrap_or_else(|| current.and_then(|current| current.year)),
+    }
+}
+
+/// Writes the fields `update` states over those of the track; returns whether any changed.
+/// Albums and artists left without tracks stay, as after a deletion.
+pub(crate) fn update_tags(
+    transaction: &Transaction<'_>,
+    id: TrackId,
+    update: &TagUpdate,
+) -> Result<bool> {
+    let track = get_track(transaction, id)?.ok_or(StorageError::NotFound("track"))?;
+    let old_album = track.album.as_ref().map(|album| album.id.to_string());
+    let album = match &update.album {
+        Some(album) => {
+            let album = resolve_album(&track, update, album);
+            Some(find_or_create_album(transaction, &album)?.to_string())
+        }
+        None => old_album.clone(),
+    };
+    let title = update.title.clone().unwrap_or_else(|| track.title.clone());
+    let track_number = update.track_number.or(track.track_number);
+    let disc_number = update.disc_number.or(track.disc_number);
+    let artists_changed = !update.artists.is_empty() && update.artists != track.artists;
+    if title == track.title
+        && album == old_album
+        && track_number == track.track_number
+        && disc_number == track.disc_number
+        && !artists_changed
+    {
+        return Ok(false);
+    }
+    let key = id.to_string();
+    transaction.execute(
+        "UPDATE tracks SET title = ?2, album_id = ?3, track_number = ?4, disc_number = ?5 \
+         WHERE id = ?1",
+        params![key, title, album, track_number, disc_number],
+    )?;
+    if artists_changed {
+        transaction.execute("DELETE FROM track_artists WHERE track_id = ?1", [&key])?;
+        for (position, name) in update.artists.iter().enumerate() {
+            let artist = find_or_create_artist(transaction, name)?;
+            transaction.execute(
+                "INSERT INTO track_artists (track_id, artist_id, position) VALUES (?1, ?2, ?3)",
+                params![key, artist.to_string(), sql_index(position)?],
+            )?;
+        }
+    }
+    Ok(true)
 }
 
 /// Deletes the database row and records its file as pending. The caller removes the file

@@ -132,7 +132,7 @@ export const useImportStore = create<ImportStore>((set, get) => {
       }
       // Progress or even the report can arrive before the command returns.
       if (get().phase.step === "starting") {
-        const progress = { total: phase.preview.audioFiles, done: 0, imported: 0, duplicates: 0, refused: 0, failed: 0 };
+        const progress = { total: phase.preview.audioFiles, done: 0, imported: 0, duplicates: 0, refused: 0, failed: 0, updated: 0 };
         set({ phase: { step: "importing", folder: phase.folder, preview: phase.preview, progress, stopping: false } });
       }
     },

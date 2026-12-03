@@ -9,7 +9,7 @@ Release builds cannot import yet: the import needs `ffmpeg` and `ffprobe`, and n
 ## How it works
 
 - Put your music in a folder and import it. The files are copied into the library; yours are only read. Every file is checked and rewritten into a clean container before it enters.
-- Titles, artists and albums come from the tags of the files. A missing title is replaced by the file name, a missing artist is shown as unknown. Nothing is looked up online.
+- Titles, artists and albums come from the tags of the files. A missing title is replaced by the file name, a missing artist is shown as unknown. Nothing is looked up online. Importing a folder again picks up tags you changed.
 - The library is a SQLite database plus a file pool. A track in many playlists is stored once. Keep the library on a local disk: network shares and cloud-synchronized folders are not supported.
 - No telemetry, no accounts, no server component. This describes the application's own code; the operating system's web component (WebView2 on Windows, WebKit elsewhere) is outside the project's control.
 - The application brings no music itself and has no downloader. Other places to bring audio from can be added as [track sources](docs/extending.md).

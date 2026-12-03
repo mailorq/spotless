@@ -7,7 +7,8 @@ use std::sync::{Arc, Barrier};
 use std::thread;
 
 use spotless_core::{
-    AudioContainer, AudioProperties, NewAlbum, NewTrack, PlaylistId, PlaylistItemId, TrackId,
+    AlbumUpdate, AudioContainer, AudioProperties, NewAlbum, NewTrack, PlaylistId, PlaylistItemId,
+    TagUpdate, TrackId,
 };
 use spotless_storage::{Library, StorageError};
 
@@ -942,4 +943,143 @@ fn a_checkpoint_puts_every_commit_into_the_database_file() {
     );
     assert!(library.track(first).unwrap().is_some());
     import(&library, b"third song", "Third");
+}
+
+fn update_one(library: &Library, id: TrackId, update: &TagUpdate) -> Result<bool, StorageError> {
+    let changed = library.update_tags(&[(id, update.clone())], &|| false)?;
+    Ok(changed[0])
+}
+
+#[test]
+fn updating_tags_changes_only_what_is_stated() {
+    let (_dir, library) = create();
+    let id = import(&library, b"audio", "Old title");
+    let before = library.track(id).unwrap().unwrap();
+    let update = TagUpdate {
+        title: Some("New title".to_owned()),
+        artists: vec!["One".to_owned(), "Two".to_owned()],
+        album: Some(AlbumUpdate {
+            title: "Album".to_owned(),
+            artist: Some("One".to_owned()),
+            year: Some(Some(2001)),
+        }),
+        track_number: Some(3),
+        disc_number: None,
+    };
+    assert!(update_one(&library, id, &update).unwrap());
+    let after = library.track(id).unwrap().unwrap();
+    assert_eq!(after.title, "New title");
+    assert_eq!(after.artists, ["One", "Two"]);
+    assert_eq!(after.album.as_ref().unwrap().title, "Album");
+    assert_eq!(after.track_number, Some(3));
+    assert_eq!(after.content_hash, before.content_hash);
+    assert!(!update_one(&library, id, &update).unwrap());
+    assert!(!update_one(&library, id, &TagUpdate::default()).unwrap());
+    let kept = library.track(id).unwrap().unwrap();
+    assert_eq!(kept, after);
+    assert_eq!(library.albums(10, 0).unwrap().len(), 1);
+
+    let invalid = TagUpdate {
+        track_number: Some(0),
+        ..TagUpdate::default()
+    };
+    assert!(matches!(
+        update_one(&library, id, &invalid),
+        Err(StorageError::Invalid(_))
+    ));
+    assert!(!update_one(&library, TrackId::generate(), &update).unwrap());
+}
+
+fn album_of(library: &Library, id: TrackId) -> (String, Option<String>, Option<i32>) {
+    let album = library.track(id).unwrap().unwrap().album.unwrap();
+    (album.title, album.artist, album.year)
+}
+
+#[test]
+fn an_update_keeps_the_year_and_the_album_artist_a_file_does_not_state() {
+    let (_dir, library) = create();
+    let id = import(&library, b"audio", "Song");
+    let album = |artist: Option<&str>, year| TagUpdate {
+        album: Some(AlbumUpdate {
+            title: "Hits".to_owned(),
+            artist: artist.map(str::to_owned),
+            year,
+        }),
+        ..TagUpdate::default()
+    };
+    let artists = |name: &str| TagUpdate {
+        artists: vec![name.to_owned()],
+        ..TagUpdate::default()
+    };
+    update_one(&library, id, &artists("Anna")).unwrap();
+    update_one(
+        &library,
+        id,
+        &album(Some("Various Artists"), Some(Some(2000))),
+    )
+    .unwrap();
+    // A copy with only the album title: neither the year nor the compilation is lost.
+    assert!(!update_one(&library, id, &album(None, None)).unwrap());
+    // Nor does the year of one such copy move the track to an album of that year.
+    assert!(!update_one(&library, id, &album(None, Some(Some(1999)))).unwrap());
+    let compilation = (
+        "Hits".to_owned(),
+        Some("Various Artists".to_owned()),
+        Some(2000),
+    );
+    assert_eq!(album_of(&library, id), compilation);
+
+    // An album artist that stood in for the track artist follows a corrected one.
+    update_one(&library, id, &album(Some("Anna"), None)).unwrap();
+    let corrected = TagUpdate {
+        artists: vec!["Boris".to_owned()],
+        ..album(None, None)
+    };
+    update_one(&library, id, &corrected).unwrap();
+    assert_eq!(
+        album_of(&library, id),
+        ("Hits".to_owned(), Some("Boris".to_owned()), Some(2000))
+    );
+
+    // Another album brings its own year, none when the file states none.
+    let renamed = TagUpdate {
+        album: Some(AlbumUpdate {
+            title: "Other".to_owned(),
+            artist: None,
+            year: None,
+        }),
+        ..TagUpdate::default()
+    };
+    update_one(&library, id, &renamed).unwrap();
+    assert_eq!(
+        album_of(&library, id),
+        ("Other".to_owned(), Some("Boris".to_owned()), None)
+    );
+}
+
+#[test]
+fn a_cancelled_update_of_several_tracks_changes_none() {
+    let (_dir, library) = create();
+    let first = import(&library, b"first", "First");
+    let second = import(&library, b"second", "Second");
+    let title = |title: &str| TagUpdate {
+        title: Some(title.to_owned()),
+        ..TagUpdate::default()
+    };
+    let updates = [(first, title("One")), (second, title("Two"))];
+    let asked = std::cell::Cell::new(0);
+    let cancelled_before_the_second = || {
+        asked.set(asked.get() + 1);
+        asked.get() > 1
+    };
+    assert!(matches!(
+        library.update_tags(&updates, &cancelled_before_the_second),
+        Err(StorageError::Cancelled)
+    ));
+    assert_eq!(library.track(first).unwrap().unwrap().title, "First");
+    assert_eq!(
+        library.update_tags(&updates, &|| false).unwrap(),
+        [true, true]
+    );
+    assert_eq!(library.track(second).unwrap().unwrap().title, "Two");
 }

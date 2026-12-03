@@ -240,11 +240,13 @@ export function PreviewStep({ folder, preview, starting }: { folder: FolderChoic
   );
 }
 
-function Counts({ progress }: { progress: ImportProgress }) {
+/** `finished` adds the tracks that got other tags, which are counted after the last file. */
+function Counts({ progress, finished = false }: { progress: ImportProgress; finished?: boolean }) {
   const { t, num } = useT();
   const counts = [
     ["import.count.imported", progress.imported],
     ["import.count.duplicates", progress.duplicates],
+    ...(finished ? ([["import.count.updated", progress.updated]] as const) : []),
     ["import.count.refused", progress.refused],
     ["import.count.failed", progress.failed],
   ] as const;
@@ -307,7 +309,7 @@ export function ReportStep({ report, preview }: { report: ImportFinished; previe
   const notTried = progress.total - progress.done;
   return (
     <>
-      <Counts progress={progress} />
+      <Counts progress={progress} finished />
       {stopped !== null && notTried > 0 && <p className="dialog__summary">{tn("import.notTried", notTried)}</p>}
       {preview !== null && <Skipped preview={preview} />}
       {stopped === "noSpace" && (

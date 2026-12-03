@@ -9,7 +9,7 @@ use std::time::Duration;
 use spotless_core::{
     AlbumId, AlbumSummary, ArtistId, ArtistSummary, AudioContainer, ContentHash, DomainError, Job,
     JobCounts, JobId, JobOutcome, NewJob, NewTrack, Playlist, PlaylistId, PlaylistItem,
-    PlaylistItemId, Track, TrackId, normalize_playlist_name,
+    PlaylistItemId, TagUpdate, Track, TrackId, normalize_playlist_name,
 };
 
 use crate::db;
@@ -404,6 +404,34 @@ impl Library {
             self.pool
                 .path_for(&track.content_hash, track.audio.container)
         }))
+    }
+
+    /// Replaces the stored metadata of each track with what its update states, all in one
+    /// transaction, and returns for each whether anything changed; a track that no longer
+    /// exists did not. Nothing is written if `cancelled` answers yes. The files in the pool
+    /// are not touched.
+    pub fn update_tags(
+        &self,
+        updates: &[(TrackId, TagUpdate)],
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Vec<bool>> {
+        let updates = updates
+            .iter()
+            .map(|(id, update)| Ok((*id, update.normalized()?)))
+            .collect::<Result<Vec<_>>>()?;
+        self.store.write(|transaction| {
+            let mut changed = Vec::with_capacity(updates.len());
+            for (id, update) in &updates {
+                if cancelled() {
+                    return Err(StorageError::Cancelled);
+                }
+                changed.push(match store::update_tags(transaction, *id, update) {
+                    Err(StorageError::NotFound(_)) => false,
+                    result => result?,
+                });
+            }
+            Ok(changed)
+        })
     }
 
     /// Removes the track from the library and from every playlist, then its file.

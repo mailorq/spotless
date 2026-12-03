@@ -275,7 +275,7 @@ impl Ingest {
         if !fs::metadata(source).map_err(io_error(source))?.is_file() {
             return Err(Rejection::Unreadable.into());
         }
-        let mut reader = File::open(source).map_err(io_error(source))?;
+        let mut reader = open_unless_written(source)?;
         let metadata = reader.metadata().map_err(io_error(source))?;
         if !metadata.is_file() {
             return Err(Rejection::Unreadable.into());
@@ -314,6 +314,11 @@ impl Ingest {
                 .map_err(io_error(target))?;
         }
         writer.sync_all().map_err(io_error(target))?;
+        // A copy or a download that was not locked out shows as a changed size or time.
+        let after = reader.metadata().map_err(io_error(source))?;
+        if changed_while_copied(&metadata, &after, copied) {
+            return Err(Rejection::StillWriting.into());
+        }
         Ok(copied)
     }
 
@@ -561,11 +566,71 @@ impl Drop for Permit<'_> {
     }
 }
 
+/// Opens a source for reading. On Windows the open fails while another program has the file
+/// open for writing, which is how a copy or a download in progress holds it; other programs
+/// may still rename or delete it meanwhile.
+#[cfg(windows)]
+fn open_unless_written(source: &Path) -> Result<File, IngestError> {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_SHARE_READ: u32 = 0x1;
+    const FILE_SHARE_DELETE: u32 = 0x4;
+    const ERROR_SHARING_VIOLATION: i32 = 32;
+    OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE)
+        .open(source)
+        .map_err(|error| {
+            if error.raw_os_error() == Some(ERROR_SHARING_VIOLATION) {
+                Rejection::StillWriting.into()
+            } else {
+                io_error(source)(error)
+            }
+        })
+}
+
+#[cfg(not(windows))]
+fn open_unless_written(source: &Path) -> Result<File, IngestError> {
+    File::open(source).map_err(io_error(source))
+}
+
+fn changed_while_copied(before: &fs::Metadata, after: &fs::Metadata, copied: u64) -> bool {
+    before.len() != after.len()
+        || copied != after.len()
+        || before.modified().ok() != after.modified().ok()
+}
+
 #[cfg(test)]
 mod tests {
     use spotless_core::DecodedAudio;
 
     use super::*;
+
+    #[test]
+    fn a_source_that_changed_while_copied_is_noticed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("source");
+        fs::write(&path, b"one").unwrap();
+        let before = fs::metadata(&path).unwrap();
+        assert!(!changed_while_copied(&before, &before, 3));
+        // The copy read another number of bytes than the file holds.
+        assert!(changed_while_copied(&before, &before, 2));
+        fs::write(&path, b"longer").unwrap();
+        assert!(changed_while_copied(
+            &before,
+            &fs::metadata(&path).unwrap(),
+            3
+        ));
+        let grown = fs::metadata(&path).unwrap();
+        let file = OpenOptions::new().write(true).open(&path).unwrap();
+        file.set_modified(std::time::SystemTime::UNIX_EPOCH)
+            .unwrap();
+        drop(file);
+        assert!(changed_while_copied(
+            &grown,
+            &fs::metadata(&path).unwrap(),
+            6
+        ));
+    }
 
     struct Refuse;
 
