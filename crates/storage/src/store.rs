@@ -710,24 +710,33 @@ pub(crate) enum DeletedFile {
     InUse,
 }
 
-/// The album `update` means for `track`: stated fields as they are. For the same title an
-/// album artist of its own, such as the one of a compilation, and the year stay; an album
-/// artist that only stood in for the track's artist follows the artist.
+/// The album `update` means for `track`: stated fields as they are. For the same title the
+/// year stays unless stated, and an album artist that only stood in for the track's artist
+/// follows the artist. An album artist of its own, such as the one of a compilation, stays
+/// together with its year when `update` names none: one file cannot tell the year of such an
+/// album.
 fn resolve_album(track: &Track, update: &TagUpdate, album: &AlbumUpdate) -> NewAlbum {
     let current = track
         .album
         .as_ref()
         .filter(|current| current.title == album.title);
-    let artist = album.artist.clone().or_else(|| match current {
-        Some(current) if current.artist.as_ref() != track.artists.first() => current.artist.clone(),
-        _ => {
-            let artists = if update.artists.is_empty() {
-                &track.artists
-            } else {
-                &update.artists
-            };
-            artists.first().cloned()
-        }
+    if album.artist.is_none()
+        && let Some(current) = current
+        && current.artist.as_ref() != track.artists.first()
+    {
+        return NewAlbum {
+            title: album.title.clone(),
+            artist: current.artist.clone(),
+            year: current.year,
+        };
+    }
+    let artist = album.artist.clone().or_else(|| {
+        let artists = if update.artists.is_empty() {
+            &track.artists
+        } else {
+            &update.artists
+        };
+        artists.first().cloned()
     });
     NewAlbum {
         title: album.title.clone(),

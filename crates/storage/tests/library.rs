@@ -1020,6 +1020,8 @@ fn an_update_keeps_the_year_and_the_album_artist_a_file_does_not_state() {
     .unwrap();
     // A copy with only the album title: neither the year nor the compilation is lost.
     assert!(!update_one(&library, id, &album(None, None)).unwrap());
+    // Nor does the year of one such copy move the track to an album of that year.
+    assert!(!update_one(&library, id, &album(None, Some(Some(1999)))).unwrap());
     let compilation = (
         "Hits".to_owned(),
         Some("Various Artists".to_owned()),
