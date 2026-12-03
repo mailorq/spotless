@@ -945,6 +945,11 @@ fn a_checkpoint_puts_every_commit_into_the_database_file() {
     import(&library, b"third song", "Third");
 }
 
+fn update_one(library: &Library, id: TrackId, update: &TagUpdate) -> Result<bool, StorageError> {
+    let changed = library.update_tags(&[(id, update.clone())], &|| false)?;
+    Ok(changed[0])
+}
+
 #[test]
 fn updating_tags_changes_only_what_is_stated() {
     let (_dir, library) = create();
@@ -961,15 +966,15 @@ fn updating_tags_changes_only_what_is_stated() {
         track_number: Some(3),
         disc_number: None,
     };
-    assert!(library.update_tags(id, &update).unwrap());
+    assert!(update_one(&library, id, &update).unwrap());
     let after = library.track(id).unwrap().unwrap();
     assert_eq!(after.title, "New title");
     assert_eq!(after.artists, ["One", "Two"]);
     assert_eq!(after.album.as_ref().unwrap().title, "Album");
     assert_eq!(after.track_number, Some(3));
     assert_eq!(after.content_hash, before.content_hash);
-    assert!(!library.update_tags(id, &update).unwrap());
-    assert!(!library.update_tags(id, &TagUpdate::default()).unwrap());
+    assert!(!update_one(&library, id, &update).unwrap());
+    assert!(!update_one(&library, id, &TagUpdate::default()).unwrap());
     let kept = library.track(id).unwrap().unwrap();
     assert_eq!(kept, after);
     assert_eq!(library.albums(10, 0).unwrap().len(), 1);
@@ -979,13 +984,10 @@ fn updating_tags_changes_only_what_is_stated() {
         ..TagUpdate::default()
     };
     assert!(matches!(
-        library.update_tags(id, &invalid),
+        update_one(&library, id, &invalid),
         Err(StorageError::Invalid(_))
     ));
-    assert!(matches!(
-        library.update_tags(TrackId::generate(), &update),
-        Err(StorageError::NotFound("track"))
-    ));
+    assert!(!update_one(&library, TrackId::generate(), &update).unwrap());
 }
 
 fn album_of(library: &Library, id: TrackId) -> (String, Option<String>, Option<i32>) {
@@ -1009,12 +1011,15 @@ fn an_update_keeps_the_year_and_the_album_artist_a_file_does_not_state() {
         artists: vec![name.to_owned()],
         ..TagUpdate::default()
     };
-    library.update_tags(id, &artists("Anna")).unwrap();
-    library
-        .update_tags(id, &album(Some("Various Artists"), Some(Some(2000))))
-        .unwrap();
+    update_one(&library, id, &artists("Anna")).unwrap();
+    update_one(
+        &library,
+        id,
+        &album(Some("Various Artists"), Some(Some(2000))),
+    )
+    .unwrap();
     // A copy with only the album title: neither the year nor the compilation is lost.
-    assert!(!library.update_tags(id, &album(None, None)).unwrap());
+    assert!(!update_one(&library, id, &album(None, None)).unwrap());
     let compilation = (
         "Hits".to_owned(),
         Some("Various Artists".to_owned()),
@@ -1023,12 +1028,12 @@ fn an_update_keeps_the_year_and_the_album_artist_a_file_does_not_state() {
     assert_eq!(album_of(&library, id), compilation);
 
     // An album artist that stood in for the track artist follows a corrected one.
-    library.update_tags(id, &album(Some("Anna"), None)).unwrap();
+    update_one(&library, id, &album(Some("Anna"), None)).unwrap();
     let corrected = TagUpdate {
         artists: vec!["Boris".to_owned()],
         ..album(None, None)
     };
-    library.update_tags(id, &corrected).unwrap();
+    update_one(&library, id, &corrected).unwrap();
     assert_eq!(
         album_of(&library, id),
         ("Hits".to_owned(), Some("Boris".to_owned()), Some(2000))
@@ -1043,9 +1048,36 @@ fn an_update_keeps_the_year_and_the_album_artist_a_file_does_not_state() {
         }),
         ..TagUpdate::default()
     };
-    library.update_tags(id, &renamed).unwrap();
+    update_one(&library, id, &renamed).unwrap();
     assert_eq!(
         album_of(&library, id),
         ("Other".to_owned(), Some("Boris".to_owned()), None)
     );
+}
+
+#[test]
+fn a_cancelled_update_of_several_tracks_changes_none() {
+    let (_dir, library) = create();
+    let first = import(&library, b"first", "First");
+    let second = import(&library, b"second", "Second");
+    let title = |title: &str| TagUpdate {
+        title: Some(title.to_owned()),
+        ..TagUpdate::default()
+    };
+    let updates = [(first, title("One")), (second, title("Two"))];
+    let asked = std::cell::Cell::new(0);
+    let cancelled_before_the_second = || {
+        asked.set(asked.get() + 1);
+        asked.get() > 1
+    };
+    assert!(matches!(
+        library.update_tags(&updates, &cancelled_before_the_second),
+        Err(StorageError::Cancelled)
+    ));
+    assert_eq!(library.track(first).unwrap().unwrap().title, "First");
+    assert_eq!(
+        library.update_tags(&updates, &|| false).unwrap(),
+        [true, true]
+    );
+    assert_eq!(library.track(second).unwrap().unwrap().title, "Two");
 }

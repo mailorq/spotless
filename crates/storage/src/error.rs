@@ -26,6 +26,8 @@ pub enum StorageError {
     SchemaTooNew { found: i64, supported: i64 },
     #[error("a library directory is a link or not a directory: {0}")]
     UnsafeDirectory(PathBuf),
+    #[error("the caller cancelled the change")]
+    Cancelled,
     #[error("{0} not found")]
     NotFound(&'static str),
     #[error("invalid input: {0}")]

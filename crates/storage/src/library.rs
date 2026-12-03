@@ -406,12 +406,32 @@ impl Library {
         }))
     }
 
-    /// Replaces the stored metadata of a track with what `update` states and returns whether
-    /// anything changed. The file in the pool is not touched.
-    pub fn update_tags(&self, id: TrackId, update: &TagUpdate) -> Result<bool> {
-        let update = update.normalized()?;
-        self.store
-            .write(|transaction| store::update_tags(transaction, id, &update))
+    /// Replaces the stored metadata of each track with what its update states, all in one
+    /// transaction, and returns for each whether anything changed; a track that no longer
+    /// exists did not. Nothing is written if `cancelled` answers yes. The files in the pool
+    /// are not touched.
+    pub fn update_tags(
+        &self,
+        updates: &[(TrackId, TagUpdate)],
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Vec<bool>> {
+        let updates = updates
+            .iter()
+            .map(|(id, update)| Ok((*id, update.normalized()?)))
+            .collect::<Result<Vec<_>>>()?;
+        self.store.write(|transaction| {
+            let mut changed = Vec::with_capacity(updates.len());
+            for (id, update) in &updates {
+                if cancelled() {
+                    return Err(StorageError::Cancelled);
+                }
+                changed.push(match store::update_tags(transaction, *id, update) {
+                    Err(StorageError::NotFound(_)) => false,
+                    result => result?,
+                });
+            }
+            Ok(changed)
+        })
     }
 
     /// Removes the track from the library and from every playlist, then its file.

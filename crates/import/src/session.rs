@@ -177,11 +177,10 @@ fn apply_tags(library: &Library, mut seen: Vec<Seen>, cancel: &Cancel, report: &
     for file in seen {
         tracks.entry(file.track).or_default().push(file);
     }
-    for (track, files) in tracks {
-        if cancel.is_cancelled() {
-            report.stopped = Some(Stop::Cancelled);
-            return;
-        }
+    let mut updates = Vec::new();
+    // Per update: whether the import created the track, and its first file.
+    let mut changed_files = Vec::new();
+    for (track, mut files) in tracks {
         let created = files.iter().any(|file| file.created);
         // A new track of one file already holds its tags unless its album is shared.
         if created && files.len() == 1 && files[0].member.is_none() {
@@ -205,16 +204,26 @@ fn apply_tags(library: &Library, mut seen: Vec<Seen>, cancel: &Cancel, report: &
         if created && tags.title.is_none() {
             tags.title = Some(files[0].stand_in.clone());
         }
-        match library.update_tags(track, &tags) {
-            Ok(changed) => report.progress.updated += usize::from(changed && !created),
-            Err(error) if error.is_disk_full() => {
-                report.stopped = Some(Stop::NoSpace);
-                return;
-            }
-            // Deleted while the import ran.
-            Err(StorageError::NotFound(_)) => {}
-            // The file was counted as imported or duplicate; it counts as failed instead.
-            Err(_) => {
+        updates.push((track, tags));
+        changed_files.push((created, files.swap_remove(0).relative));
+    }
+
+    // One transaction: tags written for some tracks of an album and not for others would
+    // split it.
+    match library.update_tags(&updates, &|| cancel.is_cancelled()) {
+        Ok(changed) => {
+            report.progress.updated += changed
+                .into_iter()
+                .zip(&changed_files)
+                .filter(|(changed, (created, _))| *changed && !created)
+                .count();
+        }
+        Err(StorageError::Cancelled) => report.stopped = Some(Stop::Cancelled),
+        Err(error) if error.is_disk_full() => report.stopped = Some(Stop::NoSpace),
+        // Each of these files was counted as imported or duplicate; it counts as failed
+        // instead.
+        Err(_) => {
+            for (created, relative) in changed_files {
                 let counted = if created {
                     &mut report.progress.imported
                 } else {
@@ -222,9 +231,7 @@ fn apply_tags(library: &Library, mut seen: Vec<Seen>, cancel: &Cancel, report: &
                 };
                 *counted = counted.saturating_sub(1);
                 report.progress.failed += 1;
-                report
-                    .failed
-                    .push((files[0].relative.clone(), Failure::Storage));
+                report.failed.push((relative, Failure::Storage));
             }
         }
     }
