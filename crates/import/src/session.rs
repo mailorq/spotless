@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use spotless_core::{AlbumUpdate, NewAlbum, NewTrack, TagUpdate, TextKind, TrackId, storable_text};
 use spotless_ingest::{Ingest, IngestError, Ingested, Rejection, StorageMode};
 use spotless_sidecar::Cancel;
-use spotless_storage::Library;
+use spotless_storage::{Library, StorageError};
 
 use crate::compilation::{Member, shared_albums};
 use crate::scan::Candidate;
@@ -64,6 +64,8 @@ struct Seen {
     track: TrackId,
     created: bool,
     tags: TagUpdate,
+    /// The title the track gets when no file of its content states one.
+    stand_in: String,
     /// Present when the file states an album and no album artist.
     member: Option<Member>,
     relative: PathBuf,
@@ -136,7 +138,11 @@ pub fn import(
         report.stopped = Some(Stop::Cancelled);
     }
     let seen = seen.into_inner().unwrap_or_else(PoisonError::into_inner);
-    apply_tags(library, seen, &mut report);
+    // An import that stopped changes no tags: it saw only part of the files, and a folder
+    // seen in part can look like another kind of album.
+    if report.stopped.is_none() {
+        apply_tags(library, seen, cancel, &mut report);
+    }
     report.refused.sort_by(|a, b| a.0.cmp(&b.0));
     report.failed.sort_by(|a, b| a.0.cmp(&b.0));
     progress(report.progress);
@@ -146,7 +152,7 @@ pub fn import(
 /// Gives every track the tags of all files that hold its content, those of the first file
 /// first, so the result does not depend on which worker finished first, and files the albums
 /// that several artists share.
-fn apply_tags(library: &Library, mut seen: Vec<Seen>, report: &mut ImportReport) {
+fn apply_tags(library: &Library, mut seen: Vec<Seen>, cancel: &Cancel, report: &mut ImportReport) {
     seen.sort_by_key(|file| file.index);
     let members: Vec<Member> = seen.iter().filter_map(|file| file.member.clone()).collect();
     let mut albums = shared_albums(&members).into_iter();
@@ -167,12 +173,16 @@ fn apply_tags(library: &Library, mut seen: Vec<Seen>, report: &mut ImportReport)
         tracks.entry(file.track).or_default().push(file);
     }
     for (track, files) in tracks {
+        if cancel.is_cancelled() {
+            report.stopped = Some(Stop::Cancelled);
+            return;
+        }
         let created = files.iter().any(|file| file.created);
         // A new track of one file already holds its tags unless its album is shared.
         if created && files.len() == 1 && files[0].member.is_none() {
             continue;
         }
-        let tags = files
+        let mut tags = files
             .iter()
             .rev()
             .fold(TagUpdate::default(), |tags, file| TagUpdate {
@@ -186,13 +196,26 @@ fn apply_tags(library: &Library, mut seen: Vec<Seen>, report: &mut ImportReport)
                 track_number: file.tags.track_number.or(tags.track_number),
                 disc_number: file.tags.disc_number.or(tags.disc_number),
             });
+        // A new track was named after whichever copy a worker stored first.
+        if created && tags.title.is_none() {
+            tags.title = Some(files[0].stand_in.clone());
+        }
         match library.update_tags(track, &tags) {
             Ok(changed) => report.progress.updated += usize::from(changed && !created),
             Err(error) if error.is_disk_full() => {
                 report.stopped = Some(Stop::NoSpace);
                 return;
             }
+            // Deleted while the import ran.
+            Err(StorageError::NotFound(_)) => {}
+            // The file was counted as imported or duplicate; it counts as failed instead.
             Err(_) => {
+                let counted = if created {
+                    &mut report.progress.imported
+                } else {
+                    &mut report.progress.duplicates
+                };
+                *counted = counted.saturating_sub(1);
                 report.progress.failed += 1;
                 report
                     .failed
@@ -258,6 +281,7 @@ fn import_one(
     let track = new_track(&ingested, &candidate.relative);
     let seen = |track_id, created| {
         Box::new(Seen {
+            stand_in: track.title.clone(),
             index: 0,
             track: track_id,
             created,

@@ -351,3 +351,36 @@ fn a_copy_elsewhere_does_not_take_a_track_out_of_its_compilation() {
     assert_eq!(albums[0].artist.as_deref(), Some("Various Artists"));
     assert_eq!((albums[0].year, albums[0].track_count), (Some(2000), 2));
 }
+
+#[test]
+fn a_new_track_without_a_title_takes_the_name_of_the_first_file() {
+    let Some(setup) = setup() else { return };
+    tagged(&setup, "b/alpha.mp3", 440, &[]);
+    tagged(&setup, "a/zeta.mp3", 440, &[]);
+    let report = setup.run(&setup.scan(), &Cancel::new());
+    assert_eq!(report.progress.imported, 1);
+    assert_eq!(setup.library.tracks(10, 0).unwrap()[0].title, "zeta");
+}
+
+#[test]
+fn a_cancelled_import_changes_no_tags() {
+    let Some(setup) = setup() else { return };
+    tagged(&setup, "song.mp3", 440, &[("title", "Old")]);
+    setup.run(&setup.scan(), &Cancel::new());
+    tagged(&setup, "song.mp3", 440, &[("title", "New")]);
+    let scan = setup.scan();
+    let cancel = Cancel::new();
+    // Cancelled once the file is done, before its tags would be applied.
+    let report = import(
+        &scan.candidates,
+        &setup.ingest,
+        &setup.library,
+        StorageMode::Original,
+        1,
+        &cancel,
+        &|_| cancel.cancel(),
+    );
+    assert_eq!(report.stopped, Some(Stop::Cancelled));
+    assert_eq!(report.progress.updated, 0);
+    assert_eq!(setup.library.tracks(10, 0).unwrap()[0].title, "Old");
+}
