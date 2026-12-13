@@ -1,6 +1,6 @@
 # 0019 FFmpeg fetched on request
 
-Date verified: 2026-12-13 (FFmpeg-Builds README and release assets; response headers of the download links; `checksums.sha256` of the release)
+Date verified: 2026-12-13 (FFmpeg-Builds README and release assets; response headers of the download links; `checksums.sha256` of the release); 2026-12-14 (the shared build unpacked and run on Windows 11)
 
 ## Context
 
@@ -11,6 +11,8 @@ Import needs `ffmpeg` and `ffprobe` (decision 0012). The static LGPL build for W
 - `FFmpeg-Builds/FFmpeg-Builds` (formerly `BtbN/FFmpeg-Builds`) keeps the last build of each month for two years and the last 14 daily builds.
 - The month-end release `autobuild-2026-11-30-12-45` holds FFmpeg 9.1. The `lgpl` archive for Windows x64 is 170.2 MiB as a static build, which also carries `ffplay`, and 79.0 MiB as a shared build; for Linux x64 the figures are 56.0 MiB and 47.9 MiB.
 - A release asset link on `github.com` answers 302 to `release-assets.githubusercontent.com`.
+- `ffmpeg-n9.1-7-gb19b76de55-win64-lgpl-shared-9.1.zip`: 82 792 900 bytes, SHA-256 `6a8af335105d39a89a4314b03d913e5e2d37a54301ba3c88e9d4a02b04fdced7`, equal to `checksums.sha256`. Without `ffplay.exe` it unpacks to 9 files of 162 MB (`ffmpeg`, `ffprobe` and the libraries `avcodec`, `avdevice`, `avfilter`, `avformat`, `avutil`, `swresample`, `swscale`); the static build is 2 files of 277 MB. The configuration has `--enable-version3` and neither `--enable-gpl` nor `--enable-nonfree`; `libmp3lame` is present.
+- Both builds import the same system libraries, and Windows takes a library from the folder of the program before the system one unless it is a known library. A file named `secur32.dll`, `dwrite.dll` or `avicap32.dll` placed beside the static `ffprobe.exe` was loaded instead of the system library. A hash check of the binaries alone therefore does not fix what runs.
 
 ## Decision
 
@@ -19,14 +21,14 @@ Import needs `ffmpeg` and `ffprobe` (decision 0012). The static LGPL build for W
 - The link, the BLAKE3 hash of the archive and of every file taken from it are part of the application. Nothing is taken from a floating `latest` release. The pinned hash of the archive is computed from a file whose SHA-256 equals the one the release publishes.
 - The download goes through `crates/net` (decision 0016) with `github.com` and `release-assets.githubusercontent.com` as the only hosts.
 - The same archive can be picked from disk, for a computer without a network or behind a proxy, which the client does not use. It passes the same hash check.
-- Files are written below the local application data folder of the user and checked against their pins before every start (decision 0012).
+- The shared build is used on Windows: half the download and about 60% of the disk space of the static one. Its license text is installed with it.
+- Files are written to a folder of their own below the local application data folder of the user. Before a start that folder must hold exactly the pinned files, each matching its hash and held against change while in use (decision 0012). A process of the same user that adds a file between the check and the start is out of reach of this check.
 - An `ffmpeg` installed by the user is not used, since no pin can check it.
 - A release moves the pin to a month-end build, so that the link of a current version stays alive.
 
 ## Open
 
-- Static or shared build. The shared one halves the download on Windows and needs a pin for every library it loads and a refusal to start beside any other file.
-- A build for macOS.
+- The build for Linux (static or shared) and for macOS.
 
 ## Sources
 
