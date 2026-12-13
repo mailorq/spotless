@@ -11,10 +11,12 @@ publish.workspace = true
 blake3.workspace = true
 spotless-core.workspace = true
 thiserror.workspace = true
+zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [dev-dependencies]
 blake3.workspace = true
 tempfile.workspace = true
+zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [lints]
 workspace = true

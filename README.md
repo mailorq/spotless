@@ -4,7 +4,7 @@ Lightweight open-source desktop audio player for a local music library of your o
 
 Status: early development. Implemented: the library storage layer (SQLite database, content-addressed file pool), the audio engine (FLAC, MP3, AAC, ALAC and Vorbis, queue, shuffle and repeat, seek, volume, output device handling), the import of a folder with a preview and a report, and an interface with track, album and artist lists, a queue, a player bar, light and dark themes, Russian and English. Playlists exist in the storage layer only; search, settings and the editing of tags are not implemented.
 
-Release builds cannot import yet: the import needs `ffmpeg` and `ffprobe`, and no build of them ships with the application (decision 0012). A development build takes them from the folder in `SPOTLESS_TOOLS_DIR`.
+Release builds cannot import yet: the import needs `ffmpeg` and `ffprobe`, which do not ship with the application, and it does not download them yet (decision 0019). A development build takes them from the folder in `SPOTLESS_TOOLS_DIR`.
 
 ## How it works
 

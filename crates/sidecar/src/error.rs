@@ -14,6 +14,10 @@ pub enum ToolError {
     HashMismatch(ToolKind),
     #[error("no pinned hash for {} on this target", .0.name())]
     NotPinned(ToolKind),
+    #[error("{0} is missing or does not match its pinned hash")]
+    Mismatch(PathBuf),
+    #[error("{0} does not belong to the pinned build")]
+    Foreign(PathBuf),
     #[error("{} changed after it was checked", .0.name())]
     Changed(ToolKind),
     #[error("I/O error at {path}: {source}")]

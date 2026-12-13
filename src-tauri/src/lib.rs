@@ -176,7 +176,12 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     )
     .inspect_err(|error| eprintln!("the player could not be started: {error}"))
     .ok();
-    let imports = Imports::new(library.as_deref().ok());
+    let tool_folder = app
+        .path()
+        .app_local_data_dir()
+        .map(|dir| dir.join("tools"))
+        .ok();
+    let imports = Imports::new(library.as_deref().ok(), tool_folder.as_deref());
     app.manage(AppState::new(player, library, snapshot, imports));
     Ok(())
 }
@@ -277,7 +282,7 @@ mod tests {
             Some(player),
             Ok(Arc::clone(&library)),
             Arc::new(Mutex::new(Snapshot::default())),
-            Imports::new(None),
+            Imports::new(None, None),
         );
         assert_eq!(state.send(spotless_audio::Command::Pause), Ok(()));
         state.shutdown();

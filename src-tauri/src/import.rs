@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use spotless_audio::DecodeCheck;
 use spotless_import::{ImportReport, Progress, Scan, ScanError, ScanLimits, import, scan};
 use spotless_ingest::{Ingest, Limits, Quarantine};
-use spotless_sidecar::{Cancel, Toolset};
+use spotless_sidecar::{Cancel, TARGET, Toolset, build_for};
 use spotless_storage::Library;
 use tauri::{AppHandle, Emitter, State, WebviewWindow};
 
@@ -20,7 +20,7 @@ use crate::commands::AppState;
 use crate::ipc::{self, CommandError};
 
 /// A folder with ffmpeg and ffprobe for development builds, which use them without a hash
-/// check. Release builds only run the pinned binaries next to the executable.
+/// check. Release builds only run the pinned build installed in the tool folder.
 const DEV_TOOLS_VAR: &str = "SPOTLESS_TOOLS_DIR";
 /// Files checked at once, each with its own ffmpeg and ffprobe processes.
 const MAX_WORKERS: usize = 4;
@@ -53,12 +53,12 @@ impl Drop for Running {
 }
 
 impl Imports {
-    pub fn new(library: Option<&Library>) -> Self {
+    pub fn new(library: Option<&Library>, tool_folder: Option<&Path>) -> Self {
         let workers = thread::available_parallelism()
             .map_or(1, usize::from)
             .clamp(1, MAX_WORKERS);
         let ingest = library.and_then(|library| {
-            let tools = tools()?;
+            let tools = tools(tool_folder)?;
             let quarantine = library
                 .quarantine_dir()
                 .map_err(|error| error.to_string())
@@ -157,10 +157,10 @@ impl Imports {
     }
 }
 
-fn tools() -> Option<Toolset> {
+fn tools(tool_folder: Option<&Path>) -> Option<Toolset> {
     let found = match std::env::var_os(DEV_TOOLS_VAR) {
         Some(dir) if cfg!(debug_assertions) => Toolset::unpinned(Path::new(&dir)),
-        _ => Toolset::bundled(),
+        _ => Toolset::installed(tool_folder?, build_for(TARGET)?),
     };
     found
         .inspect_err(|error| eprintln!("ffmpeg and ffprobe are not available: {error}"))
@@ -316,14 +316,14 @@ mod tests {
     #[test]
     fn without_ffmpeg_no_folder_is_picked_or_scanned() {
         assert!(matches!(
-            Imports::new(None).ensure_available(),
+            Imports::new(None, None).ensure_available(),
             Err(CommandError::ImportUnavailable)
         ));
     }
 
     #[test]
     fn only_the_latest_folder_choice_is_kept() {
-        let imports = Imports::new(None);
+        let imports = Imports::new(None, None);
         let first = imports.remember(PathBuf::from("one"));
         let second = imports.remember(PathBuf::from("two"));
         assert_ne!(first, second);
@@ -336,7 +336,7 @@ mod tests {
 
     #[test]
     fn stopping_cancels_what_runs_and_waits_for_it() {
-        let imports = Imports::new(None);
+        let imports = Imports::new(None, None);
         assert!(imports.stop(Duration::ZERO));
 
         let running = imports.begin().unwrap();
@@ -354,14 +354,14 @@ mod tests {
 
     #[test]
     fn stopping_gives_up_on_an_operation_that_does_not_end() {
-        let imports = Imports::new(None);
+        let imports = Imports::new(None, None);
         let _held = imports.begin().unwrap();
         assert!(!imports.stop(Duration::from_millis(50)));
     }
 
     #[test]
     fn one_operation_runs_at_a_time_and_a_panic_ends_it() {
-        let imports = Imports::new(None);
+        let imports = Imports::new(None, None);
         let running = imports.begin().unwrap();
         assert!(matches!(imports.begin(), Err(CommandError::ImportRunning)));
         drop(running);
