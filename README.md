@@ -1,10 +1,10 @@
 # Spotless
 
-Lightweight open-source desktop audio player for a local music library of your own files. It works without a network.
+Lightweight open-source desktop audio player for a local music library of your own files. It works without a network; the one download it offers, ffmpeg, can be replaced by an archive picked from disk.
 
-Status: early development. Implemented: the library storage layer (SQLite database, content-addressed file pool), the audio engine (FLAC, MP3, AAC, ALAC and Vorbis, queue, shuffle and repeat, seek, volume, output device handling), the import of a folder with a preview and a report, and an interface with track, album and artist lists, a queue, a player bar, light and dark themes, Russian and English. Playlists exist in the storage layer only; search, settings and the editing of tags are not implemented.
+Status: early development. Implemented: the library storage layer (SQLite database, content-addressed file pool), the audio engine (FLAC, MP3, AAC, ALAC and Vorbis, queue, shuffle and repeat, seek, volume, output device handling), the import of a folder with a preview and a report, and an interface with track, album and artist lists, a queue, a player bar, light and dark themes, Russian and English, and the installation of ffmpeg on request. Playlists exist in the storage layer only; search, settings and the editing of tags are not implemented.
 
-Release builds cannot import yet: the import needs `ffmpeg` and `ffprobe`, and no build of them ships with the application (decision 0012). A development build takes them from the folder in `SPOTLESS_TOOLS_DIR`.
+Importing needs `ffmpeg` and `ffprobe`, which are not in the installer. On Windows the application offers to download a pinned build of them, or takes the same archive from disk (decision 0019). There is no pinned build for Linux and macOS yet, so release builds cannot import there. A development build takes them from the folder in `SPOTLESS_TOOLS_DIR`.
 
 ## How it works
 
@@ -12,11 +12,11 @@ Release builds cannot import yet: the import needs `ffmpeg` and `ffprobe`, and n
 - Titles, artists and albums come from the tags of the files. A missing title is replaced by the file name, a missing artist is shown as unknown. Nothing is looked up online. Importing a folder again picks up tags you changed.
 - The library is a SQLite database plus a file pool. A track in many playlists is stored once. Keep the library on a local disk: network shares and cloud-synchronized folders are not supported.
 - No telemetry, no accounts, no server component. This describes the application's own code; the operating system's web component (WebView2 on Windows, WebKit elsewhere) is outside the project's control.
-- The application brings no music itself and has no downloader. Other places to bring audio from can be added as [track sources](docs/extending.md).
+- The application brings no music itself and downloads none. Other places to bring audio from can be added as [track sources](docs/extending.md).
 
 ## Stack
 
-Tauri v2, Rust workspace, React and TypeScript frontend. `ffmpeg` and `ffprobe` run as independent sidecar binaries that are checked against pinned hashes before they start.
+Tauri v2, Rust workspace, React and TypeScript frontend. `ffmpeg` and `ffprobe` run as separate programs, whose files are checked against pinned hashes before they start.
 
 ## Layout
 
@@ -29,10 +29,10 @@ Tauri v2, Rust workspace, React and TypeScript frontend. `ffmpeg` and `ffprobe` 
 | `crates/metadata` | Reading of the tags |
 | `crates/sidecar` | Lookup, hash check and constrained execution of ffmpeg and ffprobe |
 | `crates/storage` | SQLite library database, content-addressed file pool, playlists, job table, library lock |
-| `crates/net` | Checked https client for track sources, unused by the application |
+| `crates/net` | Checked https client: the download of ffmpeg, and track sources |
 | `crates/jobs` | Background job runner, unused by the application |
 | `src-tauri` | Tauri adapter: commands, events, window, navigation guard, media keys (Windows) |
-| `src` | React frontend: lists, queue, player bar, import dialog, themes, translations |
+| `src` | React frontend: lists, queue, player bar, import and ffmpeg dialogs, themes, translations |
 | `docs/decisions` | Decision records with sources |
 
 ## Development

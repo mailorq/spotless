@@ -10,6 +10,7 @@ use spotless_core::{
 };
 use spotless_import::{Failure, ImportReport, Progress, Scan, Stop};
 use spotless_ingest::{Rejection, SourceFormat, StorageMode};
+use spotless_sidecar::Build;
 
 /// Upper bound on one page of the track list.
 pub const MAX_PAGE: u32 = 500;
@@ -32,6 +33,70 @@ pub enum CommandError {
     /// The chosen folder is gone or cannot be read.
     FolderUnavailable,
     ScanCancelled,
+    DownloadFailed,
+    /// The downloaded or picked archive is not the pinned build.
+    WrongArchive,
+    NoSpace,
+    InstallFailed,
+    ToolsCancelled,
+    /// Another installation of ffmpeg is running.
+    ToolsBusy,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ToolsState {
+    Ready,
+    /// The pinned build can be installed.
+    Missing,
+    /// There is no build for this platform.
+    Unsupported,
+}
+
+/// What the user is told before the download.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolsOffer {
+    pub source: &'static str,
+    /// The archive, for a user who fetches it elsewhere.
+    pub url: &'static str,
+    pub download_bytes: u64,
+    pub installed_bytes: u64,
+    pub license: &'static str,
+}
+
+pub fn tools_offer(build: &Build) -> ToolsOffer {
+    ToolsOffer {
+        source: build.source,
+        url: build.url,
+        download_bytes: build.archive_bytes,
+        installed_bytes: build.files.iter().map(|file| file.bytes).sum(),
+        license: build.license,
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolsStatus {
+    pub state: ToolsState,
+    pub offer: Option<ToolsOffer>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ToolsPhase {
+    Downloading,
+    /// The archive is checked and unpacked.
+    Installing,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolsProgress {
+    pub phase: ToolsPhase,
+    /// Bytes of the archive downloaded so far.
+    pub received: u64,
+    pub total: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

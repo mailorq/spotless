@@ -28,6 +28,10 @@ const COMMANDS: &[&str] = &[
     "import_scan",
     "import_start",
     "import_cancel",
+    "tools_status",
+    "tools_download",
+    "tools_pick_archive",
+    "tools_cancel",
 ];
 
 fn main() {

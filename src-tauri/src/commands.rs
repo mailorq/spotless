@@ -11,6 +11,7 @@ use tauri::State;
 
 use crate::import::Imports;
 use crate::ipc::{self, AlbumItem, ArtistItem, CommandError, Repeat, Snapshot, TrackSummary};
+use crate::tools::Tools;
 
 /// How long the exit waits for the engine thread before it gives up on it.
 const PLAYER_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
@@ -23,6 +24,7 @@ pub struct AppState {
     pub library: Result<Arc<Library>, CommandError>,
     pub snapshot: Arc<Mutex<Snapshot>>,
     pub imports: Imports,
+    pub tools: Tools,
 }
 
 impl AppState {
@@ -31,12 +33,14 @@ impl AppState {
         library: Result<Arc<Library>, CommandError>,
         snapshot: Arc<Mutex<Snapshot>>,
         imports: Imports,
+        tools: Tools,
     ) -> Self {
         Self {
             player: Mutex::new(player),
             library,
             snapshot,
             imports,
+            tools,
         }
     }
 
@@ -59,6 +63,10 @@ impl AppState {
     /// event loop ends the process without running destructors, so the managed state is never
     /// dropped and this has to run from the exit event.
     pub(crate) fn shutdown(&self) {
+        // Waited for, so that it removes its partial files.
+        if !self.tools.running.stop(IMPORT_SHUTDOWN_TIMEOUT) {
+            eprintln!("the installation of ffmpeg did not stop in time");
+        }
         if !self.imports.stop(IMPORT_SHUTDOWN_TIMEOUT) {
             eprintln!("the import did not stop in time");
         }

@@ -13,6 +13,12 @@ export const COMMAND_ERRORS = [
   "importRunning",
   "folderUnavailable",
   "scanCancelled",
+  "downloadFailed",
+  "wrongArchive",
+  "noSpace",
+  "installFailed",
+  "toolsCancelled",
+  "toolsBusy",
 ] as const;
 
 export type CommandError = (typeof COMMAND_ERRORS)[number];

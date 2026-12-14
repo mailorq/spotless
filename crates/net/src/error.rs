@@ -28,6 +28,9 @@ pub enum NetError {
     /// A failed name lookup, a refused or reset connection, or a failed TLS handshake.
     #[error("the site could not be reached")]
     Unreachable,
+    /// The target of a download could not be written.
+    #[error("the download could not be written")]
+    Write(#[source] std::io::Error),
     #[error("the network client could not be set up")]
     Setup,
 }

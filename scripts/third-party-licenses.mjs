@@ -10,10 +10,12 @@ const LICENSE_FILE = /^(licen[sc]e|copying|unlicense|notice)([-_.].*)?$/i;
 const MAX_LICENSE_BYTES = 256 * 1024;
 
 // Crates whose published package carries no license text, with the text from the license file
-// of their upstream repository (dropbox/rust-alloc-no-stdlib, rustaudio/sample, wravery/webview2-rs).
+// of their upstream repository (dropbox/rust-alloc-no-stdlib, rustaudio/sample, wravery/webview2-rs,
+// boinkor-net/governor).
 const UPSTREAM_TEXTS = {
   "alloc-stdlib": "dropbox-bsd-3-clause.txt",
   dasp_sample: "rustaudio-mit.txt",
+  governor: "governor-mit.txt",
   "webview2-com": "webview2-rs-mit.txt",
   "webview2-com-macros": "webview2-rs-mit.txt",
   "webview2-com-sys": "webview2-rs-mit.txt",

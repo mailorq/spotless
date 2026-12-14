@@ -14,6 +14,10 @@ vi.mock("./ipc/library", () => ({
   library: { tracks: vi.fn(async () => []), albums: vi.fn(async () => []), artists: vi.fn(async () => []) },
   listenToLibrary: vi.fn(async () => () => {}),
 }));
+vi.mock("./ipc/tools", () => ({
+  installer: { status: vi.fn(async () => ({ state: "ready", offer: null })) },
+  listenToTools: vi.fn(async () => () => {}),
+}));
 vi.mock("./ipc/import", () => ({
   importer: {},
   listenToImport: vi.fn(async () => () => {}),

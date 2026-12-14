@@ -10,13 +10,15 @@ import { LibraryPanel } from "./features/library/LibraryPanel";
 import { TrackList } from "./features/library/TrackList";
 import { PlayerBar } from "./features/player/PlayerBar";
 import { QueuePanel } from "./features/queue/QueuePanel";
+import { ToolsDialog } from "./features/tools/ToolsDialog";
 import { useLocaleStore, useT } from "./i18n";
 import { connectLibrary } from "./state/browse";
 import { connectImport } from "./state/import";
 import { connectPlayer } from "./state/player";
+import { connectTools } from "./state/tools";
 import { Icon } from "./ui/Icon";
 
-const CONNECTIONS = [connectPlayer, connectLibrary, connectImport];
+const CONNECTIONS = [connectPlayer, connectLibrary, connectImport, connectTools];
 
 /** Follows the Rust side; a connection that resolves after the unmount is stopped at once. */
 function useConnections() {
@@ -135,6 +137,8 @@ export function App() {
       </main>
       {queueOpen && <QueuePanel onDismiss={layout === "wide" ? undefined : closeQueue} />}
       <PlayerBar queueOpen={queueOpen} onToggleQueue={toggleQueue} compact={layout === "narrow"} />
+      {/* Before the import dialog: it has to close before that one opens over the page. */}
+      <ToolsDialog />
       <ImportDialog />
     </div>
   );

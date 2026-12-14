@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use std::collections::HashMap;
+use std::io::Write;
 use std::time::{Duration, SystemTime};
 
 use reqwest::header::{HeaderMap, LOCATION};
@@ -101,7 +102,8 @@ enum Links {
 /// no proxy, no automatic redirects, no decompression, a time limit for each request and a
 /// size limit for each answer.
 ///
-/// `get` is the only way to send a request, so every request passes the limits of its host:
+/// `get` and `download` are the only ways to send a request, so every request passes the
+/// limits of its host:
 ///
 /// ```no_run
 /// # async fn load(client: &spotless_net::HttpClient) {
@@ -242,15 +244,73 @@ impl HttpClient {
         }
     }
 
+    /// Writes the answer of `link` to `sink` as it arrives and returns its length. The link
+    /// and its redirects pass the checks and limits of `get`; nothing is tried again. The
+    /// whole download may take `time_limit`, while the start of the answer and every pause
+    /// within it get the time limit of the client. `progress` hears the bytes written and the
+    /// length the site states. Dropping the future stops the download. After an error or a
+    /// stop `sink` holds an incomplete answer.
+    pub async fn download(
+        &self,
+        link: &str,
+        sink: &mut (dyn Write + Send),
+        max_bytes: u64,
+        time_limit: Duration,
+        progress: &(dyn Fn(u64, Option<u64>) + Send + Sync),
+    ) -> Result<u64, NetError> {
+        let url = self.check(link)?;
+        let gate = self.gate(&url).ok_or(UrlError::HostNotAllowed)?;
+        let _slot = self.enter(gate).await?;
+        let start = self.follow(url.as_str(), deadline_after(time_limit));
+        let mut response = tokio::time::timeout(self.timeout, start)
+            .await
+            .map_err(|_| NetError::TimedOut)??;
+        let status = response.status();
+        if matches!(status.as_u16(), 429 | 503) {
+            let wait = retry_after(response.headers(), SystemTime::now());
+            let delay = wait.unwrap_or_else(|| backoff(&self.retry, 0));
+            self.gate(response.url()).unwrap_or(gate).pause(delay);
+            return Err(NetError::RateLimited { retry_after: wait });
+        }
+        if !status.is_success() {
+            return Err(NetError::Status(status.as_u16()));
+        }
+        let stated = response.content_length();
+        if stated.is_some_and(|len| len > max_bytes) {
+            return Err(NetError::TooLarge);
+        }
+        let mut written = 0;
+        loop {
+            let chunk = tokio::time::timeout(self.timeout, response.chunk())
+                .await
+                .map_err(|_| NetError::TimedOut)?
+                .map_err(|error| NetError::from_reqwest(&error))?;
+            let Some(chunk) = chunk else {
+                break;
+            };
+            written = length_within(written, &chunk, max_bytes)?;
+            sink.write_all(&chunk).map_err(NetError::Write)?;
+            progress(written, stated);
+        }
+        sink.flush().map_err(NetError::Write)?;
+        Ok(written)
+    }
+
     /// Fetches `link` once and follows redirects, each checked like the link itself. The
     /// answer comes back whatever its status; only its size and time are limited here, so
     /// this stays private to `get`.
     async fn fetch(&self, link: &str) -> Result<Response, NetError> {
-        let now = tokio::time::Instant::now();
-        // A time limit beyond the range of the clock means none worth counting.
-        let deadline = now
-            .checked_add(self.timeout)
-            .unwrap_or_else(|| now + Duration::from_secs(365 * 24 * 60 * 60));
+        let response = self.follow(link, deadline_after(self.timeout)).await?;
+        self.read(response).await
+    }
+
+    /// Sends the request for `link` and for every redirect it leads to, up to the first
+    /// answer that is not one. The body is left unread.
+    async fn follow(
+        &self,
+        link: &str,
+        deadline: tokio::time::Instant,
+    ) -> Result<reqwest::Response, NetError> {
         let mut url = self.check(link)?;
         for hop in 0..=MAX_REDIRECTS {
             // A redirect is one more request, to the host it leads to: it waits for a pause
@@ -284,7 +344,7 @@ impl HttpClient {
                 .map_err(|error| NetError::from_reqwest(&error))?;
             let status = response.status();
             if !is_redirect(status) {
-                return self.read(response).await;
+                return Ok(response);
             }
             let location = response
                 .headers()
@@ -338,7 +398,8 @@ impl HttpClient {
             .await
             .map_err(|error| NetError::from_reqwest(&error))?
         {
-            append_within(&mut body, &chunk, self.max_body)?;
+            length_within(body.len() as u64, &chunk, self.max_body)?;
+            body.extend_from_slice(&chunk);
         }
         Ok(Response {
             url,
@@ -364,14 +425,20 @@ fn is_redirect(status: StatusCode) -> bool {
     matches!(status.as_u16(), 301 | 302 | 303 | 307 | 308)
 }
 
-/// Adds `chunk` to `body` unless that makes it larger than `max`; a body without a stated
-/// length is limited as it arrives.
-fn append_within(body: &mut Vec<u8>, chunk: &[u8], max: u64) -> Result<(), NetError> {
-    if body.len() as u64 + chunk.len() as u64 > max {
-        return Err(NetError::TooLarge);
-    }
-    body.extend_from_slice(chunk);
-    Ok(())
+/// The length after `chunk` follows `length` bytes, unless that exceeds `max`; a body
+/// without a stated length is limited as it arrives.
+fn length_within(length: u64, chunk: &[u8], max: u64) -> Result<u64, NetError> {
+    length
+        .checked_add(chunk.len() as u64)
+        .filter(|total| *total <= max)
+        .ok_or(NetError::TooLarge)
+}
+
+fn deadline_after(limit: Duration) -> tokio::time::Instant {
+    let now = tokio::time::Instant::now();
+    // A time limit beyond the range of the clock means none worth counting.
+    now.checked_add(limit)
+        .unwrap_or_else(|| now + Duration::from_secs(365 * 24 * 60 * 60))
 }
 
 #[cfg(test)]
@@ -546,13 +613,15 @@ mod tests {
 
     #[test]
     fn a_body_without_a_stated_length_is_limited_as_it_arrives() {
-        let mut body = Vec::new();
-        append_within(&mut body, &[1; 600], 1_000).unwrap();
+        assert_eq!(length_within(0, &[1; 600], 1_000).unwrap(), 600);
         assert!(matches!(
-            append_within(&mut body, &[2; 600], 1_000),
+            length_within(600, &[2; 600], 1_000),
             Err(NetError::TooLarge)
         ));
-        assert_eq!(body.len(), 600);
+        assert!(matches!(
+            length_within(u64::MAX, &[3], u64::MAX),
+            Err(NetError::TooLarge)
+        ));
     }
 
     #[tokio::test]
@@ -770,6 +839,149 @@ mod tests {
             .get(&format!("http://127.0.0.1:{port}/ok"))
             .await
             .unwrap();
+    }
+
+    /// A server for one request that states `length` bytes and sends `parts`, waiting before
+    /// each, then closes the connection.
+    fn paced_server(length: usize, parts: Vec<(Duration, &'static [u8])>) -> Url {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0; 4096];
+            let _ = stream.read(&mut request);
+            let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {length}\r\n\r\n");
+            let _ = stream.write_all(head.as_bytes());
+            for (pause, part) in parts {
+                std::thread::sleep(pause);
+                let _ = stream.write_all(part);
+            }
+        });
+        Url::parse(&format!("http://{address}/file")).unwrap()
+    }
+
+    async fn download_from(url: &Url, max_bytes: u64) -> (Result<u64, NetError>, Vec<u8>) {
+        let mut config = ClientConfig::new(&[]);
+        config.timeout = Duration::from_millis(400);
+        let client = HttpClient::for_local_server(config, url.clone());
+        let mut sink = Vec::new();
+        let result = client
+            .download(
+                url.as_str(),
+                &mut sink,
+                max_bytes,
+                Duration::from_secs(10),
+                &|_, _| {},
+            )
+            .await;
+        (result, sink)
+    }
+
+    #[tokio::test]
+    async fn a_download_may_take_longer_than_one_request_while_data_keeps_coming() {
+        let pause = Duration::from_millis(150);
+        let parts: Vec<(Duration, &'static [u8])> = vec![(pause, b"ab"); 5];
+        let (result, sink) = download_from(&paced_server(10, parts), 100).await;
+        assert_eq!(result.unwrap(), 10);
+        assert_eq!(sink, b"ababababab");
+    }
+
+    #[tokio::test]
+    async fn a_download_that_stalls_or_ends_early_fails() {
+        let stalled = vec![
+            (Duration::ZERO, b"ab".as_slice()),
+            (Duration::from_secs(2), b"cd".as_slice()),
+        ];
+        let (result, _) = download_from(&paced_server(4, stalled), 100).await;
+        assert!(matches!(result, Err(NetError::TimedOut)), "{result:?}");
+
+        let cut = vec![(Duration::ZERO, b"ab".as_slice())];
+        let (result, _) = download_from(&paced_server(4, cut), 100).await;
+        assert!(matches!(result, Err(NetError::Unreachable)), "{result:?}");
+    }
+
+    #[tokio::test]
+    async fn a_download_stops_at_the_size_limit() {
+        let parts = vec![(Duration::ZERO, b"abcdefgh".as_slice())];
+        let (result, sink) = download_from(&paced_server(8, parts), 4).await;
+        assert!(matches!(result, Err(NetError::TooLarge)), "{result:?}");
+        assert!(sink.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_download_follows_checked_redirects_and_takes_only_a_success() {
+        let server = MockServer::start().await;
+        Mock::given(path("/from"))
+            .respond_with(ResponseTemplate::new(302).insert_header("location", "/file"))
+            .mount(&server)
+            .await;
+        Mock::given(path("/file"))
+            .respond_with(ResponseTemplate::new(200).set_body_string("content"))
+            .mount(&server)
+            .await;
+        Mock::given(path("/away"))
+            .respond_with(
+                ResponseTemplate::new(302).insert_header("location", "https://other.example/x"),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(path("/gone"))
+            .respond_with(ResponseTemplate::new(404).set_body_string("missing"))
+            .mount(&server)
+            .await;
+        let client = local(&server, |_| {}).await;
+        let seen = std::sync::Mutex::new(Vec::new());
+        let mut sink = Vec::new();
+        let limit = Duration::from_secs(5);
+        let link = |name: &str| format!("{}/{name}", server.uri());
+        let length = client
+            .download(&link("from"), &mut sink, 100, limit, &|done, total| {
+                seen.lock().unwrap().push((done, total));
+            })
+            .await
+            .unwrap();
+        assert_eq!((length, sink.as_slice()), (7, b"content".as_slice()));
+        assert_eq!(seen.lock().unwrap().last(), Some(&(7, Some(7))));
+
+        let mut sink = Vec::new();
+        let away = client
+            .download(&link("away"), &mut sink, 100, limit, &|_, _| {})
+            .await;
+        assert!(matches!(away, Err(NetError::Refused(_))), "{away:?}");
+        let gone = client
+            .download(&link("gone"), &mut sink, 100, limit, &|_, _| {})
+            .await;
+        assert!(matches!(gone, Err(NetError::Status(404))), "{gone:?}");
+        assert!(sink.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_download_reports_that_its_target_could_not_be_written() {
+        struct Full;
+        impl std::io::Write for Full {
+            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+                Err(std::io::ErrorKind::StorageFull.into())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let url = paced_server(2, vec![(Duration::ZERO, b"ab".as_slice())]);
+        let client = HttpClient::for_local_server(ClientConfig::new(&[]), url.clone());
+        let result = client
+            .download(
+                url.as_str(),
+                &mut Full,
+                100,
+                Duration::from_secs(5),
+                &|_, _| {},
+            )
+            .await;
+        assert!(
+            matches!(&result, Err(NetError::Write(error)) if error.kind() == std::io::ErrorKind::StorageFull),
+            "{result:?}"
+        );
     }
 
     async fn hits(server: &MockServer) -> usize {

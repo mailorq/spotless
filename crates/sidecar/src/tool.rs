@@ -2,7 +2,9 @@
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
+use crate::builds::{Build, PinnedFile};
 use crate::error::ToolError;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -19,23 +21,10 @@ impl ToolKind {
         }
     }
 
-    /// The file name Tauri gives a bundled external binary next to the application executable.
     pub fn file_name(self) -> String {
         format!("{}{}", self.name(), std::env::consts::EXE_SUFFIX)
     }
 }
-
-/// The BLAKE3 hash a bundled binary must have on the target it was built for.
-#[derive(Clone, Copy, Debug)]
-pub struct Pin {
-    pub target: &'static str,
-    pub kind: ToolKind,
-    pub blake3: &'static str,
-}
-
-/// Binaries shipped with the application. Empty until a build of the tools is chosen for
-/// distribution; without a pin `Toolset::bundled` refuses to run anything.
-pub const PINS: &[Pin] = &[];
 
 /// An executable checked once and kept from changing for as long as this value lives.
 #[derive(Debug)]
@@ -43,6 +32,48 @@ pub struct Tool {
     kind: ToolKind,
     path: PathBuf,
     guard: Guard,
+    /// Set for a tool of an installed build.
+    folder: Option<Arc<Folder>>,
+}
+
+/// The folder of an installed build. Nothing but its files may be in it: Windows loads a
+/// library from the folder of a program before the one of the system.
+#[derive(Debug)]
+struct Folder {
+    path: PathBuf,
+    names: Vec<&'static str>,
+    /// The files that are not started, checked and held like the tools.
+    libraries: Vec<(PathBuf, Guard)>,
+}
+
+fn ensure_only(dir: &Path, names: &[&str]) -> Result<(), ToolError> {
+    let io_error = |source| ToolError::Io {
+        path: dir.to_path_buf(),
+        source,
+    };
+    for entry in fs::read_dir(dir).map_err(io_error)? {
+        let entry = entry.map_err(io_error)?;
+        if !names.iter().any(|name| entry.file_name() == *name) {
+            return Err(ToolError::Foreign(entry.path()));
+        }
+    }
+    Ok(())
+}
+
+fn library(path: &Path, expected: &str) -> Result<(PathBuf, Guard), ToolError> {
+    let mismatch = || ToolError::Mismatch(path.to_path_buf());
+    if !fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_file()) {
+        return Err(mismatch());
+    }
+    let (guard, mut file) = Guard::open(path)?;
+    let actual = hash(&mut file).map_err(|source| ToolError::Io {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    if actual != expected {
+        return Err(mismatch());
+    }
+    Ok((path.to_path_buf(), guard))
 }
 
 impl Tool {
@@ -79,7 +110,12 @@ impl Tool {
                 return Err(ToolError::HashMismatch(kind));
             }
         }
-        Ok(Self { kind, path, guard })
+        Ok(Self {
+            kind,
+            path,
+            guard,
+            folder: None,
+        })
     }
 
     pub fn kind(&self) -> ToolKind {
@@ -92,7 +128,14 @@ impl Tool {
 
     /// Fails when the file was replaced or modified since it was opened.
     pub(crate) fn ensure_unchanged(&self) -> Result<(), ToolError> {
-        self.guard.ensure_unchanged(&self.path, self.kind)
+        self.guard.ensure_unchanged(&self.path, self.kind)?;
+        if let Some(folder) = &self.folder {
+            ensure_only(&folder.path, &folder.names)?;
+            for (path, guard) in &folder.libraries {
+                guard.ensure_unchanged(path, self.kind)?;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -104,31 +147,45 @@ pub struct Toolset {
 }
 
 impl Toolset {
-    /// The binaries next to the running executable, as Tauri places external binaries. Each
-    /// must match its pin for the target this program was built for.
-    pub fn bundled() -> Result<Self, ToolError> {
-        let exe = std::env::current_exe().map_err(|source| ToolError::Io {
-            path: PathBuf::new(),
-            source,
+    /// The files of `build` installed in `dir`. The folder must hold exactly them, each
+    /// matching its pin, and is looked at again before every start.
+    pub fn installed(dir: &Path, build: &Build) -> Result<Self, ToolError> {
+        let dir = fs::canonicalize(dir).map_err(|source| match source.kind() {
+            io::ErrorKind::NotFound => ToolError::Missing(ToolKind::Ffmpeg),
+            _ => ToolError::Io {
+                path: dir.to_path_buf(),
+                source,
+            },
         })?;
-        let dir = exe
-            .parent()
-            .ok_or_else(|| ToolError::NotAFile(exe.clone()))?;
-        Self::pinned(dir, PINS, crate::TARGET)
-    }
-
-    /// The binaries in `dir`, each checked against its pin in `pins` for `target`.
-    pub fn pinned(dir: &Path, pins: &[Pin], target: &str) -> Result<Self, ToolError> {
-        let open = |kind: ToolKind| {
-            let pin = pins
+        let tool_pin = |kind: ToolKind| {
+            build
+                .files
                 .iter()
-                .find(|pin| pin.kind == kind && pin.target == target)
-                .ok_or(ToolError::NotPinned(kind))?;
-            Tool::open(kind, &dir.join(kind.file_name()), Some(pin.blake3))
+                .find(|file| file.name == kind.file_name())
+                .ok_or(ToolError::NotPinned(kind))
+        };
+        let (ffmpeg, ffprobe) = (tool_pin(ToolKind::Ffmpeg)?, tool_pin(ToolKind::Ffprobe)?);
+        let names: Vec<&'static str> = build.files.iter().map(|file| file.name).collect();
+        ensure_only(&dir, &names)?;
+        let libraries = build
+            .files
+            .iter()
+            .filter(|file| file.name != ffmpeg.name && file.name != ffprobe.name)
+            .map(|file| library(&dir.join(file.name), file.blake3))
+            .collect::<Result<Vec<_>, _>>()?;
+        let folder = Arc::new(Folder {
+            path: dir.clone(),
+            names,
+            libraries,
+        });
+        let open = |kind, pin: &PinnedFile| {
+            let mut tool = Tool::open(kind, &dir.join(pin.name), Some(pin.blake3))?;
+            tool.folder = Some(Arc::clone(&folder));
+            Ok::<_, ToolError>(tool)
         };
         Ok(Self {
-            ffmpeg: open(ToolKind::Ffmpeg)?,
-            ffprobe: open(ToolKind::Ffprobe)?,
+            ffmpeg: open(ToolKind::Ffmpeg, ffmpeg)?,
+            ffprobe: open(ToolKind::Ffprobe, ffprobe)?,
         })
     }
 

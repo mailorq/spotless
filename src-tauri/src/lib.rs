@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 mod commands;
+mod dialogs;
 mod import;
 mod ipc;
 mod media_keys;
+mod slot;
+mod tools;
 
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -18,6 +21,7 @@ use crate::commands::AppState;
 use crate::import::Imports;
 use crate::ipc::{CommandError, Snapshot};
 use crate::media_keys::MediaKeys;
+use crate::tools::Tools;
 
 const DEV_SERVER_PORT: u16 = 1420;
 
@@ -176,8 +180,9 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     )
     .inspect_err(|error| eprintln!("the player could not be started: {error}"))
     .ok();
-    let imports = Imports::new(library.as_deref().ok());
-    app.manage(AppState::new(player, library, snapshot, imports));
+    let tools = Tools::new(app.path().app_local_data_dir().ok().as_deref());
+    let imports = Imports::new(library.as_deref().ok(), tools.find());
+    app.manage(AppState::new(player, library, snapshot, imports, tools));
     Ok(())
 }
 
@@ -212,6 +217,10 @@ pub fn run() {
             import::import_scan,
             import::import_start,
             import::import_cancel,
+            tools::tools_status,
+            tools::tools_download,
+            tools::tools_pick_archive,
+            tools::tools_cancel,
         ])
         .build(tauri::generate_context!())
         .expect("failed to start the application");
@@ -277,7 +286,8 @@ mod tests {
             Some(player),
             Ok(Arc::clone(&library)),
             Arc::new(Mutex::new(Snapshot::default())),
-            Imports::new(None),
+            Imports::new(None, None),
+            Tools::new(None),
         );
         assert_eq!(state.send(spotless_audio::Command::Pause), Ok(()));
         state.shutdown();
