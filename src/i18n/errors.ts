@@ -14,4 +14,10 @@ export const ERROR_MESSAGE: Record<CommandError, MessageKey> = {
   importRunning: "error.importRunning",
   folderUnavailable: "error.folderUnavailable",
   scanCancelled: "error.scanCancelled",
+  downloadFailed: "error.downloadFailed",
+  wrongArchive: "error.wrongArchive",
+  noSpace: "error.noSpace",
+  installFailed: "error.installFailed",
+  toolsCancelled: "error.toolsCancelled",
+  toolsBusy: "error.toolsBusy",
 };

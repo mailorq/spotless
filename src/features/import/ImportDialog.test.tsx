@@ -240,7 +240,7 @@ describe("import dialog", () => {
       expect(screen.getByRole("alert")).toHaveTextContent(translate("en", ERROR_MESSAGE[code]));
     }
     act(() => useImportStore.setState({ error: "importUnavailable" }));
-    expect(screen.getByRole("alert")).toHaveTextContent("Import is not available in this build");
+    expect(screen.getByRole("alert")).toHaveTextContent("Import is not available: it needs FFmpeg");
     act(() => useImportStore.setState({ error: "importRunning" }));
     fireEvent.click(screen.getByRole("button", { name: "Stop it" }));
     expect(importer.cancel).toHaveBeenCalledOnce();

@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { App } from "./App";
 import { useLocaleStore } from "./i18n";
 import { listenToImport } from "./ipc/import";
 import { library, listenToLibrary } from "./ipc/library";
 import { listenToPlayer, player } from "./ipc/player";
+import { installer, listenToTools } from "./ipc/tools";
 import { useBrowseStore } from "./state/browse";
+import { useImportStore } from "./state/import";
 import { useAlbums, useArtists } from "./state/library";
+import { useToolsStore } from "./state/tools";
 import { album, pagesOf, settle, tracks } from "./test-fixtures";
 
 vi.mock("./ipc/player", () => ({
@@ -23,6 +26,22 @@ vi.mock("./ipc/import", () => ({
   importer: { chooseFolder: vi.fn(), scan: vi.fn(), start: vi.fn(), cancel: vi.fn() },
   listenToImport: vi.fn(),
 }));
+
+vi.mock("./ipc/tools", () => ({
+  installer: { status: vi.fn(), download: vi.fn(), pickArchive: vi.fn(), cancel: vi.fn() },
+  listenToTools: vi.fn(),
+}));
+
+const missing = {
+  state: "missing" as const,
+  offer: {
+    source: "github.com/FFmpeg-Builds/FFmpeg-Builds",
+    url: "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/a/ffmpeg.zip",
+    downloadBytes: 82_792_900,
+    installedBytes: 162_183_651,
+    license: "LGPL-3.0-or-later",
+  },
+};
 
 const flush = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
 
@@ -48,6 +67,11 @@ describe("App", () => {
     vi.mocked(listenToPlayer).mockResolvedValue(() => {});
     vi.mocked(listenToLibrary).mockResolvedValue(() => {});
     vi.mocked(listenToImport).mockResolvedValue(() => {});
+    vi.mocked(listenToTools).mockResolvedValue(() => {});
+    vi.mocked(installer.status).mockResolvedValue({ state: "ready", offer: missing.offer });
+    localStorage.clear();
+    useImportStore.setState({ visible: false, phase: { step: "intro" }, error: null });
+    useToolsStore.setState({ state: "unknown", offer: null, visible: false, phase: { step: "offer" }, error: null });
     vi.mocked(player.snapshot).mockResolvedValue({ state: null, queue: null, position: null });
     vi.mocked(player.toggle).mockResolvedValue(undefined);
     vi.mocked(library.tracks).mockImplementation(pagesOf([]));
@@ -61,22 +85,25 @@ describe("App", () => {
     await settle();
   });
 
-  it("connects to the player, the library and the import on start", async () => {
+  it("connects to the player, the library, the import and ffmpeg on start", async () => {
     render(<App />);
     expect(await screen.findByRole("heading", { name: "Your library is empty" })).toBeInTheDocument();
     expect(listenToPlayer).toHaveBeenCalledOnce();
     expect(listenToLibrary).toHaveBeenCalledOnce();
     expect(listenToImport).toHaveBeenCalledOnce();
+    expect(listenToTools).toHaveBeenCalledOnce();
+    expect(installer.status).toHaveBeenCalledOnce();
     expect(library.tracks).toHaveBeenCalledWith(500, 0);
     expect(library.albums).toHaveBeenCalledWith(500, 0);
     expect(library.artists).toHaveBeenCalledWith(500, 0);
   });
 
   it("stops listening when it unmounts", async () => {
-    const stops = [vi.fn(), vi.fn(), vi.fn()];
+    const stops = [vi.fn(), vi.fn(), vi.fn(), vi.fn()];
     vi.mocked(listenToPlayer).mockResolvedValue(stops[0]!);
     vi.mocked(listenToLibrary).mockResolvedValue(stops[1]!);
     vi.mocked(listenToImport).mockResolvedValue(stops[2]!);
+    vi.mocked(listenToTools).mockResolvedValue(stops[3]!);
     const { unmount } = render(<App />);
     await flush();
     unmount();
@@ -117,6 +144,48 @@ describe("App", () => {
     expect(screen.getByRole("dialog", { name: "Import a folder" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     fireEvent.click(empty!);
+    expect(screen.getByRole("dialog", { name: "Import a folder" })).toBeInTheDocument();
+  });
+
+  it("offers ffmpeg at the first start and not again once dismissed", async () => {
+    vi.mocked(installer.status).mockResolvedValue(missing);
+    const first = render(<App />);
+    await flush();
+    const offer = screen.getByRole("dialog", { name: "Import needs FFmpeg" });
+    expect(document.activeElement).toBe(within(offer).getByRole("button", { name: "Download" }));
+    fireEvent(offer, new Event("cancel", { cancelable: true }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(localStorage.getItem("spotless.toolsOffer")).toBe("dismissed");
+    first.unmount();
+
+    useToolsStore.setState({ state: "unknown", offer: null, visible: false, phase: { step: "offer" }, error: null });
+    render(<App />);
+    await flush();
+    expect(installer.status).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(installer.download).not.toHaveBeenCalled();
+  });
+
+  it("leads both import buttons to the offer while ffmpeg is missing", async () => {
+    localStorage.setItem("spotless.toolsOffer", "dismissed");
+    vi.mocked(installer.status).mockResolvedValue(missing);
+    render(<App />);
+    await flush();
+    for (const button of screen.getAllByRole("button", { name: "Import a folder" })) {
+      fireEvent.click(button);
+      const offer = screen.getByRole("dialog", { name: "Import needs FFmpeg" });
+      expect(screen.queryByRole("dialog", { name: "Import a folder" })).not.toBeInTheDocument();
+      fireEvent.click(within(offer).getByRole("button", { name: "Close" }));
+    }
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("opens the import as before where ffmpeg cannot be offered", async () => {
+    vi.mocked(installer.status).mockResolvedValue({ state: "unsupported", offer: null });
+    render(<App />);
+    await flush();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole("button", { name: "Import a folder" })[0]!);
     expect(screen.getByRole("dialog", { name: "Import a folder" })).toBeInTheDocument();
   });
 

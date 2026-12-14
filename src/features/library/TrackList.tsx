@@ -6,9 +6,9 @@ import type { MessageKey } from "../../i18n/messages";
 import type { TrackSummary } from "../../ipc/library";
 import { MAX_QUEUE, player } from "../../ipc/player";
 import { albumOf, useBrowseStore, useTrackList, type View, viewKey } from "../../state/browse";
-import { useImportStore } from "../../state/import";
 import { type LibraryProblem, libraryProblem } from "../../state/library";
 import { usePlayerStore } from "../../state/player";
+import { openImport } from "../../state/tools";
 import { Cover } from "../../ui/Cover";
 import { Icon } from "../../ui/Icon";
 import { Menu, type MenuItem } from "../../ui/Menu";
@@ -305,7 +305,6 @@ function LoadFailed({ onRetry }: { onRetry: () => void }) {
 /** First run and every later start with nothing imported: the way in is the import. */
 function EmptyLibrary() {
   const { t } = useT();
-  const show = useImportStore((store) => store.show);
   return (
     <section className="empty" aria-labelledby="empty-title">
       <span className="empty__art" aria-hidden="true">
@@ -315,7 +314,7 @@ function EmptyLibrary() {
         {t("library.empty")}
       </h2>
       <p className="empty__text">{t("library.emptyHint")}</p>
-      <button type="button" className="button button--primary" onClick={show}>
+      <button type="button" className="button button--primary" onClick={openImport}>
         <Icon name="folder" />
         {t("import.open")}
       </button>

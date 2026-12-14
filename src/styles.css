@@ -1276,11 +1276,13 @@ input[type="radio"] {
   text-align: right;
 }
 
-.details .facts {
+.details .facts,
+.facts--labelled {
   grid-template-columns: max-content minmax(0, 1fr);
 }
 
-.details .facts dd {
+.details .facts dd,
+.facts--labelled dd {
   overflow-wrap: anywhere;
   text-align: start;
 }
@@ -1455,6 +1457,31 @@ input[type="radio"] {
 .files__reason {
   color: var(--color-text-muted);
   font-size: var(--text-xs);
+}
+
+/* Offer and installation of ffmpeg. */
+
+.tools__privacy {
+  margin-top: var(--space-3);
+}
+
+.tools__url {
+  display: block;
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--text-sm);
+  word-break: break-all;
+  resize: none;
+  field-sizing: content;
+}
+
+.tools__amount {
+  font-variant-numeric: tabular-nums;
 }
 
 /* Player bar. */
