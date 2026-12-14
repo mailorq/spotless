@@ -34,6 +34,10 @@
     "allow-import-choose-folder",
     "allow-import-scan",
     "allow-import-start",
-    "allow-import-cancel"
+    "allow-import-cancel",
+    "allow-tools-status",
+    "allow-tools-download",
+    "allow-tools-pick-archive",
+    "allow-tools-cancel"
   ]
 }

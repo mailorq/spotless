@@ -23,8 +23,10 @@ spotless-audio.workspace = true
 spotless-import.workspace = true
 spotless-ingest.workspace = true
 spotless-metadata.workspace = true
+spotless-net.workspace = true
 spotless-sidecar.workspace = true
 spotless-storage.workspace = true
+tokio = { version = "1.53.3", features = ["macros", "time"] }
 
 [target.'cfg(windows)'.dependencies]
 souvlaki = { version = "0.8.3", default-features = false }

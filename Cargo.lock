@@ -4081,11 +4081,13 @@ dependencies = [
  "spotless-import",
  "spotless-ingest",
  "spotless-metadata",
+ "spotless-net",
  "spotless-sidecar",
  "spotless-storage",
  "tauri",
  "tauri-build",
  "tempfile",
+ "tokio",
 ]
 
 [[package]]

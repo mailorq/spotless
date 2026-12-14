@@ -17,6 +17,9 @@ pub struct PinnedFile {
 #[derive(Clone, Copy, Debug)]
 pub struct Build {
     pub target: &'static str,
+    /// Where the build comes from and under which license, as told to the user.
+    pub source: &'static str,
+    pub license: &'static str,
     pub url: &'static str,
     pub archive_bytes: u64,
     /// Lowercase hex BLAKE3 of the archive.
@@ -31,6 +34,8 @@ pub fn build_for(target: &str) -> Option<&'static Build> {
 
 pub const BUILDS: &[Build] = &[Build {
     target: "x86_64-pc-windows-msvc",
+    source: "github.com/FFmpeg-Builds/FFmpeg-Builds",
+    license: "LGPL-3.0-or-later",
     url: "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/ffmpeg-n9.1-7-gb19b76de55-win64-lgpl-shared-9.1.zip",
     archive_bytes: 82_792_900,
     archive_blake3: "39a6ea31051055a05fd3172dea03649a8c0a150df5b80cd4e3e79a782ebe242d",

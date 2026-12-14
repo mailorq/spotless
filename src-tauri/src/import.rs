@@ -3,25 +3,24 @@
 //! webview refers to it by an id, so it can never point the import at a path of its own.
 use std::collections::HashMap;
 use std::panic::{self, AssertUnwindSafe};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError, mpsc};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use spotless_audio::DecodeCheck;
 use spotless_import::{ImportReport, Progress, Scan, ScanError, ScanLimits, import, scan};
 use spotless_ingest::{Ingest, Limits, Quarantine};
-use spotless_sidecar::{Cancel, TARGET, Toolset, build_for};
+use spotless_sidecar::Toolset;
 use spotless_storage::Library;
 use tauri::{AppHandle, Emitter, State, WebviewWindow};
 
 use crate::commands::AppState;
+use crate::dialogs;
 use crate::ipc::{self, CommandError};
+use crate::slot::{Running, Slot};
 
-/// A folder with ffmpeg and ffprobe for development builds, which use them without a hash
-/// check. Release builds only run the pinned build installed in the tool folder.
-const DEV_TOOLS_VAR: &str = "SPOTLESS_TOOLS_DIR";
 /// Files checked at once, each with its own ffmpeg and ffprobe processes.
 const MAX_WORKERS: usize = 4;
 
@@ -31,54 +30,62 @@ struct Folder {
 }
 
 pub struct Imports {
-    ingest: Option<Arc<Ingest>>,
+    /// Where files are checked; unknown when the library did not open.
+    quarantine: Option<PathBuf>,
+    /// Set once ffmpeg and ffprobe are there, at the start or when they get installed.
+    ingest: OnceLock<Arc<Ingest>>,
     workers: usize,
     folders: Mutex<HashMap<u64, Folder>>,
     next_id: AtomicU64,
-    /// The cancellation of the scan or import that runs; one runs at a time.
-    running: Arc<Mutex<Option<Cancel>>>,
-}
-
-/// A scan or import that runs. Dropping it, also when its thread panics, lets the next one
-/// start.
-struct Running {
-    cancel: Cancel,
-    slot: Arc<Mutex<Option<Cancel>>>,
-}
-
-impl Drop for Running {
-    fn drop(&mut self) {
-        *self.slot.lock().unwrap_or_else(PoisonError::into_inner) = None;
-    }
+    /// A scan or an import; one runs at a time.
+    running: Slot,
 }
 
 impl Imports {
-    pub fn new(library: Option<&Library>, tool_folder: Option<&Path>) -> Self {
+    pub fn new(library: Option<&Library>, tools: Option<Toolset>) -> Self {
         let workers = thread::available_parallelism()
             .map_or(1, usize::from)
             .clamp(1, MAX_WORKERS);
-        let ingest = library.and_then(|library| {
-            let tools = tools(tool_folder)?;
-            let quarantine = library
+        let quarantine = library.and_then(|library| {
+            library
                 .quarantine_dir()
-                .map_err(|error| error.to_string())
-                .and_then(|dir| Quarantine::open(dir).map_err(|error| error.to_string()))
                 .inspect_err(|error| eprintln!("the quarantine could not be opened: {error}"))
-                .ok()?;
-            Some(Arc::new(Ingest::new(
-                tools,
-                quarantine,
-                Arc::new(DecodeCheck),
-                Limits::default(),
-                workers,
-            )))
+                .ok()
         });
-        Self {
-            ingest,
+        let imports = Self {
+            quarantine,
+            ingest: OnceLock::new(),
             workers,
             folders: Mutex::new(HashMap::new()),
             next_id: AtomicU64::new(1),
-            running: Arc::new(Mutex::new(None)),
+            running: Slot::default(),
+        };
+        if let Some(tools) = tools {
+            imports.enable(tools);
+        }
+        imports
+    }
+
+    /// Lets import use `tools` from now on. Does nothing when it has tools already or the
+    /// library did not open.
+    pub fn enable(&self, tools: Toolset) {
+        let Some(dir) = &self.quarantine else {
+            return;
+        };
+        if self.ingest.get().is_some() {
+            return;
+        }
+        match Quarantine::open(dir.clone()) {
+            Ok(quarantine) => {
+                let _ = self.ingest.set(Arc::new(Ingest::new(
+                    tools,
+                    quarantine,
+                    Arc::new(DecodeCheck),
+                    Limits::default(),
+                    self.workers,
+                )));
+            }
+            Err(error) => eprintln!("the quarantine could not be opened: {error}"),
         }
     }
 
@@ -103,22 +110,10 @@ impl Imports {
 
     /// Without ffmpeg and ffprobe nothing can be imported, so a folder is not even picked.
     fn ensure_available(&self) -> Result<(), CommandError> {
-        if self.ingest.is_some() {
+        if self.ingest.get().is_some() {
             Ok(())
         } else {
             Err(CommandError::ImportUnavailable)
-        }
-    }
-
-    /// Asks the scan or import that runs, if any, to stop.
-    fn cancel(&self) {
-        if let Some(cancel) = self
-            .running
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .as_ref()
-        {
-            cancel.cancel();
         }
     }
 
@@ -126,45 +121,12 @@ impl Imports {
     /// and ffprobe processes: the exit of the application does not wait for other threads.
     /// Returns whether it ended in time.
     pub fn stop(&self, timeout: Duration) -> bool {
-        self.cancel();
-        let deadline = Instant::now() + timeout;
-        while self
-            .running
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .is_some()
-        {
-            if Instant::now() >= deadline {
-                return false;
-            }
-            thread::sleep(Duration::from_millis(10));
-        }
-        true
+        self.running.stop(timeout)
     }
 
-    /// Marks an operation as running until the returned value is dropped.
     fn begin(&self) -> Result<Running, CommandError> {
-        let mut running = self.running.lock().unwrap_or_else(PoisonError::into_inner);
-        if running.is_some() {
-            return Err(CommandError::ImportRunning);
-        }
-        let cancel = Cancel::new();
-        *running = Some(cancel.clone());
-        Ok(Running {
-            cancel,
-            slot: Arc::clone(&self.running),
-        })
+        self.running.begin().ok_or(CommandError::ImportRunning)
     }
-}
-
-fn tools(tool_folder: Option<&Path>) -> Option<Toolset> {
-    let found = match std::env::var_os(DEV_TOOLS_VAR) {
-        Some(dir) if cfg!(debug_assertions) => Toolset::unpinned(Path::new(&dir)),
-        _ => Toolset::installed(tool_folder?, build_for(TARGET)?),
-    };
-    found
-        .inspect_err(|error| eprintln!("ffmpeg and ffprobe are not available: {error}"))
-        .ok()
 }
 
 #[tauri::command]
@@ -173,19 +135,9 @@ pub async fn import_choose_folder(
     state: State<'_, AppState>,
 ) -> Result<Option<ipc::FolderChoice>, CommandError> {
     state.imports.ensure_available()?;
-    let (sender, receiver) = mpsc::channel();
-    let parent = window.clone();
-    // macOS shows panels only from the main thread; the other platforms accept it too.
-    window
-        .run_on_main_thread(move || {
-            let picked = rfd::FileDialog::new().set_parent(&parent).pick_folder();
-            let _ = sender.send(picked);
-        })
-        .map_err(|_| CommandError::FolderUnavailable)?;
-    let picked = tauri::async_runtime::spawn_blocking(move || receiver.recv().ok().flatten())
+    let picked = dialogs::pick(&window, |dialog| dialog.pick_folder())
         .await
-        .ok()
-        .flatten();
+        .map_err(|_| CommandError::FolderUnavailable)?;
     let Some(path) = picked else {
         return Ok(None);
     };
@@ -243,7 +195,8 @@ pub fn import_start(
     let imports = &state.imports;
     let ingest = imports
         .ingest
-        .clone()
+        .get()
+        .cloned()
         .ok_or(CommandError::ImportUnavailable)?;
     let scanned = imports
         .folders
@@ -291,7 +244,7 @@ fn finished(report: thread::Result<ImportReport>, last: Progress) -> ipc::Import
 /// Stops the scan or import that runs, if any.
 #[tauri::command]
 pub fn import_cancel(state: State<'_, AppState>) {
-    state.imports.cancel();
+    state.imports.running.cancel();
 }
 
 #[cfg(test)]
@@ -335,43 +288,9 @@ mod tests {
     }
 
     #[test]
-    fn stopping_cancels_what_runs_and_waits_for_it() {
+    fn one_scan_or_import_runs_at_a_time() {
         let imports = Imports::new(None, None);
-        assert!(imports.stop(Duration::ZERO));
-
-        let running = imports.begin().unwrap();
-        let worker = thread::spawn(move || {
-            while !running.cancel.is_cancelled() {
-                thread::sleep(Duration::from_millis(5));
-            }
-            thread::sleep(Duration::from_millis(50));
-            drop(running);
-        });
-        assert!(imports.stop(Duration::from_secs(5)));
-        worker.join().unwrap();
-        assert!(imports.begin().is_ok());
-    }
-
-    #[test]
-    fn stopping_gives_up_on_an_operation_that_does_not_end() {
-        let imports = Imports::new(None, None);
-        let _held = imports.begin().unwrap();
-        assert!(!imports.stop(Duration::from_millis(50)));
-    }
-
-    #[test]
-    fn one_operation_runs_at_a_time_and_a_panic_ends_it() {
-        let imports = Imports::new(None, None);
-        let running = imports.begin().unwrap();
+        let _running = imports.begin().unwrap();
         assert!(matches!(imports.begin(), Err(CommandError::ImportRunning)));
-        drop(running);
-        let running = imports.begin().unwrap();
-        let panicked = thread::spawn(move || {
-            let _running = running;
-            panic!("the import failed");
-        })
-        .join();
-        assert!(panicked.is_err());
-        assert!(imports.begin().is_ok());
     }
 }

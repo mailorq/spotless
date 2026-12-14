@@ -80,6 +80,8 @@ fn build_of(archive: &Path, entries: &[(String, Vec<u8>)]) -> Build {
         .collect();
     Build {
         target: "test-target",
+        source: "",
+        license: "",
         url: "",
         archive_bytes: bytes.len() as u64,
         archive_blake3: leak(blake3::hash(&bytes).to_hex().to_string()),
