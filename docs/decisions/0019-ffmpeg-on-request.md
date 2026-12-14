@@ -17,6 +17,7 @@ Import needs `ffmpeg` and `ffprobe` (decision 0012). The static LGPL build for W
 ## Decision
 
 - Neither binary ships in the installer. The application offers to download one pinned month-end build and runs without it until the user agrees; importing is unavailable until then, and the offer says so.
+- The offer opens at the first start and whenever the user asks to import without the tools. Once dismissed it does not open by itself again.
 - The download happens only on a click of the user. The offer names the source, the size and the license. GitHub sees the address of the user; nothing else about the user is sent.
 - The link, the BLAKE3 hash of the archive and of every file taken from it are part of the application. Nothing is taken from a floating `latest` release. The pinned hash of the archive is computed from a file whose SHA-256 equals the one the release publishes.
 - The download goes through `crates/net` (decision 0016) with `github.com` and `release-assets.githubusercontent.com` as the only hosts.

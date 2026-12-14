@@ -11,7 +11,8 @@ Date verified: 2026-10-18 (documentation); binary inspected 2026-10-20
 
 ## Decision
 
-- Use the BtbN `lgpl` static build. The app needs remux and MP3 encoding only.
+- The app needs remux and MP3 encoding only, so it takes an `lgpl` build of BtbN.
+- Users get the build pinned in decision 0019, fetched by their computer from its publisher. The project distributes no FFmpeg binary; the license text of the build is installed with it.
 - The sidecar pins a dated BtbN release tag and its SHA-256, not the `latest` tag, which is rebuilt continuously.
 - For any FFmpeg build, LGPL or GPL: distribute the license text, distribute the FFmpeg source that corresponds exactly to the shipped binary (the ffmpeg.org legal checklist asks to host it next to the binary and to document the configure options), and keep the binary an external, replaceable sidecar. Record build source, exact version and checksum in `THIRD_PARTY_LICENSES`.
 - Codec patent positions for the enabled encoders and decoders (MP3, AAC) are not assessed here and need a separate note before release.
