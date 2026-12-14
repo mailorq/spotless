@@ -63,7 +63,10 @@ impl AppState {
     /// event loop ends the process without running destructors, so the managed state is never
     /// dropped and this has to run from the exit event.
     pub(crate) fn shutdown(&self) {
-        self.tools.running.cancel();
+        // Waited for, so that it removes its partial files.
+        if !self.tools.running.stop(IMPORT_SHUTDOWN_TIMEOUT) {
+            eprintln!("the installation of ffmpeg did not stop in time");
+        }
         if !self.imports.stop(IMPORT_SHUTDOWN_TIMEOUT) {
             eprintln!("the import did not stop in time");
         }
