@@ -61,32 +61,32 @@ impl Imports {
             running: Slot::default(),
         };
         if let Some(tools) = tools {
-            imports.enable(tools);
+            // The reason is logged, and the library shows its own error.
+            let _ = imports.enable(tools);
         }
         imports
     }
 
-    /// Lets import use `tools` from now on. Does nothing when it has tools already or the
-    /// library did not open.
-    pub fn enable(&self, tools: Toolset) {
+    /// Lets import use `tools` from now on. Fails when there is no place to check files.
+    pub fn enable(&self, tools: Toolset) -> Result<(), CommandError> {
         let Some(dir) = &self.quarantine else {
-            return;
+            return Err(CommandError::LibraryUnavailable);
         };
         if self.ingest.get().is_some() {
-            return;
+            return Ok(());
         }
-        match Quarantine::open(dir.clone()) {
-            Ok(quarantine) => {
-                let _ = self.ingest.set(Arc::new(Ingest::new(
-                    tools,
-                    quarantine,
-                    Arc::new(DecodeCheck),
-                    Limits::default(),
-                    self.workers,
-                )));
-            }
-            Err(error) => eprintln!("the quarantine could not be opened: {error}"),
-        }
+        let quarantine = Quarantine::open(dir.clone()).map_err(|error| {
+            eprintln!("the quarantine could not be opened: {error}");
+            CommandError::StorageFailed
+        })?;
+        let _ = self.ingest.set(Arc::new(Ingest::new(
+            tools,
+            quarantine,
+            Arc::new(DecodeCheck),
+            Limits::default(),
+            self.workers,
+        )));
+        Ok(())
     }
 
     /// Keeps `path` as the folder to scan and import and returns its id. Only the latest
@@ -249,6 +249,8 @@ pub fn import_cancel(state: State<'_, AppState>) {
 
 #[cfg(test)]
 mod tests {
+    use spotless_sidecar::ToolKind;
+
     use super::*;
 
     #[test]
@@ -285,6 +287,33 @@ mod tests {
             Err(CommandError::InvalidInput)
         ));
         assert_eq!(imports.folder_path(second).unwrap(), PathBuf::from("two"));
+    }
+
+    fn tools_in(dir: &std::path::Path) -> Toolset {
+        for kind in [ToolKind::Ffmpeg, ToolKind::Ffprobe] {
+            std::fs::write(dir.join(kind.file_name()), b"tool").unwrap();
+        }
+        Toolset::unpinned(dir).unwrap()
+    }
+
+    #[test]
+    fn tools_do_not_enable_import_without_a_place_to_check_files() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(
+            Imports::new(None, None).enable(tools_in(dir.path())),
+            Err(CommandError::LibraryUnavailable)
+        );
+
+        let library = Library::create(dir.path().join("library")).unwrap();
+        let imports = Imports::new(Some(&library), None);
+        let quarantine = library.quarantine_dir().unwrap();
+        std::fs::remove_dir_all(&quarantine).unwrap();
+        std::fs::write(&quarantine, b"").unwrap();
+        assert_eq!(
+            imports.enable(tools_in(dir.path())),
+            Err(CommandError::StorageFailed)
+        );
+        assert!(imports.ensure_available().is_err());
     }
 
     #[test]

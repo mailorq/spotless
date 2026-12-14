@@ -203,8 +203,8 @@ async fn set_up(
     })
     .await
     .map_err(|_| CommandError::InstallFailed)??;
+    state.imports.enable(tools)?;
     state.tools.found.store(true, Ordering::Relaxed);
-    state.imports.enable(tools);
     Ok(())
 }
 
@@ -220,6 +220,8 @@ pub async fn tools_download(
     state: State<'_, AppState>,
 ) -> Result<(), CommandError> {
     let (build, folders) = state.tools.target()?;
+    // Nothing is fetched for a library that cannot take music.
+    state.library.as_ref().map_err(|error| *error)?;
     let running = state.tools.running.begin().ok_or(CommandError::ToolsBusy)?;
     // Tools in use cannot be replaced, and there is no need to.
     if state.tools.found() {
@@ -262,6 +264,7 @@ pub async fn tools_pick_archive(
     state: State<'_, AppState>,
 ) -> Result<bool, CommandError> {
     state.tools.target()?;
+    state.library.as_ref().map_err(|error| *error)?;
     let running = state.tools.running.begin().ok_or(CommandError::ToolsBusy)?;
     if state.tools.found() {
         return Ok(true);
