@@ -6,9 +6,11 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+#[cfg(windows)]
+use spotless_sidecar::build_for;
 use spotless_sidecar::{
     Build, Cancel, InstallError, PinnedFile, RunError, RunLimits, Tool, ToolError, ToolKind,
-    Toolset, build_for, install, run,
+    Toolset, install, run,
 };
 
 const CHILD: &str = env!("CARGO_BIN_EXE_spotless-test-child");
