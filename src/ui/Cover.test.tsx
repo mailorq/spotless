@@ -15,7 +15,6 @@ describe("Cover", () => {
 
   it("takes the first character a reader sees as the initial", () => {
     expect(initialOf("  élan", "en")).toBe("É");
-    expect(initialOf("щедрин", "ru")).toBe("Щ");
     expect(initialOf("école", "en")).toBe("É");
     expect(initialOf("👩‍🎤 Singer", "en")).toBe("👩‍🎤");
     expect(initialOf("   ", "en")).toBe("?");

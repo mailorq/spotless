@@ -6,13 +6,13 @@ Date verified: 2026-10-20 (npm registry through `npm view`, Tauri 2.12.4 sources
 
 - zustand 5.0.15 (MIT, last modified 2026-08-13) has no runtime dependencies; `immer` and `use-sync-external-store` are optional peers.
 - i18next 26.5.3 and react-i18next 17.1.0 (both MIT) are current; react-i18next depends on `@babel/runtime`, `html-parse-stringify` and `use-sync-external-store`.
-- `Intl.PluralRules` gives the plural categories for Russian (`one`, `few`, `many`, `other`) and English without a library.
+- `Intl.PluralRules` gives the plural categories without a library.
 - When the application lists its commands in the app manifest (`tauri_build::AppManifest::commands`), Tauri checks every application command against the capabilities and rejects commands that are not granted (`tauri/src/webview/mod.rs`, `has_app_acl_manifest`).
 
 ## Decision
 
 - State lives in zustand stores. The playback position has its own store, so the position updates (at most ten per second) re-render only the components that show it.
-- Translations use a small typed dictionary per locale (`ru`, `en`) with `Intl.PluralRules`; a missing key in one locale is a type error. i18next is reconsidered if the interface needs interpolation beyond named values, lazy loading or more locales.
+- Translations use a small typed dictionary per locale with `Intl.PluralRules`; the interface is English only, and a missing key in a locale is a type error. i18next is reconsidered if the interface needs interpolation beyond named values, lazy loading or more locales.
 - Only `src/ipc` calls `invoke` and `listen`. Commands and payloads are typed by hand to match `src-tauri/src/ipc.rs`; Rust tests pin the JSON shape. A generated binding (tauri-specta) is not used until its support for Tauri 2.12 is verified.
 - Every application command is listed in `src-tauri/build.rs` and granted one by one in `capabilities/default.json`.
 - The main window is built in `src-tauri/src/lib.rs` from its configuration (`create: false`), which lets the application deny every web view permission request (camera, microphone, location) and cancel every download. File drag and drop is off in the configuration (`dragDropEnabled: false`), so the page never receives local file paths. Page zoom stays available through `zoomHotkeysEnabled` and the `core:webview:allow-set-webview-zoom` permission.

@@ -7,7 +7,6 @@ describe("formatSize", () => {
     expect(formatSize(1023, "en")).toBe("1,023 bytes");
     expect(formatSize(1536, "en")).toBe("1.5 kB");
     expect(formatSize(5 * 1024 ** 3, "en")).toBe("5 GB");
-    expect(formatSize(3.25 * 1024 ** 4, "ru")).toBe("3,3 ТБ");
     expect(formatSize(-5, "en")).toBe("0 bytes");
   });
 });

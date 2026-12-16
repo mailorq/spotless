@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { useLocaleStore, useT } from "../i18n";
-import { catalogs, LOCALES, type Locale, type MessageKey } from "../i18n/messages";
+import { useT } from "../i18n";
+import type { MessageKey } from "../i18n/messages";
 import { THEMES, type Theme, useThemeStore } from "./theme";
 
 const THEME_LABEL: Record<Theme, MessageKey> = {
@@ -10,8 +10,7 @@ const THEME_LABEL: Record<Theme, MessageKey> = {
 };
 
 export function Preferences() {
-  const { t, locale } = useT();
-  const setLocale = useLocaleStore((store) => store.setLocale);
+  const { t } = useT();
   const theme = useThemeStore((store) => store.theme);
   const setTheme = useThemeStore((store) => store.setTheme);
 
@@ -23,16 +22,6 @@ export function Preferences() {
           {THEMES.map((option) => (
             <option key={option} value={option}>
               {t(THEME_LABEL[option])}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label>
-        {t("settings.language")}
-        <select value={locale} onChange={(event) => setLocale(event.currentTarget.value as Locale)}>
-          {LOCALES.map((option) => (
-            <option key={option} value={option} lang={option}>
-              {catalogs[option].name}
             </option>
           ))}
         </select>

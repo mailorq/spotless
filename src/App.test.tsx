@@ -189,14 +189,6 @@ describe("App", () => {
     expect(screen.getByRole("dialog", { name: "Import a folder" })).toBeInTheDocument();
   });
 
-  it("switches the language of the whole interface", async () => {
-    render(<App />);
-    await flush();
-    fireEvent.change(screen.getByRole("combobox", { name: "Language" }), { target: { value: "ru" } });
-    expect(await screen.findByRole("heading", { name: "Медиатека пуста" })).toBeInTheDocument();
-    expect(document.documentElement.lang).toBe("ru");
-  });
-
   it("hides and shows the queue", async () => {
     render(<App />);
     expect(screen.getByRole("complementary", { name: "Queue" })).toBeInTheDocument();

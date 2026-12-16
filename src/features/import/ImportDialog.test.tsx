@@ -247,21 +247,8 @@ describe("import dialog", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
-  it("has words for every refusal and failure in both languages", () => {
-    for (const locale of ["en", "ru"] as const) {
-      for (const code of REFUSAL_CODES) expect(translate(locale, `refusal.${code}`)).not.toBe("");
-      for (const code of FAILURE_CODES) expect(translate(locale, `failure.${code}`)).not.toBe("");
-    }
-  });
-
-  it("translates the dialog", async () => {
-    useLocaleStore.setState({ locale: "ru" });
-    renderImport();
-    fireEvent.click(screen.getByRole("button", { name: "Импорт папки" }));
-    fireEvent.click(screen.getByRole("button", { name: "Выбрать папку" }));
-    await flush();
-    const dialog = screen.getByRole("dialog", { name: "Импорт папки" });
-    expect(dialog).toHaveTextContent("1 234 аудиофайла, 5 ГБ");
-    expect(within(dialog).getByRole("button", { name: "Начать импорт" })).toBeInTheDocument();
+  it("has words for every refusal and failure", () => {
+    for (const code of REFUSAL_CODES) expect(translate("en", `refusal.${code}`)).not.toBe("");
+    for (const code of FAILURE_CODES) expect(translate("en", `failure.${code}`)).not.toBe("");
   });
 });

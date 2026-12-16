@@ -266,13 +266,4 @@ describe("TrackList", () => {
     expect(screen.getByText("<img src=x onerror=alert(1)>")).toBeInTheDocument();
     expect(container.querySelector("img")).toBeNull();
   });
-
-  it("translates the list", async () => {
-    useLocaleStore.setState({ locale: "ru" });
-    await showView(tracks(2));
-    render(<TrackList />);
-    expect(screen.getByRole("grid", { name: "Все треки" })).toBeInTheDocument();
-    expect(screen.getByRole("columnheader", { name: "Длительность" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Воспроизвести Track t0" })).toBeInTheDocument();
-  });
 });

@@ -195,20 +195,6 @@ describe("PlayerBar", () => {
     }
   });
 
-  it("describes the volume with the right Russian plural form", () => {
-    useLocaleStore.setState({ locale: "ru" });
-    for (const [volume, text] of [
-      [0.21, "21 процент"],
-      [0.22, "22 процента"],
-      [0.25, "25 процентов"],
-    ] as const) {
-      usePlayerStore.setState({ state: { ...playing, volume } });
-      const { unmount } = renderBar();
-      expect(screen.getByRole("slider", { name: "Громкость" })).toHaveAttribute("aria-valuetext", text);
-      unmount();
-    }
-  });
-
   it("labels every icon button and shows the name as a tooltip", () => {
     renderBar();
     for (const name of ["Shuffle", "Previous track", "Pause", "Next track", "Repeat is off", "Show the queue"]) {
@@ -232,12 +218,5 @@ describe("PlayerBar", () => {
     fireEvent.click(button);
     fireEvent.pointerDown(document.body);
     expect(screen.queryByRole("slider", { name: "Volume" })).not.toBeInTheDocument();
-  });
-
-  it("translates the controls", () => {
-    useLocaleStore.setState({ locale: "ru" });
-    renderBar();
-    expect(screen.getByRole("button", { name: "Пауза" })).toBeInTheDocument();
-    expect(screen.getByRole("slider", { name: "Позиция" })).toHaveAttribute("aria-valuetext", "1:01 из 3:20");
   });
 });
