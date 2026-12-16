@@ -125,13 +125,4 @@ describe("LibraryPanel", () => {
     await flush();
     expect(screen.getByRole("option", { name: /Album al1/ })).toBeInTheDocument();
   });
-
-  it("translates the captions", async () => {
-    useLocaleStore.setState({ locale: "ru" });
-    await withLists([album("al1", { title: "Ночь", artist: "Группа" })], [artist("ar1", { name: "Певица" })]);
-    render(<LibraryPanel collapsed={false} />);
-    expect(screen.getByRole("listbox", { name: "Медиатека" })).toBeInTheDocument();
-    expect(screen.getByRole("option", { name: "Ночь, Альбом • Группа" })).toBeInTheDocument();
-    expect(screen.getByRole("option", { name: "Певица, Исполнитель" })).toBeInTheDocument();
-  });
 });

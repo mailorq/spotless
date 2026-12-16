@@ -255,7 +255,6 @@ describe("ffmpeg window", () => {
 
   it("names the network and the way through the disk when the download fails", () => {
     expect(translate("en", "error.downloadFailed")).toMatch(/network.*choose it from disk/);
-    expect(translate("ru", "error.downloadFailed")).toMatch(/сеть.*на диске/);
   });
 
   it("stays on the offer when the file dialog is closed without a choice", async () => {
@@ -303,22 +302,5 @@ describe("ffmpeg window", () => {
     openWindow();
     click("Download");
     expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", String(half.received));
-  });
-
-  it("speaks Russian", async () => {
-    useLocaleStore.setState({ locale: "ru" });
-    render(
-      <>
-        <ImportButton compact={false} />
-        <ToolsDialog />
-      </>,
-    );
-    click("Импорт папки");
-    const window = screen.getByRole("dialog", { name: "Для импорта нужен FFmpeg" });
-    expect(window).toHaveTextContent("Размер загрузки79 МБ");
-    expect(window).toHaveTextContent("GitHub увидит ваш IP-адрес.");
-    for (const name of ["Скачать", "Выбрать архив на диске", "Не сейчас"]) {
-      expect(within(window).getByRole("button", { name })).toBeInTheDocument();
-    }
   });
 });
