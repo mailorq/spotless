@@ -93,6 +93,18 @@ pub struct Library {
     _lock: LibraryLock,
 }
 
+/// What a folder holds, for deciding where a library goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FolderState {
+    /// A library database is there.
+    Library,
+    /// The folder does not exist, is empty, or holds only what a failed attempt at creating a
+    /// library left; `Library::create` accepts it.
+    Free,
+    /// Something else is there, including the pool of a library whose database is gone.
+    Taken,
+}
+
 impl Library {
     /// Creates a new library in `root`, which must not exist yet or be an empty directory.
     /// Leftovers of an earlier failed attempt (the lock file, empty library directories) are
@@ -125,6 +137,28 @@ impl Library {
                 }
                 Err(error)
             }
+        }
+    }
+
+    /// Looks at `root` without changing it.
+    pub fn inspect(root: impl AsRef<Path>) -> Result<FolderState> {
+        let root = absolute(root.as_ref())?;
+        match fs::metadata(&root) {
+            Ok(metadata) if metadata.is_dir() => {}
+            Ok(_) => return Ok(FolderState::Taken),
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(FolderState::Free),
+            Err(source) => return Err(io_error(&root)(source)),
+        }
+        match library_database_state(&root, &root.join(DATABASE_FILE)) {
+            Ok(()) => return Ok(FolderState::Library),
+            Err(StorageError::NotALibrary) => {}
+            Err(StorageError::DatabaseMissing { .. }) => return Ok(FolderState::Taken),
+            Err(error) => return Err(error),
+        }
+        match ensure_creatable(&root) {
+            Ok(()) => Ok(FolderState::Free),
+            Err(StorageError::DirectoryNotEmpty) => Ok(FolderState::Taken),
+            Err(error) => Err(error),
         }
     }
 
@@ -840,6 +874,45 @@ mod tests {
                 lossless: false,
             },
         }
+    }
+
+    #[test]
+    fn inspect_tells_a_library_from_a_free_and_a_taken_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("library");
+        assert_eq!(Library::inspect(&root).unwrap(), FolderState::Free);
+        fs::create_dir(&root).unwrap();
+        assert_eq!(Library::inspect(&root).unwrap(), FolderState::Free);
+
+        drop(Library::create(&root).unwrap());
+        assert_eq!(Library::inspect(&root).unwrap(), FolderState::Library);
+
+        let music = dir.path().join("music");
+        fs::create_dir(&music).unwrap();
+        fs::write(music.join("song.mp3"), b"x").unwrap();
+        assert_eq!(Library::inspect(&music).unwrap(), FolderState::Taken);
+        assert_eq!(
+            Library::inspect(music.join("song.mp3")).unwrap(),
+            FolderState::Taken
+        );
+        assert!(
+            !music.join(LOCK_FILE).exists(),
+            "inspecting leaves nothing behind"
+        );
+    }
+
+    #[test]
+    fn inspect_accepts_leftovers_and_refuses_a_pool_without_its_database() {
+        let dir = tempfile::tempdir().unwrap();
+        let leftovers = dir.path().join("leftovers");
+        fs::create_dir_all(leftovers.join("tracks")).unwrap();
+        fs::write(leftovers.join(LOCK_FILE), b"").unwrap();
+        assert_eq!(Library::inspect(&leftovers).unwrap(), FolderState::Free);
+
+        let orphaned = dir.path().join("orphaned");
+        fs::create_dir_all(orphaned.join("tracks")).unwrap();
+        fs::write(orphaned.join("tracks").join("a.flac"), b"x").unwrap();
+        assert_eq!(Library::inspect(&orphaned).unwrap(), FolderState::Taken);
     }
 
     /// An import of `bytes` under one container has written its copy and is about to add the

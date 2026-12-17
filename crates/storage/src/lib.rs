@@ -9,4 +9,6 @@ mod store;
 
 pub use error::StorageError;
 pub use jobs::{Enqueued, RecoveredJobs};
-pub use library::{DeleteOutcome, GcOutcome, GcReport, ImportOutcome, Library, OpenReport};
+pub use library::{
+    DeleteOutcome, FolderState, GcOutcome, GcReport, ImportOutcome, Library, OpenReport,
+};
