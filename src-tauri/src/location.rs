@@ -391,7 +391,7 @@ pub async fn library_use(
     app: AppHandle,
     state: State<'_, AppState>,
     folder: u64,
-) -> Result<(), CommandError> {
+) -> Result<ipc::UseOutcome, CommandError> {
     let location = &state.location;
     let place = location.offered(folder)?;
     let settings = location
@@ -410,7 +410,7 @@ pub async fn library_use(
         .as_deref()
         .is_some_and(|open| same_folder(open, &place.root))
     {
-        return Ok(());
+        return Ok(ipc::UseOutcome::Current);
     }
     let chosen = place.clone();
     let library = tauri::async_runtime::spawn_blocking(move || open_or_create(&chosen))
@@ -424,12 +424,13 @@ pub async fn library_use(
             CommandError::StorageFailed
         })?;
         app.request_restart();
-        return Ok(());
+        return Ok(ipc::UseOutcome::Restarting);
     }
     if !location.record(&place.root) {
         return Err(CommandError::StorageFailed);
     }
-    state.bind(library)
+    state.bind(library)?;
+    Ok(ipc::UseOutcome::Opened)
 }
 
 /// Tries the recorded library again.

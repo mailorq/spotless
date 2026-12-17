@@ -72,6 +72,18 @@ pub enum LibraryLocation {
     },
 }
 
+/// What choosing a folder did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum UseOutcome {
+    /// No library was open; this one is now.
+    Opened,
+    /// It is the library that is open already.
+    Current,
+    /// The folder is recorded and the application restarts into it.
+    Restarting,
+}
+
 /// A folder the library can go into, shown before the user confirms it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]

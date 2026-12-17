@@ -10,6 +10,9 @@ export type LibraryLocation =
   /** The recorded library did not open. */
   | { state: "failed"; path: string | null; error: CommandError };
 
+/** What choosing a folder did: `current` when it is the library that is open already. */
+export type UseOutcome = "opened" | "current" | "restarting";
+
 /** A folder the library can go into, shown before the user confirms it. */
 export interface FolderOffer {
   id: number;
@@ -27,10 +30,10 @@ export const locations = {
   /** Opens the system folder dialog; null when the user closed it. */
   chooseFolder: () => call<FolderOffer | null>("library_choose_folder"),
   /**
-   * Opens the library in the offered folder when none is open. With a library open, records
-   * the folder and restarts the application, so the promise may never settle.
+   * Opens the library in the offered folder when none is open. With another library open,
+   * records the folder and restarts the application, so the promise may never settle.
    */
-  use: (folder: number) => call<null>("library_use", { folder }),
+  use: (folder: number) => call<UseOutcome>("library_use", { folder }),
   /** Opens the recorded library again after it failed. */
   retry: () => call<null>("library_retry"),
 };
