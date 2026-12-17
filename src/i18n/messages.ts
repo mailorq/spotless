@@ -246,6 +246,7 @@ const en = {
   "error.networkFolder": "The library cannot be on a network drive: its database needs a local disk. Choose a folder on this computer.",
   "error.folderTaken": "This folder and its Spotless subfolder already hold other files. Choose an empty folder.",
   "error.folderReserved": "Spotless keeps its own files in this folder. Choose another folder.",
+  "error.libraryBusy": "The library is being opened or changed. Wait for it to finish.",
   "error.folderUnavailable": "The folder is gone or cannot be read. Choose another folder.",
   "error.scanCancelled": "The scan was stopped.",
   "error.unexpected": "Something went wrong. Try again.",

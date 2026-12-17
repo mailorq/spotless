@@ -24,6 +24,26 @@ const SUBFOLDER: &str = "Spotless";
 /// Below this much free space the offer points it out.
 const LOW_SPACE: u64 = 2 << 30;
 
+/// The files of this application on this computer.
+#[derive(Clone, Debug)]
+pub struct Paths {
+    /// The local application data folder, which also holds the ffmpeg build.
+    data: PathBuf,
+    settings: PathBuf,
+    /// Where the first start suggests the library, and where earlier versions kept it.
+    suggested: PathBuf,
+}
+
+impl Paths {
+    pub fn new(data: &Path) -> Self {
+        Self {
+            data: data.to_path_buf(),
+            settings: data.join(SETTINGS_FILE),
+            suggested: data.join("library"),
+        }
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 struct Settings {
     version: u32,
@@ -34,7 +54,9 @@ struct Settings {
 enum Recorded {
     Library(PathBuf),
     Nothing,
-    /// The file is there but cannot be read or understood.
+    /// The file is there but its content is not a location.
+    Damaged,
+    /// The file could not be read; it may well hold a location.
     Unreadable,
 }
 
@@ -46,7 +68,7 @@ fn read_settings(file: &Path) -> Recorded {
     };
     match serde_json::from_str::<Settings>(&text) {
         Ok(settings) if settings.library.is_absolute() => Recorded::Library(settings.library),
-        _ => Recorded::Unreadable,
+        _ => Recorded::Damaged,
     }
 }
 
@@ -60,12 +82,21 @@ fn write_settings(file: &Path, library: &Path) -> io::Result<()> {
     if let Some(dir) = file.parent() {
         fs::create_dir_all(dir)?;
     }
-    let temporary = file.with_extension("json.new");
+    // Its own name per process, so two instances writing at once do not share one file.
+    let temporary = file.with_extension(format!("json.{}.new", std::process::id()));
     let mut out = File::create(&temporary)?;
     out.write_all(text.as_bytes())?;
     out.sync_all()?;
     drop(out);
     fs::rename(&temporary, file)
+}
+
+/// Writes `root` into the settings file unless it is there already.
+fn record(paths: &Paths, root: &Path) -> io::Result<()> {
+    if read_settings(&paths.settings) == Recorded::Library(root.to_path_buf()) {
+        return Ok(());
+    }
+    write_settings(&paths.settings, root)
 }
 
 /// Where a library goes for a folder.
@@ -78,7 +109,7 @@ pub struct Place {
 
 /// Decides where the library goes for `folder`: into the folder itself when it holds a library
 /// or nothing, otherwise into its subfolder `Spotless`.
-pub fn place(folder: &Path) -> Result<Place, CommandError> {
+pub fn place(folder: &Path, paths: Option<&Paths>) -> Result<Place, CommandError> {
     // The library needs its path as text, as SQLite does.
     if folder.to_str().is_none() || !folder.is_absolute() {
         return Err(CommandError::FolderUnavailable);
@@ -87,19 +118,67 @@ pub fn place(folder: &Path) -> Result<Place, CommandError> {
         return Err(CommandError::NetworkFolder);
     }
     let state = |root: &Path| Library::inspect(root).map_err(|_| CommandError::FolderUnavailable);
-    let at = |root: PathBuf, existing| Ok(Place { root, existing });
-    match state(folder)? {
-        FolderState::Library => at(folder.to_path_buf(), true),
-        FolderState::Free => at(folder.to_path_buf(), false),
+    let place = match state(folder)? {
+        FolderState::Library => Place {
+            root: folder.to_path_buf(),
+            existing: true,
+        },
+        FolderState::Free => Place {
+            root: folder.to_path_buf(),
+            existing: false,
+        },
         FolderState::Taken => {
             let root = folder.join(SUBFOLDER);
             match state(&root)? {
-                FolderState::Library => at(root, true),
-                FolderState::Free => at(root, false),
-                FolderState::Taken => Err(CommandError::FolderTaken),
+                FolderState::Library => Place {
+                    root,
+                    existing: true,
+                },
+                FolderState::Free => Place {
+                    root,
+                    existing: false,
+                },
+                FolderState::Taken => return Err(CommandError::FolderTaken),
             }
         }
+    };
+    // The subfolder may be a link to a share.
+    if on_network(&place.root) {
+        return Err(CommandError::NetworkFolder);
     }
+    ensure_allowed(&place.root, paths)?;
+    Ok(place)
+}
+
+/// Refuses a root inside another library, and inside the folder of this application other
+/// than the suggested one: the installation of ffmpeg replaces its own folder there as a whole.
+fn ensure_allowed(root: &Path, paths: Option<&Paths>) -> Result<(), CommandError> {
+    let root = resolved(root);
+    let inside_library = root
+        .ancestors()
+        .skip(1)
+        .any(|ancestor| matches!(Library::inspect(ancestor), Ok(FolderState::Library)));
+    let inside_application = paths.is_some_and(|paths| {
+        root.starts_with(resolved(&paths.data)) && root != resolved(&paths.suggested)
+    });
+    if inside_library || inside_application {
+        return Err(CommandError::FolderReserved);
+    }
+    Ok(())
+}
+
+/// `path` with its closest existing part resolved, so that two spellings of one folder and a
+/// link to it compare equal.
+fn resolved(path: &Path) -> PathBuf {
+    for ancestor in path.ancestors() {
+        if let Ok(real) = fs::canonicalize(ancestor) {
+            return match path.strip_prefix(ancestor) {
+                Ok(rest) if !rest.as_os_str().is_empty() => real.join(rest),
+                _ => real,
+            };
+        }
+    }
+    path.to_path_buf()
 }
 
 /// Whether the closest existing part of `folder` resolves to a share. SQLite cannot keep the
@@ -132,15 +211,6 @@ fn is_unc(path: &Path) -> bool {
     )
 }
 
-/// Whether two paths name one folder, also when they are spelled differently.
-fn same_folder(a: &Path, b: &Path) -> bool {
-    a == b
-        || matches!(
-            (fs::canonicalize(a), fs::canonicalize(b)),
-            (Ok(a), Ok(b)) if a == b
-        )
-}
-
 /// Free space where `root` is or would be created.
 fn available(root: &Path) -> Option<u64> {
     root.ancestors()
@@ -158,19 +228,32 @@ pub fn open_failure(error: &StorageError) -> CommandError {
     }
 }
 
-fn open_or_create(place: &Place) -> Result<Library, CommandError> {
-    let opened = if place.existing {
-        Library::open(&place.root)
-    } else {
-        Library::create(&place.root)
-    };
-    opened.map_err(|error| {
-        eprintln!("the library could not be opened: {error}");
-        match error {
-            StorageError::DirectoryNotEmpty => CommandError::FolderTaken,
-            error => open_failure(&error),
-        }
-    })
+/// Opens the library at `root`, or creates it when the folder is free. Decided from what the
+/// folder holds now, not when it was offered, so a library an earlier attempt created is opened.
+fn open_or_create(root: &Path) -> Result<Library, CommandError> {
+    let state = Library::inspect(root).map_err(|error| {
+        eprintln!("the folder could not be read: {error}");
+        CommandError::FolderUnavailable
+    })?;
+    match state {
+        FolderState::Library => Library::open(root).map_err(|error| {
+            eprintln!("the library could not be opened: {error}");
+            open_failure(&error)
+        }),
+        FolderState::Taken => Err(CommandError::FolderTaken),
+        FolderState::Free => Library::create(root).map_err(|error| {
+            eprintln!("the library could not be created: {error}");
+            match error {
+                StorageError::DirectoryNotEmpty => CommandError::FolderTaken,
+                error if error.is_disk_full() => CommandError::NoSpace,
+                // A folder that cannot be written to, or a link that points nowhere.
+                StorageError::Io { .. } | StorageError::UnsafeDirectory(_) => {
+                    CommandError::FolderUnavailable
+                }
+                error => open_failure(&error),
+            }
+        }),
+    }
 }
 
 /// Why no library is open.
@@ -179,13 +262,64 @@ pub enum Missing {
     /// No location is recorded.
     #[default]
     NotChosen,
-    /// The settings file cannot be read, so the location is unknown.
+    /// The settings file holds no location, so it is unknown.
     Lost,
-    /// The recorded library did not open.
+    /// The recorded library did not open, or the settings could not be read.
     Failed {
         root: Option<PathBuf>,
         error: CommandError,
     },
+}
+
+impl Missing {
+    fn code(&self) -> CommandError {
+        match self {
+            Missing::NotChosen | Missing::Lost => CommandError::LibraryNotChosen,
+            Missing::Failed { error, .. } => *error,
+        }
+    }
+}
+
+/// Opens the recorded library. Without a settings file, whatever is in the suggested folder is
+/// taken as recorded: a library of earlier versions, or what is left of one, which is then
+/// reported. Nothing is ever created here.
+fn start(paths: Option<&Paths>) -> Result<Library, Missing> {
+    let Some(paths) = paths else {
+        return Err(Missing::Failed {
+            root: None,
+            error: CommandError::LibraryUnavailable,
+        });
+    };
+    let root = match read_settings(&paths.settings) {
+        Recorded::Library(root) => root,
+        Recorded::Damaged => return Err(Missing::Lost),
+        Recorded::Unreadable => {
+            return Err(Missing::Failed {
+                root: None,
+                error: CommandError::LibraryUnavailable,
+            });
+        }
+        Recorded::Nothing => match Library::inspect(&paths.suggested) {
+            Ok(FolderState::Free) => return Err(Missing::NotChosen),
+            _ => paths.suggested.clone(),
+        },
+    };
+    match Library::open(&root) {
+        Ok(library) => {
+            // The library still opens; the next start asks again.
+            if let Err(error) = record(paths, &root) {
+                eprintln!("the settings could not be written: {error}");
+            }
+            Ok(library)
+        }
+        Err(error) => {
+            eprintln!("the library could not be opened: {error}");
+            Err(Missing::Failed {
+                root: Some(root),
+                error: open_failure(&error),
+            })
+        }
+    }
 }
 
 /// The library of this process. It is opened at the start, or later when the user chooses a
@@ -199,10 +333,7 @@ pub struct SharedLibrary {
 
 impl SharedLibrary {
     pub fn get(&self) -> Result<&Arc<Library>, CommandError> {
-        self.opened.get().ok_or_else(|| match self.missing() {
-            Missing::NotChosen | Missing::Lost => CommandError::LibraryNotChosen,
-            Missing::Failed { error, .. } => error,
-        })
+        self.opened.get().ok_or_else(|| self.missing().code())
     }
 
     pub fn opened(&self) -> Option<&Arc<Library>> {
@@ -227,14 +358,20 @@ impl SharedLibrary {
     }
 }
 
+/// A folder offered to the webview.
+#[derive(Clone, Debug)]
+struct Offer {
+    id: u64,
+    place: Place,
+    /// Picked by the user in the system dialog, not suggested.
+    picked: bool,
+}
+
 pub struct Location {
     /// Unknown when the local application data folder is.
-    settings: Option<PathBuf>,
-    suggested: Option<PathBuf>,
-    /// The location tried at the start, for another attempt.
-    recorded: Mutex<Option<PathBuf>>,
-    /// The latest suggested or picked folder, with the id the webview knows it by.
-    offered: Mutex<Option<(u64, Place)>>,
+    paths: Option<Paths>,
+    /// The latest suggested or picked folder.
+    offered: Mutex<Option<Offer>>,
     next_id: AtomicU64,
     /// Opening, creating or switching; one at a time.
     changing: Slot,
@@ -243,69 +380,18 @@ pub struct Location {
 impl Location {
     pub fn new(data_dir: Option<&Path>) -> Self {
         Self {
-            settings: data_dir.map(|dir| dir.join(SETTINGS_FILE)),
-            suggested: data_dir.map(|dir| dir.join("library")),
-            recorded: Mutex::new(None),
+            paths: data_dir.map(Paths::new),
             offered: Mutex::new(None),
             next_id: AtomicU64::new(1),
             changing: Slot::default(),
         }
     }
 
-    /// Opens the recorded library. Without a settings file, a library that earlier versions
-    /// kept in the suggested folder is taken as recorded. Nothing is ever created here.
     pub fn start(&self) -> Result<Library, Missing> {
-        let Some(settings) = &self.settings else {
-            return Err(Missing::Failed {
-                root: None,
-                error: CommandError::LibraryUnavailable,
-            });
-        };
-        let root = match read_settings(settings) {
-            Recorded::Library(root) => root,
-            Recorded::Unreadable => return Err(Missing::Lost),
-            Recorded::Nothing => match &self.suggested {
-                Some(root) if matches!(Library::inspect(root), Ok(FolderState::Library)) => {
-                    root.clone()
-                }
-                _ => return Err(Missing::NotChosen),
-            },
-        };
-        *self.recorded.lock().unwrap_or_else(PoisonError::into_inner) = Some(root.clone());
-        self.open_recorded(&root)
+        start(self.paths.as_ref())
     }
 
-    fn open_recorded(&self, root: &Path) -> Result<Library, Missing> {
-        match Library::open(root) {
-            Ok(library) => {
-                self.record(root);
-                Ok(library)
-            }
-            Err(error) => {
-                eprintln!("the library could not be opened: {error}");
-                Err(Missing::Failed {
-                    root: Some(root.to_path_buf()),
-                    error: open_failure(&error),
-                })
-            }
-        }
-    }
-
-    /// Writes `root` into the settings file unless it is there already. A failure is logged:
-    /// the library still opens, and the next start asks again.
-    fn record(&self, root: &Path) -> bool {
-        let Some(settings) = &self.settings else {
-            return false;
-        };
-        if read_settings(settings) == Recorded::Library(root.to_path_buf()) {
-            return true;
-        }
-        write_settings(settings, root)
-            .inspect_err(|error| eprintln!("the settings could not be written: {error}"))
-            .is_ok()
-    }
-
-    fn offer(&self, place: Place) -> ipc::FolderOffer {
+    fn offer(&self, place: Place, picked: bool) -> ipc::FolderOffer {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let available = available(&place.root);
         let offer = ipc::FolderOffer {
@@ -315,13 +401,18 @@ impl Location {
             available_bytes: available,
             low_space: available.is_some_and(|bytes| bytes < LOW_SPACE),
         };
-        *self.offered.lock().unwrap_or_else(PoisonError::into_inner) = Some((id, place));
+        *self.offered.lock().unwrap_or_else(PoisonError::into_inner) =
+            Some(Offer { id, place, picked });
         offer
     }
 
-    fn offered(&self, id: u64) -> Result<Place, CommandError> {
+    /// The place of offer `id`. Leaving an open library takes a folder the user picked, so the
+    /// webview alone cannot switch it.
+    fn offered(&self, id: u64, library_open: bool) -> Result<Place, CommandError> {
         match &*self.offered.lock().unwrap_or_else(PoisonError::into_inner) {
-            Some((offered, place)) if *offered == id => Ok(place.clone()),
+            Some(offer) if offer.id == id && (offer.picked || !library_open) => {
+                Ok(offer.place.clone())
+            }
             _ => Err(CommandError::InvalidInput),
         }
     }
@@ -349,20 +440,24 @@ impl Location {
     }
 }
 
-#[tauri::command]
+/// Runs on the async runtime: free space is asked from a disk that may have to spin up.
+#[tauri::command(async)]
 pub fn library_location(state: State<'_, AppState>) -> ipc::LibraryLocation {
     state.location.status(&state.library)
 }
 
-/// Offers the suggested folder.
+/// Offers the suggested folder, for a start without a library.
 #[tauri::command(async)]
 pub fn library_suggest(state: State<'_, AppState>) -> Result<ipc::FolderOffer, CommandError> {
+    if state.library.opened().is_some() {
+        return Err(CommandError::InvalidInput);
+    }
     let location = &state.location;
-    let suggested = location
-        .suggested
-        .as_deref()
+    let paths = location
+        .paths
+        .as_ref()
         .ok_or(CommandError::LibraryUnavailable)?;
-    Ok(location.offer(place(suggested)?))
+    Ok(location.offer(place(&paths.suggested, Some(paths))?, false))
 }
 
 /// Lets the user pick a folder; `None` when the dialog was closed.
@@ -377,10 +472,11 @@ pub async fn library_choose_folder(
     let Some(folder) = picked else {
         return Ok(None);
     };
-    let place = tauri::async_runtime::spawn_blocking(move || place(&folder))
+    let paths = state.location.paths.clone();
+    let place = tauri::async_runtime::spawn_blocking(move || place(&folder, paths.as_ref()))
         .await
         .map_err(|_| CommandError::FolderUnavailable)??;
-    Ok(Some(state.location.offer(place)))
+    Ok(Some(state.location.offer(place, true)))
 }
 
 /// Puts the library into the offered folder. When no library is open it opens at once.
@@ -393,78 +489,60 @@ pub async fn library_use(
     folder: u64,
 ) -> Result<ipc::UseOutcome, CommandError> {
     let location = &state.location;
-    let place = location.offered(folder)?;
-    let settings = location
-        .settings
+    let paths = location
+        .paths
         .clone()
         .ok_or(CommandError::LibraryUnavailable)?;
-    let _changing = location
-        .changing
-        .begin()
-        .ok_or(CommandError::InvalidInput)?;
+    let _changing = location.changing.begin().ok_or(CommandError::LibraryBusy)?;
     let open = state
         .library
         .opened()
         .map(|library| library.root().to_path_buf());
+    let place = location.offered(folder, open.is_some())?;
     if open
         .as_deref()
-        .is_some_and(|open| same_folder(open, &place.root))
+        .is_some_and(|open| resolved(open) == resolved(&place.root))
     {
         return Ok(ipc::UseOutcome::Current);
     }
-    let chosen = place.clone();
-    let library = tauri::async_runtime::spawn_blocking(move || open_or_create(&chosen))
+    let root = place.root.clone();
+    let library = tauri::async_runtime::spawn_blocking(move || open_or_create(&root))
         .await
         .map_err(|_| CommandError::LibraryUnavailable)??;
+    let recorded = record(&paths, &place.root).map_err(|error| {
+        eprintln!("the settings could not be written: {error}");
+        CommandError::StorageFailed
+    });
     if open.is_some() {
         // Released before the restart, which opens it again.
         drop(library);
-        write_settings(&settings, &place.root).map_err(|error| {
-            eprintln!("the settings could not be written: {error}");
-            CommandError::StorageFailed
-        })?;
+        recorded?;
         app.request_restart();
         return Ok(ipc::UseOutcome::Restarting);
     }
-    if !location.record(&place.root) {
-        return Err(CommandError::StorageFailed);
-    }
+    recorded?;
     state.bind(library)?;
     Ok(ipc::UseOutcome::Opened)
 }
 
-/// Tries the recorded library again.
+/// Starts over as at the start of the application: reads the settings again and opens the
+/// library they name.
 #[tauri::command]
 pub async fn library_retry(state: State<'_, AppState>) -> Result<(), CommandError> {
     let location = &state.location;
-    let _changing = location
-        .changing
-        .begin()
-        .ok_or(CommandError::InvalidInput)?;
+    let _changing = location.changing.begin().ok_or(CommandError::LibraryBusy)?;
     if state.library.opened().is_some() {
         return Ok(());
     }
-    let root = location
-        .recorded
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .clone()
-        .ok_or(CommandError::LibraryNotChosen)?;
-    let opened =
-        tauri::async_runtime::spawn_blocking(move || Library::open(&root).map(|l| (l, root)))
-            .await
-            .map_err(|_| CommandError::LibraryUnavailable)?;
-    match opened {
-        Ok((library, root)) => {
-            location.record(&root);
-            state.bind(library)
-        }
-        Err(error) => {
-            eprintln!("the library could not be opened: {error}");
-            let code = open_failure(&error);
-            if let Missing::Failed { root, .. } = state.library.missing() {
-                state.library.miss(Missing::Failed { root, error: code });
-            }
+    let paths = location.paths.clone();
+    let started = tauri::async_runtime::spawn_blocking(move || start(paths.as_ref()))
+        .await
+        .map_err(|_| CommandError::LibraryUnavailable)?;
+    match started {
+        Ok(library) => state.bind(library),
+        Err(missing) => {
+            let code = missing.code();
+            state.library.miss(missing);
             Err(code)
         }
     }
@@ -474,8 +552,12 @@ pub async fn library_retry(state: State<'_, AppState>) -> Result<(), CommandErro
 mod tests {
     use super::*;
 
+    fn paths(dir: &Path) -> Paths {
+        Paths::new(dir)
+    }
+
     #[test]
-    fn settings_round_trip_and_a_damaged_file_is_unreadable() {
+    fn settings_round_trip_and_damage_is_told_from_a_read_error() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("app").join(SETTINGS_FILE);
         assert_eq!(read_settings(&file), Recorded::Nothing);
@@ -483,7 +565,7 @@ mod tests {
         let root = dir.path().join("music");
         write_settings(&file, &root).unwrap();
         assert_eq!(read_settings(&file), Recorded::Library(root.clone()));
-        assert!(!file.with_extension("json.new").exists());
+        assert_eq!(fs::read_dir(file.parent().unwrap()).unwrap().count(), 1);
 
         let other = dir.path().join("other");
         write_settings(&file, &other).unwrap();
@@ -496,8 +578,12 @@ mod tests {
             "{\"version\":1,\"library\":\"relative\"}",
         ] {
             fs::write(&file, damaged).unwrap();
-            assert_eq!(read_settings(&file), Recorded::Unreadable, "{damaged}");
+            assert_eq!(read_settings(&file), Recorded::Damaged, "{damaged}");
         }
+
+        fs::remove_file(&file).unwrap();
+        fs::create_dir(&file).unwrap();
+        assert_eq!(read_settings(&file), Recorded::Unreadable);
     }
 
     #[test]
@@ -506,7 +592,7 @@ mod tests {
         let empty = dir.path().join("empty");
         fs::create_dir(&empty).unwrap();
         assert_eq!(
-            place(&empty),
+            place(&empty, None),
             Ok(Place {
                 root: empty.clone(),
                 existing: false
@@ -518,7 +604,7 @@ mod tests {
         fs::write(music.join("song.mp3"), b"x").unwrap();
         let inside = music.join(SUBFOLDER);
         assert_eq!(
-            place(&music),
+            place(&music, None),
             Ok(Place {
                 root: inside.clone(),
                 existing: false
@@ -526,29 +612,57 @@ mod tests {
         );
 
         drop(Library::create(&inside).unwrap());
-        assert_eq!(
-            place(&music),
-            Ok(Place {
-                root: inside.clone(),
-                existing: true
-            })
-        );
-        assert_eq!(
-            place(&inside),
-            Ok(Place {
-                root: inside.clone(),
-                existing: true
-            })
-        );
+        for folder in [&music, &inside] {
+            assert_eq!(
+                place(folder, None),
+                Ok(Place {
+                    root: inside.clone(),
+                    existing: true
+                })
+            );
+        }
 
         fs::remove_dir_all(&inside).unwrap();
         fs::create_dir(&inside).unwrap();
         fs::write(inside.join("notes.txt"), b"x").unwrap();
-        assert_eq!(place(&music), Err(CommandError::FolderTaken));
+        assert_eq!(place(&music, None), Err(CommandError::FolderTaken));
         assert_eq!(
-            place(Path::new("relative")),
+            place(Path::new("relative"), None),
             Err(CommandError::FolderUnavailable)
         );
+    }
+
+    #[test]
+    fn folders_of_the_application_and_of_other_libraries_are_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("app");
+        let paths = paths(&data);
+        let tools = data.join("tools");
+        fs::create_dir_all(&tools).unwrap();
+        fs::write(tools.join("ffmpeg.exe"), b"x").unwrap();
+        for folder in [&tools, &data, &data.join("tools.old")] {
+            assert_eq!(
+                place(folder, Some(&paths)),
+                Err(CommandError::FolderReserved),
+                "{}",
+                folder.display()
+            );
+        }
+        assert_eq!(
+            place(&paths.suggested, Some(&paths)).map(|place| place.root),
+            Ok(paths.suggested.clone())
+        );
+
+        let library = dir.path().join("library");
+        drop(Library::create(&library).unwrap());
+        for folder in [library.join("backups"), library.join("tracks")] {
+            assert_eq!(
+                place(&folder, Some(&paths)),
+                Err(CommandError::FolderReserved),
+                "{}",
+                folder.display()
+            );
+        }
     }
 
     #[cfg(windows)]
@@ -559,7 +673,7 @@ mod tests {
         assert!(!is_unc(Path::new(r"C:\music")));
         assert!(!is_unc(Path::new(r"\\?\C:\music")));
         assert_eq!(
-            place(Path::new(r"\\server.invalid\share\music")),
+            place(Path::new(r"\\server.invalid\share\music"), None),
             Err(CommandError::NetworkFolder)
         );
     }
@@ -567,14 +681,14 @@ mod tests {
     #[test]
     fn the_start_opens_only_what_is_recorded_and_never_creates() {
         let dir = tempfile::tempdir().unwrap();
-        let location = Location::new(Some(dir.path()));
-        assert_eq!(location.start().err(), Some(Missing::NotChosen));
-        assert!(!dir.path().join("library").exists());
+        let paths = paths(dir.path());
+        assert_eq!(start(Some(&paths)).err(), Some(Missing::NotChosen));
+        assert!(!paths.suggested.exists());
 
         let root = dir.path().join("elsewhere");
-        write_settings(&dir.path().join(SETTINGS_FILE), &root).unwrap();
+        write_settings(&paths.settings, &root).unwrap();
         assert_eq!(
-            location.start().err(),
+            start(Some(&paths)).err(),
             Some(Missing::Failed {
                 root: Some(root.clone()),
                 error: CommandError::LibraryMissing
@@ -583,9 +697,9 @@ mod tests {
         assert!(!root.exists(), "a missing library is not replaced");
 
         drop(Library::create(&root).unwrap());
-        let held = location.start().unwrap();
+        let held = start(Some(&paths)).unwrap();
         assert_eq!(
-            location.start().err(),
+            start(Some(&paths)).err(),
             Some(Missing::Failed {
                 root: Some(root.clone()),
                 error: CommandError::LibraryLocked
@@ -593,37 +707,91 @@ mod tests {
         );
         drop(held);
 
-        fs::write(dir.path().join(SETTINGS_FILE), "{").unwrap();
-        assert_eq!(location.start().err(), Some(Missing::Lost));
-    }
-
-    #[test]
-    fn a_library_of_earlier_versions_is_opened_and_recorded() {
-        let dir = tempfile::tempdir().unwrap();
-        let earlier = dir.path().join("library");
-        drop(Library::create(&earlier).unwrap());
-        let location = Location::new(Some(dir.path()));
-        let library = location.start().unwrap();
-        assert_eq!(library.root(), earlier);
+        fs::write(&paths.settings, "{").unwrap();
+        assert_eq!(start(Some(&paths)).err(), Some(Missing::Lost));
+        fs::remove_file(&paths.settings).unwrap();
+        fs::create_dir(&paths.settings).unwrap();
         assert_eq!(
-            read_settings(&dir.path().join(SETTINGS_FILE)),
-            Recorded::Library(earlier)
+            start(Some(&paths)).err(),
+            Some(Missing::Failed {
+                root: None,
+                error: CommandError::LibraryUnavailable
+            })
         );
     }
 
     #[test]
-    fn an_offer_is_used_only_by_its_own_id() {
+    fn the_library_of_earlier_versions_is_opened_or_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = paths(dir.path());
+        drop(Library::create(&paths.suggested).unwrap());
+        let library = start(Some(&paths)).unwrap();
+        assert_eq!(library.root(), paths.suggested);
+        assert_eq!(
+            read_settings(&paths.settings),
+            Recorded::Library(paths.suggested.clone())
+        );
+        drop(library);
+
+        // The database is gone and the pool is left: reported, not hidden behind a first start.
+        fs::remove_file(&paths.settings).unwrap();
+        fs::remove_file(paths.suggested.join("library.db")).unwrap();
+        fs::write(paths.suggested.join("tracks").join("a.flac"), b"x").unwrap();
+        assert_eq!(
+            start(Some(&paths)).err(),
+            Some(Missing::Failed {
+                root: Some(paths.suggested.clone()),
+                error: CommandError::LibraryUnavailable
+            })
+        );
+    }
+
+    #[test]
+    fn a_library_created_by_an_earlier_attempt_is_opened() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("library");
+        drop(open_or_create(&root).unwrap());
+        drop(open_or_create(&root).unwrap());
+        fs::write(dir.path().join("notes.txt"), b"x").unwrap();
+        assert_eq!(
+            open_or_create(dir.path()).err(),
+            Some(CommandError::FolderTaken)
+        );
+    }
+
+    #[test]
+    fn an_offer_is_used_only_by_its_own_id_and_a_switch_needs_a_picked_folder() {
         let dir = tempfile::tempdir().unwrap();
         let location = Location::new(Some(dir.path()));
-        let first = location.offer(place(&dir.path().join("a")).unwrap());
-        let second = location.offer(place(&dir.path().join("b")).unwrap());
-        assert_eq!(location.offered(first.id), Err(CommandError::InvalidInput));
+        let first = location.offer(place(&dir.path().join("a"), None).unwrap(), true);
+        let second = location.offer(place(&dir.path().join("b"), None).unwrap(), true);
         assert_eq!(
-            location.offered(second.id).map(|place| place.root),
+            location.offered(first.id, false),
+            Err(CommandError::InvalidInput)
+        );
+        assert_eq!(
+            location.offered(second.id, true).map(|place| place.root),
             Ok(dir.path().join("b"))
         );
         assert!(!second.existing);
         assert!(second.available_bytes.is_some());
+
+        let suggested = location.offer(place(&dir.path().join("c"), None).unwrap(), false);
+        assert!(location.offered(suggested.id, false).is_ok());
+        assert_eq!(
+            location.offered(suggested.id, true),
+            Err(CommandError::InvalidInput)
+        );
+    }
+
+    #[test]
+    fn two_spellings_of_one_folder_resolve_alike() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("music");
+        fs::create_dir(&folder).unwrap();
+        let spelled = dir.path().join(".").join("music");
+        assert_eq!(resolved(&spelled), resolved(&folder));
+        assert_eq!(resolved(&folder.join("new")), resolved(&folder).join("new"));
     }
 
     #[test]

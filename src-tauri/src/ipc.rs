@@ -35,6 +35,8 @@ pub enum CommandError {
     FolderTaken,
     /// The folder belongs to the application or to a library.
     FolderReserved,
+    /// The library is being opened or changed already.
+    LibraryBusy,
     StorageFailed,
     /// ffmpeg and ffprobe are not available, so nothing can be imported.
     ImportUnavailable,
@@ -695,6 +697,7 @@ mod tests {
             (CommandError::LibraryNotChosen, "libraryNotChosen"),
             (CommandError::NetworkFolder, "networkFolder"),
             (CommandError::FolderReserved, "folderReserved"),
+            (CommandError::LibraryBusy, "libraryBusy"),
         ] {
             assert_eq!(serde_json::to_value(error).unwrap(), code);
         }

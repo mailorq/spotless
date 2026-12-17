@@ -14,6 +14,7 @@ export const ERROR_MESSAGE: Record<CommandError, MessageKey> = {
   networkFolder: "error.networkFolder",
   folderTaken: "error.folderTaken",
   folderReserved: "error.folderReserved",
+  libraryBusy: "error.libraryBusy",
   storageFailed: "error.storageFailed",
   importUnavailable: "error.importUnavailable",
   importRunning: "error.importRunning",

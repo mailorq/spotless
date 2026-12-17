@@ -28,7 +28,7 @@ describe("library location commands", () => {
   });
 
   it("passes the location error codes through", async () => {
-    for (const code of ["libraryNotChosen", "libraryMissing", "networkFolder", "folderTaken", "folderReserved"]) {
+    for (const code of ["libraryNotChosen", "libraryMissing", "networkFolder", "folderTaken", "folderReserved", "libraryBusy"]) {
       invokeMock.mockRejectedValueOnce(code);
       await expect(locations.use(1)).rejects.toBe(code);
     }
