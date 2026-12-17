@@ -207,6 +207,11 @@ describe("settings", () => {
     const switching = pending<UseOutcome>();
     vi.mocked(locations.use).mockReturnValueOnce(switching.promise);
     fireEvent.click(button("Restart and open"));
+    // The settings stay open while the switch runs, so that its failure is seen.
+    const dialog = screen.getByRole("dialog", { name: "Settings" });
+    fireEvent(dialog, new Event("cancel", { cancelable: true }));
+    fireEvent.click(within(dialog).getAllByRole("button", { name: "Close" })[0]!);
+    expect(screen.getByRole("dialog", { name: "Settings" })).toBeInTheDocument();
     await switching.reject("libraryLocked");
     expect(within(library()).getByRole("alert")).toHaveTextContent("The library is open in another Spotless window.");
     expect(within(library()).getByRole("status")).toHaveTextContent("");

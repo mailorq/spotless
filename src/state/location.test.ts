@@ -158,21 +158,33 @@ describe("library location state", () => {
     expect(locations.current).not.toHaveBeenCalled();
   });
 
-  it("counts every failed retry and keeps the reason of the last one", async () => {
+  it("counts every failed retry and shows the location as the Rust side read it again", async () => {
     useLocationStore.setState({ location: failed });
     vi.mocked(locations.retry).mockRejectedValueOnce("libraryMissing");
+    vi.mocked(locations.current).mockResolvedValueOnce(failed);
     await state().retry();
+    const locked: LibraryLocation = { ...failed, error: "libraryLocked" };
     vi.mocked(locations.retry).mockRejectedValueOnce("libraryLocked");
+    vi.mocked(locations.current).mockResolvedValueOnce(locked);
     await state().retry();
-    expect(state()).toMatchObject({
-      busy: null,
-      failures: 2,
-      location: { state: "failed", path: "E:\\Music", error: "libraryLocked" },
-    });
-    expect(locations.current).not.toHaveBeenCalled();
+    expect(state()).toMatchObject({ busy: null, failures: 2, location: locked });
 
+    // The settings were removed meanwhile: the folder is asked for as at a first start.
+    vi.mocked(locations.retry).mockRejectedValueOnce("libraryNotChosen");
+    vi.mocked(locations.current).mockResolvedValueOnce(firstStart);
+    await state().retry();
+    expect(state()).toMatchObject({ busy: null, failures: 3, location: firstStart });
+
+    useLocationStore.setState({ location: failed });
     await state().retry();
     expect(state()).toMatchObject({ busy: null, location: open, openedHere: true });
+  });
+
+  it("keeps the offer while another change of the library runs", async () => {
+    useLocationStore.setState({ offer: picked });
+    vi.mocked(locations.use).mockRejectedValueOnce("libraryBusy");
+    await state().use();
+    expect(state()).toMatchObject({ busy: null, error: "libraryBusy", offer: picked });
   });
 
   it("drops the answers of commands started before a reset", async () => {

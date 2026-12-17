@@ -18,8 +18,11 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () =
     void load();
   }, [open]);
 
+  // A switch that runs is seen through, so that its failure is shown.
   const close = () => {
-    useLocationStore.getState().reset();
+    const { busy, reset } = useLocationStore.getState();
+    if (busy === "using") return;
+    reset();
     onClose();
   };
 

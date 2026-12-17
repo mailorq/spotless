@@ -214,6 +214,8 @@ describe("first-run screen", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(button("Try again")).toHaveClass("button--primary");
 
+    // A failed retry reads the location again; the Rust side has the new reason by then.
+    vi.mocked(locations.current).mockResolvedValue({ ...failed, error: "libraryLocked" });
     vi.mocked(locations.retry).mockRejectedValueOnce("libraryLocked");
     fireEvent.click(button("Try again"));
     expect(screen.getByRole("status")).toHaveTextContent("Opening the library…");

@@ -126,15 +126,11 @@ export const useLocationStore = create<LocationStore>((set, get) => {
       set({ busy: "retrying", error: null });
       try {
         await locations.retry();
-      } catch (reason) {
+      } catch {
         if (!current()) return;
-        const { location, failures } = get();
-        const error = commandError(reason);
-        set({
-          busy: null,
-          failures: failures + 1,
-          location: location?.state === "failed" ? { ...location, error } : location,
-        });
+        // The settings were read again, so the folder or the reason may have changed.
+        await get().load();
+        if (current()) set(({ failures }) => ({ busy: null, failures: failures + 1 }));
         return;
       }
       if (current()) await opened();
