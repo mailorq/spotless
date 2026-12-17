@@ -207,15 +207,31 @@ describe("settings", () => {
     const switching = pending<UseOutcome>();
     vi.mocked(locations.use).mockReturnValueOnce(switching.promise);
     fireEvent.click(button("Restart and open"));
-    // The settings stay open while the switch runs, so that its failure is seen.
-    const dialog = screen.getByRole("dialog", { name: "Settings" });
-    fireEvent(dialog, new Event("cancel", { cancelable: true }));
-    fireEvent.click(within(dialog).getAllByRole("button", { name: "Close" })[0]!);
-    expect(screen.getByRole("dialog", { name: "Settings" })).toBeInTheDocument();
     await switching.reject("libraryLocked");
     expect(within(library()).getByRole("alert")).toHaveTextContent("The library is open in another Spotless window.");
     expect(within(library()).getByRole("status")).toHaveTextContent("");
     expect(button("Restart and open")).toHaveAttribute("aria-disabled", "false");
+  });
+
+  it("keeps a switch that runs when the settings close, and shows its failure on the next opening", async () => {
+    const confirmation = await toConfirmation();
+    const switching = pending<UseOutcome>();
+    vi.mocked(locations.use).mockReturnValueOnce(switching.promise);
+    fireEvent.click(within(confirmation).getByRole("button", { name: "Restart and open" }));
+    // A repeated Escape cannot be refused by the page.
+    fireEvent(screen.getByRole("dialog", { name: "Settings" }), new Event("cancel", { cancelable: false }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await switching.reject("libraryLocked");
+
+    await openSettings();
+    expect(within(library()).getByRole("alert")).toHaveTextContent("The library is open in another Spotless window.");
+    expect(within(library()).getByRole("region", { name: "New library folder" })).toHaveTextContent(picked.path);
+
+    // Closed again without a switch running, the folder and the failure are forgotten.
+    fireEvent.click(within(screen.getByRole("dialog")).getAllByRole("button", { name: "Close" })[0]!);
+    await openSettings();
+    expect(within(library()).queryByRole("alert")).not.toBeInTheDocument();
+    expect(within(library()).queryByRole("region", { name: "New library folder" })).not.toBeInTheDocument();
   });
 
   it("does not offer a restart into the library that is open", async () => {

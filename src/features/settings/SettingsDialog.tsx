@@ -10,19 +10,20 @@ import { AppearanceSection, ImportSection, LibrarySection } from "./SettingsSect
 export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { t } = useT();
 
-  // Every opening shows the free space as it is now and no folder from an earlier visit.
+  // Every opening shows the free space as it is now and no folder from an earlier visit, except a
+  // switch that was left running and what it answered.
   useEffect(() => {
     if (!open) return;
-    const { reset, load } = useLocationStore.getState();
-    reset();
+    const { busy, error, reset, load } = useLocationStore.getState();
+    if (busy !== "using" && error === null) reset();
     void load();
   }, [open]);
 
-  // A switch that runs is seen through, so that its failure is shown.
+  // The browser closes the dialog on a repeated Escape whatever the page says, so closing always
+  // succeeds; a switch that runs keeps going and its answer waits for the next opening.
   const close = () => {
     const { busy, reset } = useLocationStore.getState();
-    if (busy === "using") return;
-    reset();
+    if (busy !== "using") reset();
     onClose();
   };
 
