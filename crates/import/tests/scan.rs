@@ -22,7 +22,7 @@ fn write(root: &Path, relative: &str, bytes: &[u8]) -> PathBuf {
 }
 
 fn run(root: &Path) -> Scan {
-    scan(root, &ScanLimits::default(), &Cancel::new()).unwrap()
+    scan(root, None, &ScanLimits::default(), &Cancel::new()).unwrap()
 }
 
 fn relatives(scan: &Scan) -> Vec<String> {
@@ -82,7 +82,7 @@ fn large_files_deep_folders_and_huge_trees_are_bounded() {
         max_entries: 10_000,
         max_file_bytes: 1_000,
     };
-    let found = scan(root, &limits, &Cancel::new()).unwrap();
+    let found = scan(root, None, &limits, &Cancel::new()).unwrap();
     assert_eq!(found.too_large, 1);
     assert!(
         !relatives(&found)
@@ -95,7 +95,7 @@ fn large_files_deep_folders_and_huge_trees_are_bounded() {
         max_entries: 20,
         ..limits
     };
-    let found = scan(root, &limits, &Cancel::new()).unwrap();
+    let found = scan(root, None, &limits, &Cancel::new()).unwrap();
     assert!(found.truncated);
     assert!(found.candidates.len() < 20);
 }
@@ -107,9 +107,37 @@ fn a_cancelled_scan_stops() {
     let cancel = Cancel::new();
     cancel.cancel();
     assert_eq!(
-        scan(dir.path(), &ScanLimits::default(), &cancel),
+        scan(dir.path(), None, &ScanLimits::default(), &cancel),
         Err(ScanError::Cancelled)
     );
+}
+
+#[test]
+fn the_library_inside_the_chosen_folder_is_left_out() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "song.flac", &flac());
+    let library = dir.path().join("Spotless");
+    write(&library.join("tracks"), "pooled.flac", &flac());
+    let found = scan(
+        dir.path(),
+        Some(&library),
+        &ScanLimits::default(),
+        &Cancel::new(),
+    )
+    .unwrap();
+    assert_eq!(found.candidates.len(), 1);
+    assert_eq!(found.candidates[0].relative, PathBuf::from("song.flac"));
+    for inside in [library.clone(), library.join("tracks")] {
+        assert_eq!(
+            scan(
+                &inside,
+                Some(&library),
+                &ScanLimits::default(),
+                &Cancel::new()
+            ),
+            Err(ScanError::Excluded)
+        );
+    }
 }
 
 #[test]
@@ -118,7 +146,7 @@ fn only_a_folder_can_be_scanned() {
     let file = write(dir.path(), "song.flac", &flac());
     for path in [file, dir.path().join("missing")] {
         assert_eq!(
-            scan(&path, &ScanLimits::default(), &Cancel::new()),
+            scan(&path, None, &ScanLimits::default(), &Cancel::new()),
             Err(ScanError::NotAFolder)
         );
     }

@@ -171,16 +171,20 @@ pub async fn import_scan(
     let imports = &state.imports;
     imports.ensure_available()?;
     let path = imports.folder_path(folder)?;
+    let library = state.library.get()?.root().to_path_buf();
     let running = imports.begin()?;
     let limits = ScanLimits {
         max_file_bytes: Limits::default().max_bytes,
         ..ScanLimits::default()
     };
-    let scanned =
-        tauri::async_runtime::spawn_blocking(move || scan(&path, &limits, &running.cancel)).await;
+    let scanned = tauri::async_runtime::spawn_blocking(move || {
+        scan(&path, Some(&library), &limits, &running.cancel)
+    })
+    .await;
     let scanned = match scanned {
         Ok(Ok(scanned)) => Arc::new(scanned),
         Ok(Err(ScanError::Cancelled)) => return Err(CommandError::ScanCancelled),
+        Ok(Err(ScanError::Excluded)) => return Err(CommandError::FolderReserved),
         Ok(Err(ScanError::NotAFolder)) | Err(_) => return Err(CommandError::FolderUnavailable),
     };
     let preview = ipc::scan_preview(&scanned);

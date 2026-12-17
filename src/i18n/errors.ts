@@ -13,6 +13,7 @@ export const ERROR_MESSAGE: Record<CommandError, MessageKey> = {
   libraryMissing: "library.missing",
   networkFolder: "error.networkFolder",
   folderTaken: "error.folderTaken",
+  folderReserved: "error.folderReserved",
   storageFailed: "error.storageFailed",
   importUnavailable: "error.importUnavailable",
   importRunning: "error.importRunning",

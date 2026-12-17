@@ -52,7 +52,7 @@ fn a_fetched_file_is_a_candidate_of_the_ordinary_scan() {
     source
         .fetch(&items[0], dir.path(), 1 << 20, &cancel)
         .unwrap();
-    let found = scan(dir.path(), &ScanLimits::default(), &cancel).unwrap();
+    let found = scan(dir.path(), None, &ScanLimits::default(), &cancel).unwrap();
     let names: Vec<_> = found
         .candidates
         .iter()

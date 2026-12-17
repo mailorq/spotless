@@ -33,6 +33,8 @@ pub enum CommandError {
     NetworkFolder,
     /// The folder and its subfolder for the library both hold other things.
     FolderTaken,
+    /// The folder belongs to the application or to a library.
+    FolderReserved,
     StorageFailed,
     /// ffmpeg and ffprobe are not available, so nothing can be imported.
     ImportUnavailable,
@@ -692,6 +694,7 @@ mod tests {
             (CommandError::LibraryTooNew, "libraryTooNew"),
             (CommandError::LibraryNotChosen, "libraryNotChosen"),
             (CommandError::NetworkFolder, "networkFolder"),
+            (CommandError::FolderReserved, "folderReserved"),
         ] {
             assert_eq!(serde_json::to_value(error).unwrap(), code);
         }

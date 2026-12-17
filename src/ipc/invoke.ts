@@ -12,6 +12,7 @@ export const COMMAND_ERRORS = [
   "libraryMissing",
   "networkFolder",
   "folderTaken",
+  "folderReserved",
   "storageFailed",
   "importUnavailable",
   "importRunning",
