@@ -112,7 +112,12 @@ export const useImportStore = create<ImportStore>((set, get) => {
     },
     choose: async () => {
       const current = begin();
-      set({ phase: { step: "choosing" }, error: null });
+      // The next import after a finished one starts from the default as well.
+      set(({ phase, storage, defaultStorage }) => ({
+        phase: { step: "choosing" },
+        error: null,
+        storage: phase.step === "finished" ? defaultStorage : storage,
+      }));
       let folder: FolderChoice | null;
       try {
         folder = await importer.chooseFolder();

@@ -187,6 +187,20 @@ describe("import flow", () => {
     expect(state().storage).toBe("mp3");
   });
 
+  it("starts the next import after a finished one from the default format", async () => {
+    await state().choose();
+    state().setStorage("mp3");
+    await state().start();
+    state().onFinished(report);
+    await state().choose();
+    expect(state().storage).toBe("original");
+
+    // A folder chosen anew from the preview keeps the choice made there.
+    state().setStorage("mp3");
+    await state().choose();
+    expect(state().storage).toBe("mp3");
+  });
+
   it("falls back to the original for an unknown stored format and works without storage", () => {
     localStorage.setItem("spotless.storage", "flac");
     expect(storedStorage()).toBe("original");
