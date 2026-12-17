@@ -128,9 +128,10 @@ export const useLocationStore = create<LocationStore>((set, get) => {
         await locations.retry();
       } catch {
         if (!current()) return;
-        // The settings were read again, so the folder or the reason may have changed.
+        // The settings were read again, so the folder or the reason may have changed. The screen
+        // is free before the answer, so a first start it turns into can suggest a folder.
+        set(({ failures }) => ({ busy: null, failures: failures + 1 }));
         await get().load();
-        if (current()) set(({ failures }) => ({ busy: null, failures: failures + 1 }));
         return;
       }
       if (current()) await opened();

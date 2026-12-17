@@ -231,6 +231,17 @@ describe("first-run screen", () => {
     expect(locations.retry).toHaveBeenCalledTimes(2);
   });
 
+  it("suggests a folder when a retry finds no location recorded any more", async () => {
+    await show(failed);
+    vi.mocked(locations.retry).mockRejectedValueOnce("libraryNotChosen");
+    vi.mocked(locations.current).mockResolvedValueOnce({ state: "notChosen", settingsLost: false });
+    fireEvent.click(button("Try again"));
+    await flush();
+    expect(screen.getByRole("heading", { level: 1, name: "Welcome to Spotless" })).toBeInTheDocument();
+    expect(locations.suggest).toHaveBeenCalledOnce();
+    expect(screen.getByRole("region", { name: "Library folder" })).toHaveTextContent(suggested.path);
+  });
+
   it("offers another folder for a library that did not open", async () => {
     await show(failed);
     fireEvent.click(button("Choose another folder…"));
