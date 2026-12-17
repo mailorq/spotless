@@ -61,12 +61,13 @@ enum Recorded {
 }
 
 fn read_settings(file: &Path) -> Recorded {
-    let text = match fs::read_to_string(file) {
-        Ok(text) => text,
+    // Read as bytes, so content that is not text counts as damaged, not as unreadable.
+    let bytes = match fs::read(file) {
+        Ok(bytes) => bytes,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Recorded::Nothing,
         Err(_) => return Recorded::Unreadable,
     };
-    match serde_json::from_str::<Settings>(&text) {
+    match serde_json::from_slice::<Settings>(&bytes) {
         Ok(settings) if settings.library.is_absolute() => Recorded::Library(settings.library),
         _ => Recorded::Damaged,
     }
@@ -572,13 +573,14 @@ mod tests {
         assert_eq!(read_settings(&file), Recorded::Library(other));
 
         for damaged in [
-            "",
-            "{",
-            "{\"version\":1}",
-            "{\"version\":1,\"library\":\"relative\"}",
+            &b""[..],
+            b"{",
+            b"{\"version\":1}",
+            b"{\"version\":1,\"library\":\"relative\"}",
+            b"\xff\xfe{\"version\":1}",
         ] {
             fs::write(&file, damaged).unwrap();
-            assert_eq!(read_settings(&file), Recorded::Damaged, "{damaged}");
+            assert_eq!(read_settings(&file), Recorded::Damaged, "{damaged:?}");
         }
 
         fs::remove_file(&file).unwrap();
