@@ -257,6 +257,13 @@ fn open_or_create(root: &Path) -> Result<Library, CommandError> {
     }
 }
 
+/// Puts the library at `root` of an offer. The rule on reserved folders is checked again: a link
+/// in the path may point somewhere else now than when the folder was offered.
+fn use_place(root: &Path, paths: &Paths) -> Result<Library, CommandError> {
+    ensure_allowed(root, Some(paths))?;
+    open_or_create(root)
+}
+
 /// Why no library is open.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Missing {
@@ -506,8 +513,8 @@ pub async fn library_use(
     {
         return Ok(ipc::UseOutcome::Current);
     }
-    let root = place.root.clone();
-    let library = tauri::async_runtime::spawn_blocking(move || open_or_create(&root))
+    let (root, allowed) = (place.root.clone(), paths.clone());
+    let library = tauri::async_runtime::spawn_blocking(move || use_place(&root, &allowed))
         .await
         .map_err(|_| CommandError::LibraryUnavailable)??;
     let recorded = record(&paths, &place.root).map_err(|error| {
@@ -759,6 +766,21 @@ mod tests {
             open_or_create(dir.path()).err(),
             Some(CommandError::FolderTaken)
         );
+    }
+
+    #[test]
+    fn the_rule_on_reserved_folders_holds_when_the_offer_is_used() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = paths(&dir.path().join("app"));
+        let root = dir.path().join("outer").join("inner");
+        assert!(place(&root, Some(&paths)).is_ok());
+        // A library appeared around the offered folder before it was used.
+        drop(Library::create(dir.path().join("outer")).unwrap());
+        assert_eq!(
+            use_place(&root, &paths).err(),
+            Some(CommandError::FolderReserved)
+        );
+        assert!(!root.exists());
     }
 
     #[test]
