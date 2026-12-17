@@ -149,8 +149,11 @@ impl Library {
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(FolderState::Free),
             Err(source) => return Err(io_error(&root)(source)),
         }
-        match library_database_state(&root, &root.join(DATABASE_FILE)) {
-            Ok(()) => return Ok(FolderState::Library),
+        let database = root.join(DATABASE_FILE);
+        match library_database_state(&root, &database) {
+            // A database of another program may have the same name.
+            Ok(()) if db::has_library_header(&database)? => return Ok(FolderState::Library),
+            Ok(()) => return Ok(FolderState::Taken),
             Err(StorageError::NotALibrary) => {}
             Err(StorageError::DatabaseMissing { .. }) => return Ok(FolderState::Taken),
             Err(error) => return Err(error),
@@ -913,6 +916,19 @@ mod tests {
         fs::create_dir_all(orphaned.join("tracks")).unwrap();
         fs::write(orphaned.join("tracks").join("a.flac"), b"x").unwrap();
         assert_eq!(Library::inspect(&orphaned).unwrap(), FolderState::Taken);
+    }
+
+    #[test]
+    fn inspect_tells_a_database_of_another_program_from_a_library() {
+        let dir = tempfile::tempdir().unwrap();
+        let other = dir.path().join("other");
+        fs::create_dir(&other).unwrap();
+        let connection = rusqlite::Connection::open(other.join(DATABASE_FILE)).unwrap();
+        connection
+            .execute_batch("CREATE TABLE items (path TEXT)")
+            .unwrap();
+        drop(connection);
+        assert_eq!(Library::inspect(&other).unwrap(), FolderState::Taken);
     }
 
     /// An import of `bytes` under one container has written its copy and is about to add the

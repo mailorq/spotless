@@ -176,7 +176,7 @@ pub(crate) fn open_writer(path: &Path, migrations: &[&str]) -> Result<Connection
 
 /// Checks the SQLite header magic and the application id (big-endian at offset 68) of the main
 /// database file (sqlite.org/fileformat2.html).
-fn has_library_header(path: &Path) -> Result<bool> {
+pub(crate) fn has_library_header(path: &Path) -> Result<bool> {
     const MAGIC: &[u8; 16] = b"SQLite format 3\0";
     let mut header = [0u8; 72];
     let mut file = fs::File::open(path).map_err(io_error(path))?;
