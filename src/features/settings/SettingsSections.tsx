@@ -1,0 +1,172 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import { useEffect, useId, useRef } from "react";
+import { THEMES, type Theme, useThemeStore } from "../../app/theme";
+import { useT } from "../../i18n";
+import { ERROR_MESSAGE } from "../../i18n/errors";
+import type { MessageKey } from "../../i18n/messages";
+import { useImportStore } from "../../state/import";
+import { useLocationStore } from "../../state/location";
+import { Icon } from "../../ui/Icon";
+import { StorageChoice } from "../import/StorageChoice";
+import { FolderDetails } from "../setup/FolderDetails";
+
+const THEME_LABEL: Record<Theme, MessageKey> = {
+  system: "settings.theme.system",
+  light: "settings.theme.light",
+  dark: "settings.theme.dark",
+};
+
+export function AppearanceSection() {
+  const { t } = useT();
+  const id = useId();
+  const theme = useThemeStore((store) => store.theme);
+  const setTheme = useThemeStore((store) => store.setTheme);
+
+  return (
+    <section className="settings__section" aria-labelledby={id}>
+      <h3 id={id} className="settings__heading">
+        {t("settings.appearance")}
+      </h3>
+      <label className="settings__row">
+        <span>{t("settings.theme")}</span>
+        <select value={theme} onChange={(event) => setTheme(event.currentTarget.value as Theme)}>
+          {THEMES.map((option) => (
+            <option key={option} value={option}>
+              {t(THEME_LABEL[option])}
+            </option>
+          ))}
+        </select>
+      </label>
+    </section>
+  );
+}
+
+/**
+ * The folder of the open library and the way to another one. A switch restarts the
+ * application, so it is confirmed with the new folder in view.
+ */
+export function LibrarySection() {
+  const { t } = useT();
+  const id = useId();
+  const location = useLocationStore((store) => store.location);
+  const offer = useLocationStore((store) => store.offer);
+  const busy = useLocationStore((store) => store.busy);
+  const error = useLocationStore((store) => store.error);
+  const restarting = useLocationStore((store) => store.restarting);
+  const choose = useLocationStore((store) => store.choose);
+  const confirm = useLocationStore((store) => store.use);
+  const reset = useLocationStore((store) => store.reset);
+  const change = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLElement>(null);
+  const shown = useRef(false);
+  const waiting = busy !== null;
+  const current = location?.state === "open" ? location : null;
+  // The Rust side opens nothing new for the open folder, so there is nothing to restart for.
+  const same = offer !== null && current !== null && offer.path === current.path;
+
+  // The button that opened the confirmation goes away, so the focus moves with it and back.
+  useEffect(() => {
+    const now = offer !== null;
+    if (now && !shown.current) panel.current?.focus();
+    if (!now && shown.current) change.current?.focus();
+    shown.current = now;
+  }, [offer]);
+
+  let status = "";
+  if (busy === "choosing") status = t("import.choosing");
+  else if (restarting) status = t("settings.switch.restarting");
+
+  return (
+    <section className="settings__section" aria-labelledby={id}>
+      <h3 id={id} className="settings__heading">
+        {t("settings.library")}
+      </h3>
+      {current !== null && <FolderDetails path={current.path} availableBytes={current.availableBytes} />}
+      {offer === null ? (
+        <button
+          ref={change}
+          type="button"
+          className="button"
+          aria-disabled={waiting}
+          onClick={() => {
+            if (!waiting) void choose();
+          }}
+        >
+          <Icon name="folderPlain" />
+          {t("settings.library.change")}
+        </button>
+      ) : (
+        <section
+          ref={panel}
+          tabIndex={-1}
+          className="settings__switch"
+          aria-labelledby={`${id}-switch`}
+          aria-describedby={`${id}-switch-text`}
+          aria-busy={restarting}
+        >
+          <h4 id={`${id}-switch`} className="dialog__subtitle">
+            {t("settings.switch.title")}
+          </h4>
+          <FolderDetails
+            path={offer.path}
+            availableBytes={offer.availableBytes}
+            existing={offer.existing}
+            lowSpace={offer.lowSpace}
+          />
+          <p id={`${id}-switch-text`} className="dialog__text">
+            {t(same ? "settings.switch.same" : "settings.switch.text")}
+          </p>
+          <div className="dialog__actions">
+            <button
+              type="button"
+              className="button"
+              aria-disabled={waiting}
+              onClick={() => {
+                if (!waiting) reset();
+              }}
+            >
+              {t("common.cancel")}
+            </button>
+            {!same && (
+              <button
+                type="button"
+                className="button button--primary"
+                aria-disabled={waiting}
+                onClick={() => {
+                  if (!waiting) void confirm();
+                }}
+              >
+                {t("settings.switch.confirm")}
+              </button>
+            )}
+          </div>
+        </section>
+      )}
+      {error !== null && (
+        <div className="notice notice--error" role="alert">
+          <Icon name="warning" />
+          <p>{t(ERROR_MESSAGE[error])}</p>
+        </div>
+      )}
+      <p className="dialog__status settings__status" role="status">
+        {status}
+      </p>
+    </section>
+  );
+}
+
+export function ImportSection() {
+  const { t } = useT();
+  const id = useId();
+  const storage = useImportStore((store) => store.defaultStorage);
+  const setStorage = useImportStore((store) => store.setDefaultStorage);
+
+  return (
+    <section className="settings__section" aria-labelledby={id}>
+      <h3 id={id} className="settings__heading">
+        {t("settings.import")}
+      </h3>
+      <StorageChoice value={storage} onChange={setStorage} note={t("settings.storage.note")} />
+    </section>
+  );
+}

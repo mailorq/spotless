@@ -22,6 +22,9 @@ vi.mock("./ipc/import", () => ({
   importer: {},
   listenToImport: vi.fn(async () => () => {}),
 }));
+vi.mock("./ipc/location", () => ({
+  locations: { current: vi.fn(async () => ({ state: "open", path: "D:\\Music", availableBytes: null })) },
+}));
 
 const indexHtml = readFileSync(resolve(process.cwd(), "index.html"), "utf8");
 const bodyMarkup = indexHtml.match(/<body>([\s\S]*)<\/body>/)?.[1] ?? "";
