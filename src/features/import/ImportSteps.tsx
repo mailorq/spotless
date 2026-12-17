@@ -8,6 +8,7 @@ import { useImportStore } from "../../state/import";
 import { Icon } from "../../ui/Icon";
 import { FileList } from "./FileList";
 import { formatSize } from "./size";
+import { StorageChoice } from "./StorageChoice";
 
 export function ImportError({ error }: { error: CommandError }) {
   const { t } = useT();
@@ -166,49 +167,7 @@ export function PreviewStep({ folder, preview, starting }: { folder: FolderChoic
           <span>{t("import.truncated")}</span>
         </p>
       )}
-      {hasAudio && (
-        <fieldset className="choice" disabled={starting}>
-          <legend className="dialog__subtitle">{t("import.storage")}</legend>
-          <label className="choice__option">
-            <input
-              type="radio"
-              name="storage"
-              value="original"
-              checked={storage === "original"}
-              aria-describedby="storage-original-hint"
-              onChange={() => setStorage("original")}
-            />
-            <span className="choice__text">
-              <span className="choice__label">{t("import.storage.original")}</span>
-              <span id="storage-original-hint" className="choice__hint">
-                {t("import.storage.originalHint")}
-              </span>
-            </span>
-          </label>
-          <label className="choice__option">
-            <input
-              type="radio"
-              name="storage"
-              value="mp3"
-              checked={storage === "mp3"}
-              aria-describedby={storage === "mp3" ? "storage-mp3-hint storage-mp3-warning" : "storage-mp3-hint"}
-              onChange={() => setStorage("mp3")}
-            />
-            <span className="choice__text">
-              <span className="choice__label">{t("import.storage.mp3")}</span>
-              <span id="storage-mp3-hint" className="choice__hint">
-                {t("import.storage.mp3Hint")}
-              </span>
-            </span>
-          </label>
-          {storage === "mp3" && (
-            <p id="storage-mp3-warning" className="notice notice--warning">
-              <Icon name="warning" />
-              <span>{t("import.storage.mp3Warning")}</span>
-            </p>
-          )}
-        </fieldset>
-      )}
+      {hasAudio && <StorageChoice value={storage} onChange={setStorage} disabled={starting} />}
       <div className="dialog__actions">
         <button type="button" className="button" onClick={hide}>
           {t("common.cancel")}

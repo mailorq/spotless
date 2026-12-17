@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { type ImportFinished, importer, type ScanPreview } from "../ipc/import";
-import { useImportStore } from "./import";
+import { storedStorage, useImportStore } from "./import";
 
 vi.mock("../ipc/import", () => ({
   importer: { chooseFolder: vi.fn(), scan: vi.fn(), start: vi.fn(), cancel: vi.fn() },
@@ -27,7 +27,14 @@ const state = () => useImportStore.getState();
 describe("import flow", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    useImportStore.setState({ visible: true, phase: { step: "intro" }, storage: "original", error: null });
+    localStorage.clear();
+    useImportStore.setState({
+      visible: true,
+      phase: { step: "intro" },
+      storage: "original",
+      defaultStorage: "original",
+      error: null,
+    });
     vi.mocked(importer.chooseFolder).mockResolvedValue(folder);
     vi.mocked(importer.scan).mockResolvedValue(preview);
     vi.mocked(importer.start).mockResolvedValue(null);
@@ -155,5 +162,44 @@ describe("import flow", () => {
     state().stopOther();
     expect(importer.cancel).toHaveBeenCalledOnce();
     expect(state().error).toBeNull();
+  });
+
+  it("starts every import with the default format and keeps it for the next start", async () => {
+    state().setDefaultStorage("mp3");
+    expect(localStorage.getItem("spotless.storage")).toBe("mp3");
+    expect(storedStorage()).toBe("mp3");
+    state().hide();
+    state().show();
+    expect(state().storage).toBe("mp3");
+
+    // The choice of the import on the screen stays while the dialog is hidden.
+    await state().choose();
+    state().setStorage("original");
+    state().hide();
+    state().show();
+    expect(state().storage).toBe("original");
+    expect(state().defaultStorage).toBe("mp3");
+
+    await state().start();
+    state().onFinished(report);
+    state().hide();
+    state().show();
+    expect(state().storage).toBe("mp3");
+  });
+
+  it("falls back to the original for an unknown stored format and works without storage", () => {
+    localStorage.setItem("spotless.storage", "flac");
+    expect(storedStorage()).toBe("original");
+    const failing = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("denied");
+    });
+    state().setDefaultStorage("mp3");
+    expect(state().defaultStorage).toBe("mp3");
+    failing.mockRestore();
+    const reading = vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+      throw new Error("denied");
+    });
+    expect(storedStorage()).toBe("original");
+    reading.mockRestore();
   });
 });
