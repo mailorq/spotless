@@ -11,6 +11,7 @@ use tauri::State;
 
 use crate::import::Imports;
 use crate::ipc::{self, AlbumItem, ArtistItem, CommandError, Repeat, Snapshot, TrackSummary};
+use crate::location::{Location, SharedLibrary};
 use crate::tools::Tools;
 
 /// How long the exit waits for the engine thread before it gives up on it.
@@ -20,8 +21,8 @@ const IMPORT_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
 
 pub struct AppState {
     player: Mutex<Option<Player>>,
-    /// The reason is the code the webview shows when the library could not be opened.
-    pub library: Result<Arc<Library>, CommandError>,
+    pub library: Arc<SharedLibrary>,
+    pub location: Location,
     pub snapshot: Arc<Mutex<Snapshot>>,
     pub imports: Imports,
     pub tools: Tools,
@@ -30,7 +31,8 @@ pub struct AppState {
 impl AppState {
     pub fn new(
         player: Option<Player>,
-        library: Result<Arc<Library>, CommandError>,
+        library: Arc<SharedLibrary>,
+        location: Location,
         snapshot: Arc<Mutex<Snapshot>>,
         imports: Imports,
         tools: Tools,
@@ -38,10 +40,19 @@ impl AppState {
         Self {
             player: Mutex::new(player),
             library,
+            location,
             snapshot,
             imports,
             tools,
         }
+    }
+
+    /// Makes `library` the library of this process and lets import use it.
+    pub(crate) fn bind(&self, library: Library) -> Result<(), CommandError> {
+        let library = Arc::new(library);
+        self.library.set(Arc::clone(&library))?;
+        self.imports.attach(&library);
+        Ok(())
     }
 
     pub(crate) fn send(&self, command: Command) -> Result<(), CommandError> {
@@ -80,7 +91,7 @@ impl AppState {
         {
             eprintln!("the player did not stop in time");
         }
-        if let Ok(library) = &self.library
+        if let Some(library) = self.library.opened()
             && let Err(error) = library.checkpoint()
         {
             eprintln!("the library could not be checkpointed: {error}");
@@ -206,15 +217,14 @@ pub fn library_tracks(
     offset: u32,
 ) -> Result<Vec<TrackSummary>, CommandError> {
     let limit = ipc::page(limit)?;
-    let library = state.library.as_ref().map_err(|error| *error)?;
-    let tracks = library
+    let tracks = library(&state)?
         .tracks(limit, offset)
         .map_err(|_| CommandError::StorageFailed)?;
     Ok(tracks.iter().map(ipc::track_summary).collect())
 }
 
 fn library(state: &AppState) -> Result<&Library, CommandError> {
-    state.library.as_deref().map_err(|error| *error)
+    state.library.get().map(Arc::as_ref)
 }
 
 /// Runs on the async runtime, like `library_tracks`.
