@@ -72,7 +72,7 @@ describe("Tauri security configuration", () => {
 
   it("keeps the library out of the roaming profile", () => {
     const source = read("src-tauri/src/lib.rs");
-    expect(source).toMatch(/app\.path\(\)\.app_local_data_dir\(\)/);
+    expect(source).toMatch(/app\s*\.path\(\)\s*\.app_local_data_dir\(\)/);
     expect(source).not.toMatch(/app_data_dir\(\)/);
   });
 
