@@ -1,6 +1,6 @@
 # 0020 Library location and first start
 
-Date verified: 2026-12-17 (SQLite: "Write-Ahead Logging"; Tauri 2.12.4 source: `AppHandle::request_restart`, `App::run`, `process::restart`; Microsoft Learn: `GetDriveTypeW`; windows-sys 0.61.2 source)
+Date verified: 2026-12-17 (SQLite: "Write-Ahead Logging"; Tauri 2.12.4 source: `AppHandle::request_restart`, `App::run`, `process::restart`; Microsoft Learn: `GetFinalPathNameByHandleW`)
 
 ## Context
 
@@ -9,7 +9,8 @@ The library (database, pool, quarantine) lives in one folder. Music collections 
 ## Finding
 
 - `AppHandle::request_restart` asks the event loop to exit. `App::run` passes `RunEvent::Exit` to the callback of the application first and then starts the binary again with the same arguments and calls `exit(0)`. The callback that writes the log of the library into its database therefore runs before a restart. The new process starts while the old one is still ending.
-- `GetDriveTypeW` takes the root of a drive with a trailing backslash and returns `DRIVE_REMOTE` (4) for a network drive and `DRIVE_NO_ROOT_DIR` (1) when nothing is mounted there. windows-sys 0.61.2, already in the dependency tree, exposes it under `Win32_Storage_FileSystem` and the constants under `Win32_System_WindowsProgramming`.
+- The workspace forbids `unsafe` code, so a drive type cannot be asked from the system directly. `std::fs::canonicalize` on Windows returns what `GetFinalPathNameByHandleW` gives: the fully resolved path in the `\\?\` form, so a link to a share resolves to `\\?\UNC\server\share`.
+- UNVERIFIED: that a mapped drive letter resolves to a `UNC` path as well. Reports of other projects say so; no first-hand check yet.
 
 ## Decision
 
@@ -17,13 +18,13 @@ The library (database, pool, quarantine) lives in one folder. Music collections 
 - The first start asks for the folder before anything is created. The suggestion is the folder `library` in the local application data folder, which no sync client copies. A library that exists there without a settings file, as written by earlier versions, is opened and recorded without asking.
 - A picked folder is used as it is when it holds a library or is empty. Otherwise the library goes into its subfolder `Spotless`, which must hold a library, be empty or not exist. The user sees the final path and the free space before confirming; under 2 GiB is pointed out.
 - A library is created only when the user confirms a folder. A recorded location that cannot be opened is reported with the choice to try again or to pick another folder; it is never replaced by a new empty library.
-- On Windows a folder on a network drive or a UNC path is refused. Other platforms do not check this yet.
+- On Windows a folder whose resolved path is a UNC path is refused. Until the check above is done, a mapped drive letter may pass. Other platforms do not check this yet.
 - The webview never sends a path. Rust keeps the suggested or picked folder and the webview refers to it by an id.
 - A process opens one library. When none opened, a chosen one is opened at once. Switching away from an open library writes the new location and restarts the application.
 - The storage format the import dialog starts with is a preference of the interface; the dialog still asks on every import.
 
 ## Sources
 
-- https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getdrivetypew
+- https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getfinalpathnamebyhandlew
 - https://www.sqlite.org/wal.html (section on the need for shared memory)
 - `tauri-2.12.4/src/app.rs`, `tauri-2.12.4/src/process.rs`
