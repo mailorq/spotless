@@ -25,6 +25,18 @@ pub enum CommandError {
     LibraryLocked,
     /// A newer version of the application wrote the library.
     LibraryTooNew,
+    /// No location for the library is recorded yet.
+    LibraryNotChosen,
+    /// No library is at the recorded location any more.
+    LibraryMissing,
+    /// The folder is on a network share, where the database cannot keep its log.
+    NetworkFolder,
+    /// The folder and its subfolder for the library both hold other things.
+    FolderTaken,
+    /// The folder belongs to the application or to a library.
+    FolderReserved,
+    /// The library is being opened or changed already.
+    LibraryBusy,
     StorageFailed,
     /// ffmpeg and ffprobe are not available, so nothing can be imported.
     ImportUnavailable,
@@ -41,6 +53,52 @@ pub enum CommandError {
     ToolsCancelled,
     /// Another installation of ffmpeg is running.
     ToolsBusy,
+}
+
+/// Where the library is, or why none is open.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(
+    tag = "state",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum LibraryLocation {
+    Open {
+        path: String,
+        available_bytes: Option<u64>,
+    },
+    /// The first start, or a settings file that could not be read.
+    NotChosen { settings_lost: bool },
+    /// The recorded library did not open.
+    Failed {
+        path: Option<String>,
+        error: CommandError,
+    },
+}
+
+/// What choosing a folder did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum UseOutcome {
+    /// No library was open; this one is now.
+    Opened,
+    /// It is the library that is open already.
+    Current,
+    /// The folder is recorded and the application restarts into it.
+    Restarting,
+}
+
+/// A folder the library can go into, shown before the user confirms it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderOffer {
+    pub id: u64,
+    /// Where the library goes, which may be a subfolder of the picked folder.
+    pub path: String,
+    /// A library is there already and is opened as it is.
+    pub existing: bool,
+    pub available_bytes: Option<u64>,
+    pub low_space: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -636,6 +694,10 @@ mod tests {
             (CommandError::LibraryUnavailable, "libraryUnavailable"),
             (CommandError::LibraryLocked, "libraryLocked"),
             (CommandError::LibraryTooNew, "libraryTooNew"),
+            (CommandError::LibraryNotChosen, "libraryNotChosen"),
+            (CommandError::NetworkFolder, "networkFolder"),
+            (CommandError::FolderReserved, "folderReserved"),
+            (CommandError::LibraryBusy, "libraryBusy"),
         ] {
             assert_eq!(serde_json::to_value(error).unwrap(), code);
         }

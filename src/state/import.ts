@@ -31,7 +31,10 @@ interface ImportStore {
   /** Whether the import dialog is shown; an import goes on while it is hidden. */
   visible: boolean;
   phase: ImportPhase;
+  /** The choice of the import at hand. */
   storage: Storage;
+  /** What every import starts with, kept across starts. */
+  defaultStorage: Storage;
   /** The last command that failed in the current step. */
   error: CommandError | null;
   /** Bumped by every step the user starts, so a late answer to an earlier one is dropped. */
@@ -41,6 +44,7 @@ interface ImportStore {
   choose: () => Promise<void>;
   stopScan: () => void;
   setStorage: (storage: Storage) => void;
+  setDefaultStorage: (storage: Storage) => void;
   start: () => Promise<void>;
   stop: () => void;
   /** Stops a scan or import this window did not start, after `importRunning`. */
@@ -51,6 +55,17 @@ interface ImportStore {
 }
 
 const INTRO: ImportPhase = { step: "intro" };
+const STORAGE_KEY = "spotless.storage";
+const STORAGES: readonly Storage[] = ["original", "mp3"];
+
+export function storedStorage(): Storage {
+  try {
+    const value = localStorage.getItem(STORAGE_KEY);
+    return STORAGES.find((storage) => storage === value) ?? "original";
+  } catch {
+    return "original";
+  }
+}
 
 function ignore() {}
 
@@ -69,13 +84,21 @@ export const useImportStore = create<ImportStore>((set, get) => {
     return () => get().attempt === attempt;
   };
 
+  const defaultStorage = storedStorage();
+
   return {
     visible: false,
     phase: INTRO,
-    storage: "original",
+    storage: defaultStorage,
+    defaultStorage,
     error: null,
     attempt: 0,
-    show: () => set({ visible: true }),
+    // A choice on the screen stays; any other opening starts from the default.
+    show: () =>
+      set(({ phase, storage, defaultStorage }) => ({
+        visible: true,
+        storage: phase.step === "preview" || phase.step === "starting" ? storage : defaultStorage,
+      })),
     hide: () => {
       const { phase } = get();
       if (phase.step === "scanning") {
@@ -89,7 +112,12 @@ export const useImportStore = create<ImportStore>((set, get) => {
     },
     choose: async () => {
       const current = begin();
-      set({ phase: { step: "choosing" }, error: null });
+      // The next import after a finished one starts from the default as well.
+      set(({ phase, storage, defaultStorage }) => ({
+        phase: { step: "choosing" },
+        error: null,
+        storage: phase.step === "finished" ? defaultStorage : storage,
+      }));
       let folder: FolderChoice | null;
       try {
         folder = await importer.chooseFolder();
@@ -117,6 +145,14 @@ export const useImportStore = create<ImportStore>((set, get) => {
       }
     },
     setStorage: (storage) => set({ storage }),
+    setDefaultStorage: (storage) => {
+      try {
+        localStorage.setItem(STORAGE_KEY, storage);
+      } catch {
+        // The choice still applies for this session.
+      }
+      set({ defaultStorage: storage });
+    },
     start: async () => {
       const { phase, storage } = get();
       if (phase.step !== "preview") return;

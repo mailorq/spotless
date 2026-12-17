@@ -30,8 +30,10 @@ struct Folder {
 }
 
 pub struct Imports {
-    /// Where files are checked; unknown when the library did not open.
-    quarantine: Option<PathBuf>,
+    /// Where files are checked; unknown until a library is open.
+    quarantine: OnceLock<PathBuf>,
+    /// Tools found before a library opened, enabled once one does.
+    waiting: Mutex<Option<Toolset>>,
     /// Set once ffmpeg and ffprobe are there, at the start or when they get installed.
     ingest: OnceLock<Arc<Ingest>>,
     workers: usize,
@@ -42,34 +44,46 @@ pub struct Imports {
 }
 
 impl Imports {
-    pub fn new(library: Option<&Library>, tools: Option<Toolset>) -> Self {
+    pub fn new(tools: Option<Toolset>) -> Self {
         let workers = thread::available_parallelism()
             .map_or(1, usize::from)
             .clamp(1, MAX_WORKERS);
-        let quarantine = library.and_then(|library| {
-            library
-                .quarantine_dir()
-                .inspect_err(|error| eprintln!("the quarantine could not be opened: {error}"))
-                .ok()
-        });
-        let imports = Self {
-            quarantine,
+        Self {
+            quarantine: OnceLock::new(),
+            waiting: Mutex::new(tools),
             ingest: OnceLock::new(),
             workers,
             folders: Mutex::new(HashMap::new()),
             next_id: AtomicU64::new(1),
             running: Slot::default(),
-        };
-        if let Some(tools) = tools {
-            // The reason is logged, and the library shows its own error.
-            let _ = imports.enable(tools);
         }
-        imports
+    }
+
+    /// Checks files in the quarantine of `library` from now on, with the tools found earlier.
+    pub fn attach(&self, library: &Library) {
+        match library.quarantine_dir() {
+            Ok(dir) => {
+                let _ = self.quarantine.set(dir);
+            }
+            Err(error) => {
+                eprintln!("the quarantine could not be opened: {error}");
+                return;
+            }
+        }
+        let waiting = self
+            .waiting
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(tools) = waiting {
+            // The reason is logged; import then stays unavailable.
+            let _ = self.enable(tools);
+        }
     }
 
     /// Lets import use `tools` from now on. Fails when there is no place to check files.
     pub fn enable(&self, tools: Toolset) -> Result<(), CommandError> {
-        let Some(dir) = &self.quarantine else {
+        let Some(dir) = self.quarantine.get() else {
             return Err(CommandError::LibraryUnavailable);
         };
         if self.ingest.get().is_some() {
@@ -157,16 +171,20 @@ pub async fn import_scan(
     let imports = &state.imports;
     imports.ensure_available()?;
     let path = imports.folder_path(folder)?;
+    let library = state.library.get()?.root().to_path_buf();
     let running = imports.begin()?;
     let limits = ScanLimits {
         max_file_bytes: Limits::default().max_bytes,
         ..ScanLimits::default()
     };
-    let scanned =
-        tauri::async_runtime::spawn_blocking(move || scan(&path, &limits, &running.cancel)).await;
+    let scanned = tauri::async_runtime::spawn_blocking(move || {
+        scan(&path, Some(&library), &limits, &running.cancel)
+    })
+    .await;
     let scanned = match scanned {
         Ok(Ok(scanned)) => Arc::new(scanned),
         Ok(Err(ScanError::Cancelled)) => return Err(CommandError::ScanCancelled),
+        Ok(Err(ScanError::Excluded)) => return Err(CommandError::FolderReserved),
         Ok(Err(ScanError::NotAFolder)) | Err(_) => return Err(CommandError::FolderUnavailable),
     };
     let preview = ipc::scan_preview(&scanned);
@@ -191,7 +209,7 @@ pub fn import_start(
     folder: u64,
     storage: ipc::Storage,
 ) -> Result<(), CommandError> {
-    let library = Arc::clone(state.library.as_ref().map_err(|error| *error)?);
+    let library = Arc::clone(state.library.get()?);
     let imports = &state.imports;
     let ingest = imports
         .ingest
@@ -271,14 +289,14 @@ mod tests {
     #[test]
     fn without_ffmpeg_no_folder_is_picked_or_scanned() {
         assert!(matches!(
-            Imports::new(None, None).ensure_available(),
+            Imports::new(None).ensure_available(),
             Err(CommandError::ImportUnavailable)
         ));
     }
 
     #[test]
     fn only_the_latest_folder_choice_is_kept() {
-        let imports = Imports::new(None, None);
+        let imports = Imports::new(None);
         let first = imports.remember(PathBuf::from("one"));
         let second = imports.remember(PathBuf::from("two"));
         assert_ne!(first, second);
@@ -300,12 +318,13 @@ mod tests {
     fn tools_do_not_enable_import_without_a_place_to_check_files() {
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(
-            Imports::new(None, None).enable(tools_in(dir.path())),
+            Imports::new(None).enable(tools_in(dir.path())),
             Err(CommandError::LibraryUnavailable)
         );
 
         let library = Library::create(dir.path().join("library")).unwrap();
-        let imports = Imports::new(Some(&library), None);
+        let imports = Imports::new(None);
+        imports.attach(&library);
         let quarantine = library.quarantine_dir().unwrap();
         std::fs::remove_dir_all(&quarantine).unwrap();
         std::fs::write(&quarantine, b"").unwrap();
@@ -317,8 +336,18 @@ mod tests {
     }
 
     #[test]
+    fn tools_found_before_the_library_are_used_once_it_opens() {
+        let dir = tempfile::tempdir().unwrap();
+        let tools = tempfile::tempdir().unwrap();
+        let imports = Imports::new(Some(tools_in(tools.path())));
+        assert!(imports.ensure_available().is_err());
+        imports.attach(&Library::create(dir.path().join("library")).unwrap());
+        assert!(imports.ensure_available().is_ok());
+    }
+
+    #[test]
     fn one_scan_or_import_runs_at_a_time() {
-        let imports = Imports::new(None, None);
+        let imports = Imports::new(None);
         let _running = imports.begin().unwrap();
         assert!(matches!(imports.begin(), Err(CommandError::ImportRunning)));
     }

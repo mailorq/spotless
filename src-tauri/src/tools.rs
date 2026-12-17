@@ -221,7 +221,7 @@ pub async fn tools_download(
 ) -> Result<(), CommandError> {
     let (build, folders) = state.tools.target()?;
     // Nothing is fetched for a library that cannot take music.
-    state.library.as_ref().map_err(|error| *error)?;
+    state.library.get()?;
     let running = state.tools.running.begin().ok_or(CommandError::ToolsBusy)?;
     // Tools in use cannot be replaced, and there is no need to.
     if state.tools.found() {
@@ -264,7 +264,7 @@ pub async fn tools_pick_archive(
     state: State<'_, AppState>,
 ) -> Result<bool, CommandError> {
     state.tools.target()?;
-    state.library.as_ref().map_err(|error| *error)?;
+    state.library.get()?;
     let running = state.tools.running.begin().ok_or(CommandError::ToolsBusy)?;
     if state.tools.found() {
         return Ok(true);

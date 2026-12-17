@@ -3,23 +3,23 @@ mod commands;
 mod dialogs;
 mod import;
 mod ipc;
+mod location;
 mod media_keys;
 mod slot;
 mod tools;
 
-use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use spotless_audio::{Event, OnEvent, Player, ResolveTrack};
-use spotless_storage::{Library, StorageError};
 use tauri::plugin::{Builder as PluginBuilder, TauriPlugin};
 use tauri::webview::{PermissionResponse, WebviewWindowBuilder};
 use tauri::{AppHandle, Emitter, Manager, Url};
 
 use crate::commands::AppState;
 use crate::import::Imports;
-use crate::ipc::{CommandError, Snapshot};
+use crate::ipc::Snapshot;
+use crate::location::{Location, SharedLibrary};
 use crate::media_keys::MediaKeys;
 use crate::tools::Tools;
 
@@ -50,28 +50,9 @@ fn navigation_guard<R: tauri::Runtime>() -> TauriPlugin<R> {
         .build()
 }
 
-/// Opens the library in the local application data folder, creating it on first start. The
-/// roaming folder is not used: a roaming profile would copy the media files and the database
-/// between machines.
-fn open_library(root: &Path) -> Result<Library, StorageError> {
-    match Library::open(root) {
-        Err(StorageError::NotALibrary) => Library::create(root),
-        result => result,
-    }
-}
-
-/// The code the webview shows for a library that could not be opened.
-fn open_failure(error: &StorageError) -> CommandError {
-    match error {
-        StorageError::LibraryLocked => CommandError::LibraryLocked,
-        StorageError::SchemaTooNew { .. } => CommandError::LibraryTooNew,
-        _ => CommandError::LibraryUnavailable,
-    }
-}
-
-fn resolver(library: Option<Arc<Library>>) -> ResolveTrack {
+fn resolver(library: Arc<SharedLibrary>) -> ResolveTrack {
     Box::new(move |id| {
-        let library = library.as_ref()?;
+        let library = library.opened()?;
         let track = library.track(id).ok()??;
         let path = library.track_path(id).ok()??;
         Some((path, track.audio.container))
@@ -95,7 +76,7 @@ fn event_forwarder(
     app: AppHandle,
     snapshot: Arc<Mutex<Snapshot>>,
     media_keys: Option<MediaKeys>,
-    library: Option<Arc<Library>>,
+    library: Arc<SharedLibrary>,
 ) -> OnEvent {
     Box::new(move |event| {
         let mut latest = snapshot.lock().unwrap_or_else(PoisonError::into_inner);
@@ -108,7 +89,11 @@ fn event_forwarder(
                 // media controls while holding it.
                 drop(latest);
                 if let Some(media_keys) = &media_keys {
-                    media_keys.update(&state, Duration::from_millis(position), library.as_deref());
+                    media_keys.update(
+                        &state,
+                        Duration::from_millis(position),
+                        library.opened().map(Arc::as_ref),
+                    );
                 }
                 app.emit("player://state", state)
             }
@@ -154,35 +139,40 @@ fn create_main_window(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>
 
 fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     create_main_window(app)?;
-    let library = match app.path().app_local_data_dir() {
-        Ok(dir) => open_library(&dir.join("library"))
-            .map(Arc::new)
-            .map_err(|error| {
-                eprintln!("the library could not be opened: {error}");
-                open_failure(&error)
-            }),
-        Err(error) => {
-            eprintln!("the local application data folder is unknown: {error}");
-            Err(CommandError::LibraryUnavailable)
-        }
-    };
-    let opened = library.as_ref().ok().cloned();
+    // The roaming folder is not used: a roaming profile would copy the settings, which name a
+    // folder of this computer.
+    let data_dir = app
+        .path()
+        .app_local_data_dir()
+        .inspect_err(|error| eprintln!("the local application data folder is unknown: {error}"))
+        .ok();
+    let location = Location::new(data_dir.as_deref());
+    let library = Arc::new(SharedLibrary::default());
     let snapshot = Arc::new(Mutex::new(Snapshot::default()));
     let media_keys = MediaKeys::create(app.handle());
     let player = Player::start(
-        resolver(opened.clone()),
+        resolver(Arc::clone(&library)),
         event_forwarder(
             app.handle().clone(),
             Arc::clone(&snapshot),
             media_keys,
-            opened,
+            Arc::clone(&library),
         ),
     )
     .inspect_err(|error| eprintln!("the player could not be started: {error}"))
     .ok();
-    let tools = Tools::new(app.path().app_local_data_dir().ok().as_deref());
-    let imports = Imports::new(library.as_deref().ok(), tools.find());
-    app.manage(AppState::new(player, library, snapshot, imports, tools));
+    let tools = Tools::new(data_dir.as_deref());
+    let imports = Imports::new(tools.find());
+    let opened = location.start();
+    let state = AppState::new(player, library, location, snapshot, imports, tools);
+    match opened {
+        Ok(opened) => {
+            // A new state has no library yet, so binding cannot fail.
+            let _ = state.bind(opened);
+        }
+        Err(missing) => state.library.miss(missing),
+    }
+    app.manage(state);
     Ok(())
 }
 
@@ -213,6 +203,11 @@ pub fn run() {
             commands::library_artists,
             commands::library_album_tracks,
             commands::library_artist_tracks,
+            location::library_location,
+            location::library_suggest,
+            location::library_choose_folder,
+            location::library_use,
+            location::library_retry,
             import::import_choose_folder,
             import::import_scan,
             import::import_start,
@@ -275,7 +270,7 @@ mod tests {
     fn shutdown_writes_the_log_into_the_database_and_stops_the_player() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("library");
-        let library = Arc::new(Library::create(&root).unwrap());
+        let library = spotless_storage::Library::create(&root).unwrap();
         library.create_playlist("Mix").unwrap();
         let wal =
             || std::fs::metadata(root.join("library.db-wal")).map_or(0, |metadata| metadata.len());
@@ -284,11 +279,13 @@ mod tests {
         let player = Player::start(Box::new(|_| None), Box::new(|_| {})).unwrap();
         let state = AppState::new(
             Some(player),
-            Ok(Arc::clone(&library)),
+            Arc::new(SharedLibrary::default()),
+            Location::new(None),
             Arc::new(Mutex::new(Snapshot::default())),
-            Imports::new(None, None),
+            Imports::new(None),
             Tools::new(None),
         );
+        state.bind(library).unwrap();
         assert_eq!(state.send(spotless_audio::Command::Pause), Ok(()));
         state.shutdown();
         assert_eq!(wal(), 0);
@@ -297,25 +294,6 @@ mod tests {
             Err(crate::ipc::CommandError::PlayerUnavailable)
         );
         state.shutdown();
-    }
-
-    #[test]
-    fn the_reason_a_library_did_not_open_has_its_own_code() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().join("library");
-        let _held = Library::create(&root).unwrap();
-        let locked = open_library(&root).err().unwrap();
-        assert_eq!(open_failure(&locked), CommandError::LibraryLocked);
-
-        let too_new = StorageError::SchemaTooNew {
-            found: 99,
-            supported: 1,
-        };
-        assert_eq!(open_failure(&too_new), CommandError::LibraryTooNew);
-        assert_eq!(
-            open_failure(&StorageError::DatabaseCorrupt),
-            CommandError::LibraryUnavailable
-        );
     }
 
     #[test]

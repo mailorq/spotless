@@ -87,7 +87,7 @@ impl Setup {
     }
 
     pub fn scan(&self) -> Scan {
-        scan(&self.music, &ScanLimits::default(), &Cancel::new()).unwrap()
+        scan(&self.music, None, &ScanLimits::default(), &Cancel::new()).unwrap()
     }
 
     pub fn run(&self, scan: &Scan, cancel: &Cancel) -> spotless_import::ImportReport {

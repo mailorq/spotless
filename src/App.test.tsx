@@ -4,11 +4,13 @@ import { App } from "./App";
 import { useLocaleStore } from "./i18n";
 import { listenToImport } from "./ipc/import";
 import { library, listenToLibrary } from "./ipc/library";
+import { type FolderOffer, type LibraryLocation, locations } from "./ipc/location";
 import { listenToPlayer, player } from "./ipc/player";
 import { installer, listenToTools } from "./ipc/tools";
 import { useBrowseStore } from "./state/browse";
 import { useImportStore } from "./state/import";
 import { useAlbums, useArtists } from "./state/library";
+import { useLocationStore } from "./state/location";
 import { useToolsStore } from "./state/tools";
 import { album, pagesOf, settle, tracks } from "./test-fixtures";
 
@@ -31,6 +33,32 @@ vi.mock("./ipc/tools", () => ({
   installer: { status: vi.fn(), download: vi.fn(), pickArchive: vi.fn(), cancel: vi.fn() },
   listenToTools: vi.fn(),
 }));
+vi.mock("./ipc/location", () => ({
+  locations: { current: vi.fn(), suggest: vi.fn(), chooseFolder: vi.fn(), use: vi.fn(), retry: vi.fn() },
+}));
+
+const open: LibraryLocation = { state: "open", path: "D:\\Music\\Spotless", availableBytes: 500 * 1024 ** 3 };
+const suggested: FolderOffer = {
+  id: 1,
+  path: "C:\\Users\\me\\AppData\\Local\\Spotless\\library",
+  existing: false,
+  availableBytes: 120 * 1024 ** 3,
+  lowSpace: false,
+};
+
+/** The location store as it is before the first answer, or with `location` known already. */
+function resetLocation(location: LibraryLocation | null) {
+  useLocationStore.setState({
+    location,
+    loadError: null,
+    offer: null,
+    busy: null,
+    error: null,
+    failures: 0,
+    restarting: false,
+    openedHere: false,
+  });
+}
 
 const missing = {
   state: "missing" as const,
@@ -77,6 +105,8 @@ describe("App", () => {
     vi.mocked(library.tracks).mockImplementation(pagesOf([]));
     vi.mocked(library.albums).mockImplementation(pagesOf([]));
     vi.mocked(library.artists).mockImplementation(pagesOf([]));
+    vi.mocked(locations.current).mockResolvedValue(open);
+    resetLocation(open);
   });
 
   it("renders the application title as a level 1 heading", async () => {
@@ -234,8 +264,107 @@ describe("App", () => {
     render(<App />);
     fireEvent.keyDown(document.body, { key: " " });
     expect(player.toggle).toHaveBeenCalledOnce();
-    fireEvent.keyDown(screen.getByRole("combobox", { name: "Theme" }), { key: " " });
+    fireEvent.keyDown(screen.getByRole("button", { name: "Settings" }), { key: " " });
     expect(player.toggle).toHaveBeenCalledOnce();
+    await settle();
+  });
+});
+
+describe("App before a library is open", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    Reflect.deleteProperty(window, "matchMedia");
+    localStorage.clear();
+    useLocaleStore.setState({ locale: "en" });
+    useBrowseStore.setState({ view: { kind: "all" } });
+    useImportStore.setState({ visible: false, phase: { step: "intro" }, error: null });
+    useToolsStore.setState({ state: "unknown", offer: null, visible: false, phase: { step: "offer" }, error: null });
+    vi.mocked(listenToPlayer).mockResolvedValue(() => {});
+    vi.mocked(listenToLibrary).mockResolvedValue(() => {});
+    vi.mocked(listenToImport).mockResolvedValue(() => {});
+    vi.mocked(listenToTools).mockResolvedValue(() => {});
+    vi.mocked(installer.status).mockResolvedValue({ state: "ready", offer: missing.offer });
+    vi.mocked(player.snapshot).mockResolvedValue({ state: null, queue: null, position: null });
+    vi.mocked(library.tracks).mockImplementation(pagesOf([]));
+    vi.mocked(library.albums).mockImplementation(pagesOf([]));
+    vi.mocked(library.artists).mockImplementation(pagesOf([]));
+    vi.mocked(locations.suggest).mockResolvedValue(suggested);
+    resetLocation(null);
+  });
+
+  it("stays quiet until it knows where the library is", async () => {
+    vi.mocked(locations.current).mockReturnValue(new Promise(() => {}));
+    render(<App />);
+    await flush();
+    expect(screen.getByRole("status")).toHaveTextContent("Opening Spotless…");
+    expect(screen.queryByRole("heading")).not.toBeInTheDocument();
+    expect(listenToPlayer).not.toHaveBeenCalled();
+  });
+
+  it("chooses the folder at the first start, then opens the library and offers ffmpeg", async () => {
+    vi.mocked(installer.status).mockResolvedValue(missing);
+    vi.mocked(locations.current).mockResolvedValueOnce({ state: "notChosen", settingsLost: false });
+    vi.mocked(locations.current).mockResolvedValue(open);
+    vi.mocked(locations.use).mockResolvedValue("opened");
+    render(<App />);
+    expect(await screen.findByRole("heading", { level: 1, name: "Welcome to Spotless" })).toBeInTheDocument();
+    expect(await screen.findByText(suggested.path)).toBeInTheDocument();
+    // Nothing that needs a library starts before one is open.
+    for (const listen of [listenToPlayer, listenToLibrary, listenToImport, listenToTools, installer.status]) {
+      expect(listen).not.toHaveBeenCalled();
+    }
+    fireEvent.click(screen.getByRole("button", { name: "Start" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Spotless" })).toBeInTheDocument();
+    expect(locations.use).toHaveBeenCalledWith(1);
+    expect(locations.current).toHaveBeenCalledTimes(2);
+    await flush();
+    expect(listenToPlayer).toHaveBeenCalledOnce();
+    expect(listenToTools).toHaveBeenCalledOnce();
+    expect(screen.getByRole("dialog", { name: "Import needs FFmpeg" })).toBeInTheDocument();
+    await settle();
+  });
+
+  it("moves the focus from the first-run screen to the list", async () => {
+    vi.mocked(locations.current).mockResolvedValueOnce({ state: "notChosen", settingsLost: false });
+    vi.mocked(locations.current).mockResolvedValue(open);
+    vi.mocked(locations.use).mockResolvedValue("opened");
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Start" }));
+    await screen.findByRole("heading", { level: 1, name: "Spotless" });
+    expect(document.activeElement).toBe(screen.getByRole("main"));
+    await settle();
+  });
+
+  it("tries the recorded library again and opens it", async () => {
+    vi.mocked(locations.current).mockResolvedValueOnce({ state: "failed", path: "E:\\Music", error: "libraryMissing" });
+    vi.mocked(locations.current).mockResolvedValue(open);
+    vi.mocked(locations.retry).mockResolvedValue(null);
+    render(<App />);
+    expect(await screen.findByRole("heading", { level: 1, name: "The library did not open" })).toBeInTheDocument();
+    expect(locations.suggest).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Spotless" })).toBeInTheDocument();
+    expect(locations.retry).toHaveBeenCalledOnce();
+    await settle();
+  });
+
+  it("opens the main screen at once when the library is open", async () => {
+    vi.mocked(locations.current).mockResolvedValue(open);
+    render(<App />);
+    expect(await screen.findByRole("heading", { level: 1, name: "Spotless" })).toBeInTheDocument();
+    expect(locations.suggest).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(document.body);
+    await settle();
+  });
+
+  it("asks again when the location cannot be read", async () => {
+    vi.mocked(locations.current).mockRejectedValueOnce("playerUnavailable");
+    vi.mocked(locations.current).mockResolvedValue(open);
+    render(<App />);
+    expect(await screen.findByRole("heading", { level: 1, name: "Spotless could not start" })).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("Something went wrong. Try again.");
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Spotless" })).toBeInTheDocument();
     await settle();
   });
 });
