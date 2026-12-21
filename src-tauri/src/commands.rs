@@ -1,16 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Commands the webview may call. Each one is also listed in `build.rs` and granted in
 //! `capabilities/default.json`; anything not granted is rejected by Tauri.
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use spotless_audio::{Command, EntryId, Player};
-use spotless_core::{AlbumId, ArtistId};
+use spotless_audio::{Command, EntryId, Player, nearest_position, queue_window};
+use spotless_core::{AlbumId, ArtistId, TrackId};
 use spotless_storage::Library;
 use tauri::State;
 
 use crate::import::Imports;
-use crate::ipc::{self, AlbumItem, ArtistItem, CommandError, Repeat, Snapshot, TrackSummary};
+use crate::ipc::{
+    self, AlbumItem, ArtistItem, CommandError, ListSource, ListStart, Repeat, Snapshot,
+    TrackSummary,
+};
 use crate::location::{Location, SharedLibrary};
 use crate::tools::Tools;
 
@@ -21,6 +25,8 @@ const IMPORT_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
 
 pub struct AppState {
     player: Mutex<Option<Player>>,
+    /// Counts the requests to play something else, see `play`.
+    plays: AtomicU64,
     pub library: Arc<SharedLibrary>,
     pub location: Location,
     pub snapshot: Arc<Mutex<Snapshot>>,
@@ -39,6 +45,7 @@ impl AppState {
     ) -> Self {
         Self {
             player: Mutex::new(player),
+            plays: AtomicU64::new(0),
             library,
             location,
             snapshot,
@@ -57,10 +64,22 @@ impl AppState {
 
     pub(crate) fn send(&self, command: Command) -> Result<(), CommandError> {
         let player = self.player.lock().unwrap_or_else(PoisonError::into_inner);
-        match player.as_ref() {
-            Some(player) if player.send(command) => Ok(()),
-            _ => Err(CommandError::PlayerUnavailable),
+        send_to(player.as_ref(), command)
+    }
+
+    fn begin_play(&self) -> u64 {
+        self.plays.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    /// Plays the tracks unless something else was asked for since `request` began: reading a
+    /// long list takes a while, and it must not replace what the user chose after it.
+    fn play(&self, request: u64, tracks: Vec<TrackId>, start: usize) -> Result<(), CommandError> {
+        // Compared under the lock, so a later request always sends after this one.
+        let player = self.player.lock().unwrap_or_else(PoisonError::into_inner);
+        if self.plays.load(Ordering::SeqCst) != request {
+            return Ok(());
         }
+        send_to(player.as_ref(), Command::PlayTracks { tracks, start })
     }
 
     /// The last position the engine reported, for the system media overlay.
@@ -114,11 +133,48 @@ pub fn player_play_tracks(
     track_ids: Vec<String>,
     start: usize,
 ) -> Result<(), CommandError> {
+    let request = state.begin_play();
     let tracks = ipc::track_ids(&track_ids)?;
     if start >= tracks.len() {
         return Err(CommandError::InvalidInput);
     }
-    state.send(Command::PlayTracks { tracks, start })
+    state.play(request, tracks, start)
+}
+
+/// Plays a whole list, whatever part of it the window has loaded. Runs on the async runtime,
+/// like `library_tracks`.
+#[tauri::command(async)]
+pub fn player_play_list(
+    state: State<'_, AppState>,
+    source: ListSource,
+    from: Option<ListStart>,
+) -> Result<(), CommandError> {
+    let request = state.begin_play();
+    let (tracks, start) = list_to_play(library(&state)?, &source, from.as_ref())?;
+    state.play(request, tracks, start)
+}
+
+/// The part of the list that fits into the queue and the index to start at.
+fn list_to_play(
+    library: &Library,
+    source: &ListSource,
+    from: Option<&ListStart>,
+) -> Result<(Vec<TrackId>, usize), CommandError> {
+    let tracks = library
+        .track_ids(ipc::track_list(source)?)
+        .map_err(|error| ipc::playlist_error(&error))?;
+    let start = match from {
+        Some(from) => {
+            let track = from
+                .track_id
+                .parse()
+                .map_err(|_| CommandError::InvalidInput)?;
+            nearest_position(&tracks, track, from.position)
+        }
+        None => (!tracks.is_empty()).then_some(0),
+    };
+    let (window, start) = queue_window(&tracks, start.ok_or(CommandError::ListChanged)?);
+    Ok((window.to_vec(), start))
 }
 
 #[tauri::command]
@@ -223,7 +279,14 @@ pub fn library_tracks(
     Ok(tracks.iter().map(ipc::track_summary).collect())
 }
 
-fn library(state: &AppState) -> Result<&Library, CommandError> {
+fn send_to(player: Option<&Player>, command: Command) -> Result<(), CommandError> {
+    match player {
+        Some(player) if player.send(command) => Ok(()),
+        _ => Err(CommandError::PlayerUnavailable),
+    }
+}
+
+pub(crate) fn library(state: &AppState) -> Result<&Library, CommandError> {
     state.library.get().map(Arc::as_ref)
 }
 
@@ -281,4 +344,90 @@ pub fn library_artist_tracks(
         .artist_tracks(artist, ipc::page(limit)?, offset)
         .map_err(|_| CommandError::StorageFailed)?;
     Ok(tracks.iter().map(ipc::track_summary).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use spotless_core::{AudioContainer, AudioProperties, NewTrack};
+
+    use super::*;
+
+    fn import(library: &Library, title: &str) -> TrackId {
+        let track = NewTrack {
+            title: title.into(),
+            artists: Vec::new(),
+            album: None,
+            track_number: None,
+            disc_number: None,
+            duration_ms: None,
+            audio: AudioProperties {
+                container: AudioContainer::Flac,
+                codec: "flac".into(),
+                bitrate_kbps: None,
+                sample_rate_hz: None,
+                channels: None,
+                lossless: true,
+            },
+        };
+        library
+            .import(&mut title.as_bytes(), &track)
+            .unwrap()
+            .track_id
+    }
+
+    #[test]
+    fn a_playlist_plays_from_the_row_the_window_shows() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = Library::create(dir.path().join("library")).unwrap();
+        let [a, b, c] = ["A", "B", "C"].map(|title| import(&library, title));
+        let playlist = library.create_playlist("Mix", &[a, b, a]).unwrap();
+        let source = ListSource::Playlist {
+            id: playlist.id.to_string(),
+        };
+        let from = |position, track: TrackId| ListStart {
+            position,
+            track_id: track.to_string(),
+        };
+        let play = |from: Option<ListStart>| list_to_play(&library, &source, from.as_ref());
+
+        assert_eq!(play(None), Ok((vec![a, b, a], 0)));
+        assert_eq!(play(Some(from(2, a))), Ok((vec![a, b, a], 2)));
+        assert_eq!(play(Some(from(0, b))), Ok((vec![a, b, a], 1)));
+        assert_eq!(play(Some(from(0, c))), Err(CommandError::ListChanged));
+        assert_eq!(
+            list_to_play(&library, &ListSource::All, Some(&from(9, c))),
+            Ok((vec![a, b, c], 2))
+        );
+
+        library.delete_playlist(playlist.id).unwrap();
+        assert_eq!(play(None), Err(CommandError::PlaylistMissing));
+        let empty = library.create_playlist("Empty", &[]).unwrap();
+        let source = ListSource::Playlist {
+            id: empty.id.to_string(),
+        };
+        assert_eq!(
+            list_to_play(&library, &source, None),
+            Err(CommandError::ListChanged)
+        );
+    }
+
+    #[test]
+    fn a_list_that_was_slow_to_read_does_not_replace_a_later_choice() {
+        let state = AppState::new(
+            None,
+            Arc::new(SharedLibrary::default()),
+            Location::new(None),
+            Arc::new(Mutex::new(Snapshot::default())),
+            Imports::new(None),
+            Tools::new(None),
+        );
+        let slow = state.begin_play();
+        let later = state.begin_play();
+        // Without a player every command that is really sent is refused.
+        assert_eq!(state.play(slow, Vec::new(), 0), Ok(()));
+        assert_eq!(
+            state.play(later, Vec::new(), 0),
+            Err(CommandError::PlayerUnavailable)
+        );
+    }
 }

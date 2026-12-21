@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Values exchanged with the webview. The webview is untrusted: every input is validated here,
 //! and errors cross the boundary as stable codes that the interface translates.
+mod playlists;
+
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -11,6 +13,11 @@ use spotless_core::{
 use spotless_import::{Failure, ImportReport, Progress, Scan, Stop};
 use spotless_ingest::{Rejection, SourceFormat, StorageMode};
 use spotless_sidecar::Build;
+
+pub use playlists::{
+    AddOutcome, ListSource, ListStart, OnDuplicates, PlaylistCard, PlaylistEntry, add_outcome,
+    playlist_card, playlist_entry, playlist_error, playlist_items, track_list, tracks_to_add,
+};
 
 /// Upper bound on one page of the track list.
 pub const MAX_PAGE: u32 = 500;
@@ -53,6 +60,12 @@ pub enum CommandError {
     ToolsCancelled,
     /// Another installation of ffmpeg is running.
     ToolsBusy,
+    PlaylistMissing,
+    /// An entry or a track the interface named is gone; it shows an older list.
+    ListChanged,
+    PlaylistFull,
+    /// The name is empty, too long or has characters that cannot be shown.
+    PlaylistName,
 }
 
 /// Where the library is, or why none is open.

@@ -5,6 +5,7 @@ mod import;
 mod ipc;
 mod location;
 mod media_keys;
+mod playlists;
 mod slot;
 mod tools;
 
@@ -183,6 +184,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::player_snapshot,
             commands::player_play_tracks,
+            commands::player_play_list,
             commands::player_pause,
             commands::player_resume,
             commands::player_toggle,
@@ -203,6 +205,14 @@ pub fn run() {
             commands::library_artists,
             commands::library_album_tracks,
             commands::library_artist_tracks,
+            playlists::playlist_list,
+            playlists::playlist_tracks,
+            playlists::playlist_create,
+            playlists::playlist_rename,
+            playlists::playlist_delete,
+            playlists::playlist_add,
+            playlists::playlist_remove,
+            playlists::playlist_move,
             location::library_location,
             location::library_suggest,
             location::library_choose_folder,
