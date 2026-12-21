@@ -1,78 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { useEffect, useMemo, useState } from "react";
 import { useT } from "../../i18n";
-import type { AlbumItem, ArtistItem } from "../../ipc/library";
-import { useBrowseStore, type View } from "../../state/browse";
-import { libraryProblem, useAlbums, useArtists } from "../../state/library";
-import type { PagedList } from "../../state/paged";
+import { useBrowseStore } from "../../state/browse";
+import { useAlbums, useArtists } from "../../state/library";
 import { Cover, initialOf } from "../../ui/Cover";
 import { remToPx, useVirtualRows } from "../../ui/useVirtualRows";
-
-type ListName = "albums" | "artists";
-
-export type PanelRow =
-  | { kind: "all" }
-  | { kind: "heading"; list: ListName }
-  | { kind: "album"; album: AlbumItem }
-  | { kind: "artist"; artist: ArtistItem }
-  | { kind: "pending"; list: ListName; failed: boolean };
-
-function pending<T extends { id: string }>(list: ListName, state: PagedList<T>): PanelRow[] {
-  if (state.complete || libraryProblem(state.error) !== null) return [];
-  return [{ kind: "pending", list, failed: state.error !== null }];
-}
-
-/**
- * "All tracks", then the albums, then the artists, each in the order they were added. The
- * artists follow once every album is loaded, because the number of albums is not known before.
- */
-export function panelRows(albums: PagedList<AlbumItem>, artists: PagedList<ArtistItem>): PanelRow[] {
-  const rows: PanelRow[] = [{ kind: "all" }];
-  if (albums.items.length > 0) {
-    rows.push({ kind: "heading", list: "albums" });
-    rows.push(...albums.items.map((album): PanelRow => ({ kind: "album", album })));
-  }
-  rows.push(...pending("albums", albums));
-  if (!albums.complete) return rows;
-  if (artists.items.length > 0) {
-    rows.push({ kind: "heading", list: "artists" });
-    rows.push(...artists.items.map((artist): PanelRow => ({ kind: "artist", artist })));
-  }
-  rows.push(...pending("artists", artists));
-  return rows;
-}
-
-function rowKey(row: PanelRow): string {
-  switch (row.kind) {
-    case "all":
-      return "all";
-    case "heading":
-      return `heading:${row.list}`;
-    case "album":
-      return `album:${row.album.id}`;
-    case "artist":
-      return `artist:${row.artist.id}`;
-    case "pending":
-      return `pending:${row.list}`;
-  }
-}
-
-function isSelected(row: PanelRow, view: View): boolean {
-  switch (row.kind) {
-    case "all":
-      return view.kind === "all";
-    case "album":
-      return view.kind === "album" && view.album.id === row.album.id;
-    case "artist":
-      return view.kind === "artist" && view.artist.id === row.artist.id;
-    default:
-      return false;
-  }
-}
-
-function isOption(row: PanelRow): boolean {
-  return row.kind !== "heading" && !(row.kind === "pending" && !row.failed);
-}
+import { isOption, isSelected, type PanelRow, panelRows, rowKey } from "./panelRows";
 
 const OPTION_REM = 4;
 const HEADING_REM = 2.5;
