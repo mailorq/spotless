@@ -209,13 +209,15 @@ describe("changes made in the window", () => {
   it("drops a page that was asked for before the change and asks for it again", async () => {
     const { rows, source, list } = await opened(PAGE_SIZE + 3);
     const old = deferred<ReturnType<typeof tracks>>();
-    source.mockReturnValueOnce(old.promise);
+    const again = deferred<ReturnType<typeof tracks>>();
+    source.mockReturnValueOnce(old.promise).mockReturnValueOnce(again.promise);
     const loading = list.getState().loadMore();
-    // The old page starts at row 500 of a list that has one row less by now.
+    // Read after the row was gone, the page that starts at 500 has lost the row that took 499.
     rows.shift();
     list.getState().edit((items) => items.slice(1));
-    old.resolve(tracks(3, PAGE_SIZE));
+    old.resolve(rows.slice(PAGE_SIZE));
     await loading;
+    again.resolve(rows.slice(PAGE_SIZE - 1));
     await list.getState().loadAll();
     expect(ids(list)).toEqual(rows.map((row) => row.id));
     expect(source).toHaveBeenLastCalledWith(PAGE_SIZE, PAGE_SIZE - 1);
