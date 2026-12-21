@@ -2,17 +2,17 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { useLocaleStore } from "../../i18n";
 import { library } from "../../ipc/library";
-import { MAX_QUEUE, player } from "../../ipc/player";
+import { player } from "../../ipc/player";
 import { useBrowseStore, useTrackList } from "../../state/browse";
 import { useImportStore } from "../../state/import";
 import { usePlayerStore } from "../../state/player";
 import { album, artist, listed, pagesOf, settle, track, tracks } from "../../test-fixtures";
 import { listRows } from "./listRows";
-import { playFrom, TrackList } from "./TrackList";
+import { TrackList } from "./TrackList";
 
 vi.mock("../../ipc/player", () => ({
   MAX_QUEUE: 100_000,
-  player: { playTracks: vi.fn(), playNext: vi.fn(), enqueue: vi.fn(), toggle: vi.fn() },
+  player: { playList: vi.fn(), playTracks: vi.fn(), playNext: vi.fn(), enqueue: vi.fn(), toggle: vi.fn() },
 }));
 vi.mock("../../ipc/library", () => ({
   MAX_PAGE: 500,
@@ -42,7 +42,7 @@ describe("TrackList", () => {
     useLocaleStore.setState({ locale: "en" });
     usePlayerStore.setState({ state: null, queue: null });
     useImportStore.setState({ visible: false, phase: { step: "intro" }, error: null });
-    for (const command of [player.playTracks, player.playNext, player.enqueue, player.toggle]) {
+    for (const command of [player.playList, player.playTracks, player.playNext, player.enqueue, player.toggle]) {
       vi.mocked(command).mockResolvedValue(undefined);
     }
   });
@@ -115,21 +115,20 @@ describe("TrackList", () => {
     expect(trackRows().length).toBeLessThan(60);
   });
 
-  it("plays the loaded list from the chosen track", async () => {
-    await showView(tracks(3));
+  it("plays the whole list from the chosen track, by its place in the list", async () => {
+    await showView(tracks(600));
     render(<TrackList />);
     fireEvent.click(screen.getByRole("button", { name: "Play Track t1" }));
-    expect(player.playTracks).toHaveBeenCalledWith(["t0", "t1", "t2"], 1);
+    expect(player.playList).toHaveBeenCalledWith({ kind: "all" }, { position: 1, trackId: "t1" });
+    fireEvent.doubleClick(trackRows()[2]!);
+    expect(player.playList).toHaveBeenLastCalledWith({ kind: "all" }, { position: 2, trackId: "t2" });
+    fireEvent.contextMenu(trackRows()[3]!);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Play" }));
+    expect(player.playList).toHaveBeenLastCalledWith({ kind: "all" }, { position: 3, trackId: "t3" });
     fireEvent.click(screen.getByRole("button", { name: "Play" }));
-    expect(player.playTracks).toHaveBeenLastCalledWith(["t0", "t1", "t2"], 0);
-  });
-
-  it("cuts a list longer than the queue to a window that starts at the chosen track", () => {
-    const all = listed(tracks(MAX_QUEUE + 10));
-    void playFrom(all, MAX_QUEUE + 5);
-    const [ids, start] = vi.mocked(player.playTracks).mock.calls[0]!;
-    expect(ids).toHaveLength(MAX_QUEUE);
-    expect(ids[start]).toBe(`t${MAX_QUEUE + 5}`);
+    expect(player.playList).toHaveBeenLastCalledWith({ kind: "all" }, null);
+    expect(player.playTracks).not.toHaveBeenCalled();
+    await settle();
   });
 
   it("moves through the rows with the keyboard and plays with Enter", async () => {
@@ -147,7 +146,7 @@ describe("TrackList", () => {
     fireEvent.keyDown(document.activeElement!, { key: "Home" });
     expect(document.activeElement).toHaveTextContent("Track t0");
     fireEvent.keyDown(document.activeElement!, { key: "Enter" });
-    expect(player.playTracks).toHaveBeenCalledWith(expect.any(Array), 0);
+    expect(player.playList).toHaveBeenCalledWith({ kind: "all" }, { position: 0, trackId: "t0" });
     await settle();
   });
 

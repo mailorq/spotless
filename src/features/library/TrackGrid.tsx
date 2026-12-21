@@ -6,6 +6,7 @@ import type { TrackSummary } from "../../ipc/library";
 import { player } from "../../ipc/player";
 import { useTrackList, type View } from "../../state/browse";
 import { usePlayerStore } from "../../state/player";
+import { playView } from "../../state/playing";
 import { Cover } from "../../ui/Cover";
 import { Icon } from "../../ui/Icon";
 import { remToPx, useVirtualRows } from "../../ui/useVirtualRows";
@@ -31,11 +32,10 @@ interface TrackGridProps {
   view: View;
   /** Number of tracks when it is known, loaded or not. */
   total: number | null;
-  onPlay: (position: number) => void;
 }
 
 /** The rows of the open view, which has at least one track. */
-export function TrackGrid({ view, total, onPlay }: TrackGridProps) {
+export function TrackGrid({ view, total }: TrackGridProps) {
   const { t } = useT();
   const layout = useLayout();
   const tracks = useTrackList((store) => store.items);
@@ -80,6 +80,13 @@ export function TrackGrid({ view, total, onPlay }: TrackGridProps) {
     }
   }, [end, loaded, complete, loading, error, loadMore]);
 
+  const play = useCallback(
+    (position: number) => {
+      const row = useTrackList.getState().items[position];
+      if (row) void playView(view, { position, trackId: row.track.id });
+    },
+    [view],
+  );
   const toggle = useCallback(() => player.toggle().catch(ignore), []);
   const openMenu = useCallback(
     (position: number, rowIndex: number, x: number, y: number) => {
@@ -149,7 +156,7 @@ export function TrackGrid({ view, total, onPlay }: TrackGridProps) {
                     tabStop={item.index === active}
                     start={item.start}
                     size={item.size}
-                    onPlay={onPlay}
+                    onPlay={play}
                     onToggle={toggle}
                     onMenu={openMenu}
                     onFocusRow={setActive}
@@ -186,7 +193,7 @@ export function TrackGrid({ view, total, onPlay }: TrackGridProps) {
           track={menuTrack}
           x={menu.x}
           y={menu.y}
-          onPlay={() => onPlay(menu.position)}
+          onPlay={() => play(menu.position)}
           onDetails={setDetails}
           onClose={closeMenu}
         />

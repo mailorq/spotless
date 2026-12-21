@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import { library } from "../ipc/library";
+import { player } from "../ipc/player";
+import { playlists } from "../ipc/playlists";
+import { album, artist, deferred, entries, pagesOf, playlist, tracks } from "../test-fixtures";
+import { useBrowseStore, useTrackList } from "./browse";
+import { useNoticeStore } from "./notices";
+import { playView } from "./playing";
+import { moveInPlaylist } from "./playlists";
+
+vi.mock("../ipc/player", () => ({ player: { playList: vi.fn() } }));
+vi.mock("../ipc/library", () => ({ MAX_PAGE: 500, library: { tracks: vi.fn() }, listenToLibrary: vi.fn() }));
+vi.mock("../ipc/playlists", () => ({ playlists: { list: vi.fn(), tracks: vi.fn(), move: vi.fn() } }));
+
+const view = { kind: "playlist", playlist: playlist("pl1") } as const;
+
+describe("playing a list", () => {
+  beforeEach(async () => {
+    vi.resetAllMocks();
+    useNoticeStore.setState({ notice: null });
+    vi.mocked(library.tracks).mockImplementation(pagesOf(tracks(1)));
+    vi.mocked(playlists.tracks).mockResolvedValue(entries(tracks(3)));
+    useBrowseStore.getState().open(view);
+    await vi.waitFor(() => expect(useTrackList.getState().items).toHaveLength(3));
+  });
+
+  it("names the list and the row instead of the tracks that are loaded", async () => {
+    await playView({ kind: "all" }, null);
+    await playView({ kind: "album", album: album("al1") }, { position: 2, trackId: "x" });
+    await playView({ kind: "artist", artist: artist("ar1") }, null);
+    await playView(view, { position: 900, trackId: "y" });
+    expect(vi.mocked(player.playList).mock.calls).toEqual([
+      [{ kind: "all" }, null],
+      [{ kind: "album", id: "al1" }, { position: 2, trackId: "x" }],
+      [{ kind: "artist", id: "ar1" }, null],
+      [{ kind: "playlist", id: "pl1" }, { position: 900, trackId: "y" }],
+    ]);
+  });
+
+  it("waits for a move that is not stored yet", async () => {
+    const answer = deferred<null>();
+    vi.mocked(playlists.move).mockReturnValue(answer.promise);
+    const [a, b] = useTrackList.getState().items;
+    void moveInPlaylist("pl1", [b!], { before: a! });
+    const playing = playView(view, null);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(player.playList).not.toHaveBeenCalled();
+    answer.resolve(null);
+    await playing;
+    expect(player.playList).toHaveBeenCalledOnce();
+  });
+
+  it("loads the list again when the track is gone from it, and says so", async () => {
+    vi.mocked(player.playList).mockRejectedValueOnce("listChanged");
+    vi.mocked(playlists.tracks).mockResolvedValue(entries(tracks(2)));
+    await playView(view, { position: 2, trackId: "t2" });
+    expect(useNoticeStore.getState().notice).toMatchObject({ error: "listChanged" });
+    await vi.waitFor(() => expect(useTrackList.getState().items).toHaveLength(2));
+  });
+
+  it("leaves a playlist that is gone", async () => {
+    vi.mocked(player.playList).mockRejectedValueOnce("playlistMissing");
+    await playView(view, null);
+    expect(useNoticeStore.getState().notice).toMatchObject({ error: "playlistMissing" });
+    expect(useBrowseStore.getState().view).toEqual({ kind: "all" });
+  });
+
+  it("leaves a missing player to the player bar", async () => {
+    vi.mocked(player.playList).mockRejectedValueOnce("playerUnavailable");
+    await playView(view, null);
+    expect(useNoticeStore.getState().notice).toBeNull();
+  });
+});
