@@ -7,7 +7,8 @@ import { useBrowseStore, useTrackList } from "../../state/browse";
 import { useImportStore } from "../../state/import";
 import { usePlayerStore } from "../../state/player";
 import { album, artist, pagesOf, settle, track, tracks } from "../../test-fixtures";
-import { listRows, playFrom, TrackList } from "./TrackList";
+import { listRows } from "./listRows";
+import { playFrom, TrackList } from "./TrackList";
 
 vi.mock("../../ipc/player", () => ({
   MAX_QUEUE: 100_000,

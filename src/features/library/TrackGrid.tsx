@@ -1,0 +1,196 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useLayout } from "../../app/layout";
+import { useT } from "../../i18n";
+import type { TrackSummary } from "../../ipc/library";
+import { player } from "../../ipc/player";
+import { useTrackList, type View } from "../../state/browse";
+import { usePlayerStore } from "../../state/player";
+import { Cover } from "../../ui/Cover";
+import { Icon } from "../../ui/Icon";
+import { remToPx, useVirtualRows } from "../../ui/useVirtualRows";
+import { listRows, rowKey } from "./listRows";
+import { TrackDetails } from "./TrackDetails";
+import { TrackMenu } from "./TrackMenu";
+import { TrackRow } from "./TrackRow";
+
+const ROW_REM = 3.5;
+const DISC_REM = 2.5;
+/** Rows before the end of what is loaded at which the next page is requested. */
+const PREFETCH_ROWS = 60;
+
+function ignore() {}
+
+interface MenuState {
+  position: number;
+  x: number;
+  y: number;
+}
+
+interface TrackGridProps {
+  view: View;
+  /** Number of tracks when it is known, loaded or not. */
+  total: number | null;
+  onPlay: (position: number) => void;
+}
+
+/** The rows of the open view, which has at least one track. */
+export function TrackGrid({ view, total, onPlay }: TrackGridProps) {
+  const { t } = useT();
+  const layout = useLayout();
+  const tracks = useTrackList((store) => store.items);
+  const complete = useTrackList((store) => store.complete);
+  const loading = useTrackList((store) => store.loading);
+  const error = useTrackList((store) => store.error);
+  const loadMore = useTrackList((store) => store.loadMore);
+  const currentId = usePlayerStore((store) => store.state?.current?.trackId ?? null);
+  const playing = usePlayerStore((store) => store.state?.status === "playing");
+  const [rem] = useState(() => remToPx(1));
+  const [menu, setMenu] = useState<MenuState | null>(null);
+  const [details, setDetails] = useState<TrackSummary | null>(null);
+  const showNumber = layout === "wide";
+
+  const rows = useMemo(() => listRows(view, tracks, complete), [view, tracks, complete]);
+  const discRows = useMemo(() => rows.filter((row) => row.kind === "disc").length, [rows]);
+  // The virtualizer measures every row again when these change, so they follow the rows only.
+  const estimateSize = useCallback(
+    (index: number) => (rows[index]?.kind === "disc" ? DISC_REM : ROW_REM) * rem,
+    [rows, rem],
+  );
+  const getItemKey = useCallback(
+    (index: number) => {
+      const row = rows[index];
+      return row ? rowKey(row) : index;
+    },
+    [rows],
+  );
+  const { scrollRef, virtualizer, active, setActive, onKeyDown } = useVirtualRows({
+    count: rows.length,
+    estimateSize,
+    getItemKey,
+    focusable: (index) => rows[index]?.kind === "track",
+    overscan: 10,
+  });
+
+  const end = virtualizer.range?.endIndex ?? 0;
+  const loaded = tracks.length;
+  useEffect(() => {
+    if (!complete && !loading && error === null && end >= loaded - PREFETCH_ROWS) {
+      void loadMore();
+    }
+  }, [end, loaded, complete, loading, error, loadMore]);
+
+  const toggle = useCallback(() => player.toggle().catch(ignore), []);
+  const openMenu = useCallback(
+    (position: number, rowIndex: number, x: number, y: number) => {
+      setActive(rowIndex);
+      setMenu({ position, x, y });
+    },
+    [setActive],
+  );
+  const closeMenu = useCallback(
+    (restoreFocus: boolean) => {
+      setMenu(null);
+      if (restoreFocus) {
+        scrollRef.current?.querySelector<HTMLElement>(`[data-index="${active}"]`)?.focus({ preventScroll: true });
+      }
+    },
+    [active, scrollRef],
+  );
+  const menuTrack = menu ? tracks[menu.position] : undefined;
+
+  return (
+    <>
+      <div
+        className={showNumber ? "tracks tracks--numbered" : "tracks"}
+        role="grid"
+        aria-labelledby="view-title"
+        aria-describedby="tracks-hint"
+        aria-rowcount={total === null ? -1 : total + discRows + 1}
+        aria-colcount={showNumber ? 3 : 2}
+        aria-busy={loading}
+      >
+        <div role="rowgroup" className="tracks__head">
+          <div role="row" aria-rowindex={1} className="tracks__row tracks__row--head">
+            {showNumber && (
+              <span role="columnheader" className="tracks__number">
+                <span aria-hidden="true">#</span>
+                <span className="visually-hidden">{t("library.column.number")}</span>
+              </span>
+            )}
+            <span role="columnheader" className="tracks__main">
+              {t("library.column.title")}
+            </span>
+            <span role="columnheader" className="tracks__end" title={t("library.column.duration")}>
+              <Icon name="clock" />
+              <span className="visually-hidden">{t("library.column.duration")}</span>
+            </span>
+          </div>
+        </div>
+        <div ref={scrollRef} className="tracks__scroller" onKeyDown={onKeyDown}>
+          <div role="rowgroup" className="virtual" style={{ height: virtualizer.getTotalSize() }}>
+            {virtualizer.getVirtualItems().map((item) => {
+              const row = rows[item.index];
+              if (!row) return null;
+              if (row.kind === "track") {
+                const { track, position } = row;
+                const number =
+                  view.kind === "album" ? (track.trackNumber === null ? "" : String(track.trackNumber)) : String(position + 1);
+                return (
+                  <TrackRow
+                    key={item.key}
+                    track={track}
+                    rowIndex={item.index}
+                    position={position}
+                    number={showNumber ? number : null}
+                    current={track.id === currentId}
+                    playing={playing}
+                    tabStop={item.index === active}
+                    start={item.start}
+                    size={item.size}
+                    onPlay={onPlay}
+                    onToggle={toggle}
+                    onMenu={openMenu}
+                    onFocusRow={setActive}
+                  />
+                );
+              }
+              const style = { transform: `translateY(${item.start}px)`, height: item.size };
+              if (row.kind === "disc") {
+                return (
+                  <div key={item.key} role="row" aria-rowindex={item.index + 2} className="tracks__disc" style={style}>
+                    <span role="rowheader" aria-colspan={showNumber ? 3 : 2}>
+                      <Icon name="disc" />
+                      {t("library.disc", { number: row.disc })}
+                    </span>
+                  </div>
+                );
+              }
+              return (
+                <div key={item.key} className="tracks__pending" style={style} aria-hidden="true">
+                  <Cover seed="pending" size="row" />
+                  <span className="tracks__skeleton" />
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+      <p id="tracks-hint" className="visually-hidden">
+        {t("library.hint")}
+      </p>
+      {menu && menuTrack && (
+        <TrackMenu
+          view={view}
+          track={menuTrack}
+          x={menu.x}
+          y={menu.y}
+          onPlay={() => onPlay(menu.position)}
+          onDetails={setDetails}
+          onClose={closeMenu}
+        />
+      )}
+      <TrackDetails track={details} onClose={() => setDetails(null)} />
+    </>
+  );
+}
