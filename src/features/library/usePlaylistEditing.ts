@@ -4,7 +4,8 @@ import { useT } from "../../i18n";
 import { type ListedTrack, useTrackList } from "../../state/browse";
 import { useNoticeStore } from "../../state/notices";
 import { moveInPlaylist, removeFromPlaylist } from "../../state/playlists";
-import { type Place, stepPlace } from "../../state/reorder";
+import { type Place, placeAt, stepPlace } from "../../state/reorder";
+import { selectedRows, useSelectionStore } from "../../state/selection";
 import { hasCommand, targetRows } from "./rowSelection";
 
 const indexOf = (id: string) => useTrackList.getState().items.findIndex((row) => row.id === id);
@@ -38,8 +39,10 @@ export function usePlaylistEditing(playlist: string, focusRow: (index: number) =
       if (!first) return;
       void moveInPlaylist(playlist, rows, place);
       const { items, complete } = useTrackList.getState();
-      focusRow(indexOf(focused.id));
-      const position = num(indexOf(first.id) + 1);
+      const start = indexOf(first.id);
+      const kept = indexOf(focused.id);
+      focusRow(kept < 0 ? start : kept);
+      const position = num(start + 1);
       announce(
         complete
           ? tn("playlist.moved", rows.length, { position, total: num(items.length) })
@@ -59,6 +62,14 @@ export function usePlaylistEditing(playlist: string, focusRow: (index: number) =
     else announce(complete ? t("playlist.atEnd") : t("library.loadingMore"));
   };
 
+  /** Drops the selected rows at a slot of the list; `grabbed` is the one under the pointer. */
+  const drop = (slot: number, grabbed: ListedTrack) => {
+    const { items, complete } = useTrackList.getState();
+    const { ids } = useSelectionStore.getState();
+    const place = placeAt(items, ids, slot, complete);
+    if (place) move(selectedRows(), place, grabbed);
+  };
+
   /** Alt with the arrow keys moves, Delete removes. Returns whether one of them was pressed. */
   const onKey = (focused: ListedTrack, event: KeyboardEvent): boolean => {
     if (hasCommand(event) || event.shiftKey) return false;
@@ -74,5 +85,5 @@ export function usePlaylistEditing(playlist: string, focusRow: (index: number) =
     return true;
   };
 
-  return { remove, move, onKey };
+  return { remove, drop, onKey };
 }

@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { type KeyboardEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLayout } from "../../app/layout";
 import { useT } from "../../i18n";
 import type { TrackSummary } from "../../ipc/library";
 import { player } from "../../ipc/player";
-import { useTrackList, type View } from "../../state/browse";
+import { type ListedTrack, useTrackList, type View } from "../../state/browse";
 import { usePlayerStore } from "../../state/player";
 import { playView } from "../../state/playing";
 import { selectOnly, useSelectionStore } from "../../state/selection";
 import { Cover } from "../../ui/Cover";
 import { Icon } from "../../ui/Icon";
 import { remToPx, useVirtualRows } from "../../ui/useVirtualRows";
+import { DragChip, DropLine } from "./DragLayer";
 import { listRows, rowKey } from "./listRows";
 import { selectByKey, selectByMove } from "./rowSelection";
 import { SelectionCount } from "./SelectionCount";
@@ -18,6 +19,7 @@ import { TrackDetails } from "./TrackDetails";
 import { TrackMenu } from "./TrackMenu";
 import { TrackRow } from "./TrackRow";
 import { usePlaylistEditing } from "./usePlaylistEditing";
+import { useRowDrag } from "./useRowDrag";
 
 const ROW_REM = 3.5;
 const DISC_REM = 2.5;
@@ -91,6 +93,21 @@ export function TrackGrid({ view, total }: TrackGridProps) {
     virtualRows.onKeyDown(event);
   };
 
+  const grabbed = useRef<ListedTrack | null>(null);
+  const { dragging, slot, chipRef, onPointerDown } = useRowDrag({
+    scrollRef,
+    rowHeight: ROW_REM * rem,
+    count: tracks.length,
+    onStart: (index) => {
+      const entry = entryAt(index);
+      grabbed.current = entry ?? null;
+      if (entry && !useSelectionStore.getState().ids.has(entry.id)) selectOnly(entry.id);
+    },
+    onDrop: (place) => {
+      if (grabbed.current) editing.drop(place, grabbed.current);
+    },
+  });
+
   const end = virtualizer.range?.endIndex ?? 0;
   const loaded = tracks.length;
   useEffect(() => {
@@ -125,10 +142,13 @@ export function TrackGrid({ view, total }: TrackGridProps) {
     [active, scrollRef],
   );
 
+  let className = "tracks";
+  if (showNumber) className += " tracks--numbered";
+  if (dragging) className += " tracks--dragging";
   return (
     <>
       <div
-        className={showNumber ? "tracks tracks--numbered" : "tracks"}
+        className={className}
         role="grid"
         aria-multiselectable="true"
         aria-labelledby="view-title"
@@ -155,7 +175,12 @@ export function TrackGrid({ view, total }: TrackGridProps) {
             </span>
           </div>
         </div>
-        <div ref={scrollRef} className="tracks__scroller" onKeyDown={onKeyDown}>
+        <div
+          ref={scrollRef}
+          className="tracks__scroller"
+          onKeyDown={onKeyDown}
+          onPointerDown={playlist === null ? undefined : onPointerDown}
+        >
           <div role="rowgroup" className="virtual" style={{ height: virtualizer.getTotalSize() }}>
             {virtualizer.getVirtualItems().map((item) => {
               const row = rows[item.index];
@@ -202,12 +227,14 @@ export function TrackGrid({ view, total }: TrackGridProps) {
                 </div>
               );
             })}
+            {slot !== null && <DropLine slot={slot} rowHeight={ROW_REM * rem} />}
           </div>
         </div>
       </div>
       <p id="tracks-hint" className="visually-hidden">
         {t("library.hint")} {playlist !== null && t("library.playlistHint")}
       </p>
+      {dragging && <DragChip ref={chipRef} />}
       {menu && (
         <TrackMenu
           view={view}

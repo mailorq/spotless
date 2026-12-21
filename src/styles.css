@@ -928,7 +928,8 @@ input[type="radio"] {
     outline-offset: -1px;
   }
 
-  .tracks__row--selected::before {
+  .tracks__row--selected::before,
+  .tracks__drop {
     background: Highlight;
   }
 }
@@ -974,6 +975,52 @@ input[type="radio"] {
 .tracks__selected {
   margin-left: auto;
   color: var(--color-text);
+}
+
+.tracks--dragging .tracks__scroller {
+  cursor: grabbing;
+}
+
+.tracks--dragging .tracks__row--selected {
+  opacity: 0.5;
+}
+
+.tracks__drop {
+  z-index: 1;
+  height: 2px;
+  margin-top: -1px;
+  border-radius: var(--radius-full);
+  background: var(--color-accent);
+  pointer-events: none;
+}
+
+.tracks__drop::before {
+  content: "";
+  position: absolute;
+  top: -3px;
+  left: -4px;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-full);
+  background: inherit;
+}
+
+.drag-chip {
+  position: fixed;
+  top: 0.75rem;
+  left: 0.75rem;
+  z-index: var(--z-menu);
+  max-width: 16rem;
+  padding: var(--space-1) var(--space-3);
+  overflow: hidden;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-full);
+  background: var(--color-overlay);
+  font-size: var(--text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  box-shadow: var(--shadow-overlay);
+  pointer-events: none;
 }
 
 .tracks__cover {
