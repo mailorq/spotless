@@ -2,13 +2,17 @@
 use std::collections::HashSet;
 
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
-use spotless_core::{Playlist, PlaylistId, PlaylistItem, PlaylistItemId, TrackId};
+use spotless_core::{
+    AddedTracks, Duplicates, Playlist, PlaylistId, PlaylistItem, PlaylistItemId, PlaylistTrack,
+    TrackId,
+};
 
 use crate::db;
 use crate::error::{Result, StorageError};
-use crate::store::{parse_column, sql_index};
+use crate::store::{self, parse_column, sql_index};
 
-pub(crate) const MAX_PLAYLIST_ITEMS: usize = 100_000;
+/// The most entries one playlist holds.
+pub const MAX_PLAYLIST_ITEMS: usize = 100_000;
 
 const PLAYLIST_SELECT: &str = "SELECT p.id, p.name, p.created_at_ms, p.updated_at_ms, \
      (SELECT count(*) FROM playlist_items i WHERE i.playlist_id = p.id) FROM playlists p";
@@ -23,31 +27,31 @@ fn playlist_from_row(row: &Row<'_>) -> rusqlite::Result<Playlist> {
     })
 }
 
-pub(crate) fn create(transaction: &Transaction<'_>, name: &str) -> Result<Playlist> {
+pub(crate) fn create(
+    transaction: &Transaction<'_>,
+    name: &str,
+    tracks: &[TrackId],
+) -> Result<Playlist> {
     let id = PlaylistId::generate();
-    let now = db::now_ms();
     transaction.execute(
         "INSERT INTO playlists (id, name, created_at_ms, updated_at_ms) VALUES (?1, ?2, ?3, ?3)",
-        params![id.to_string(), name, now],
+        params![id.to_string(), name, db::now_ms()],
     )?;
-    Ok(Playlist {
-        id,
-        name: name.to_owned(),
-        created_at_ms: now,
-        updated_at_ms: now,
-        item_count: 0,
-    })
+    append(transaction, &id.to_string(), 0, tracks)?;
+    get(transaction, id)?.ok_or(StorageError::NotFound("playlist"))
 }
 
-pub(crate) fn rename(transaction: &Transaction<'_>, id: PlaylistId, name: &str) -> Result<()> {
-    let changed = transaction.execute(
+/// Returns the playlist under its new name.
+pub(crate) fn rename(
+    transaction: &Transaction<'_>,
+    id: PlaylistId,
+    name: &str,
+) -> Result<Playlist> {
+    transaction.execute(
         "UPDATE playlists SET name = ?2, updated_at_ms = ?3 WHERE id = ?1",
         params![id.to_string(), name, db::now_ms()],
     )?;
-    if changed == 0 {
-        return Err(StorageError::NotFound("playlist"));
-    }
-    Ok(())
+    get(transaction, id)?.ok_or(StorageError::NotFound("playlist"))
 }
 
 pub(crate) fn delete(transaction: &Transaction<'_>, id: PlaylistId) -> Result<()> {
@@ -68,11 +72,13 @@ pub(crate) fn get(connection: &Connection, id: PlaylistId) -> Result<Option<Play
         .optional()?)
 }
 
-pub(crate) fn list(connection: &Connection) -> Result<Vec<Playlist>> {
-    let mut statement =
-        connection.prepare_cached(&format!("{PLAYLIST_SELECT} ORDER BY p.created_at_ms, p.id"))?;
+/// Playlists in the order they were created.
+pub(crate) fn list(connection: &Connection, limit: u32, offset: u32) -> Result<Vec<Playlist>> {
+    let mut statement = connection.prepare_cached(&format!(
+        "{PLAYLIST_SELECT} ORDER BY p.created_at_ms, p.id LIMIT ?1 OFFSET ?2"
+    ))?;
     let playlists = statement
-        .query_map([], playlist_from_row)?
+        .query_map([limit, offset], playlist_from_row)?
         .collect::<rusqlite::Result<_>>()?;
     Ok(playlists)
 }
@@ -106,52 +112,101 @@ pub(crate) fn items(connection: &Connection, id: PlaylistId) -> Result<Vec<Playl
     Ok(items)
 }
 
+/// A page of the playlist with the tracks of its items.
+pub(crate) fn tracks(
+    connection: &Connection,
+    id: PlaylistId,
+    limit: u32,
+    offset: u32,
+) -> Result<Vec<PlaylistTrack>> {
+    let key = id.to_string();
+    ensure_playlist(connection, &key)?;
+    let mut statement = connection.prepare_cached(
+        "SELECT id, track_id FROM playlist_items WHERE playlist_id = ?1 \
+         ORDER BY position, id LIMIT ?2 OFFSET ?3",
+    )?;
+    let page: Vec<(PlaylistItemId, TrackId)> = statement
+        .query_map(params![key, limit, offset], |row| {
+            Ok((PlaylistItemId(row.get(0)?), parse_column(row, 1)?))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    page.into_iter()
+        .map(|(item, track)| {
+            let track = store::get_track(connection, track)?
+                .ok_or(StorageError::CorruptValue("playlist_items.track_id"))?;
+            Ok(PlaylistTrack { item, track })
+        })
+        .collect()
+}
+
+/// The track of every item, in playlist order.
+pub(crate) fn track_ids(connection: &Connection, id: PlaylistId) -> Result<Vec<TrackId>> {
+    let key = id.to_string();
+    ensure_playlist(connection, &key)?;
+    let mut statement = connection.prepare_cached(
+        "SELECT track_id FROM playlist_items WHERE playlist_id = ?1 ORDER BY position, id",
+    )?;
+    let ids = statement
+        .query_map([key], |row| parse_column(row, 0))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(ids)
+}
+
+/// Appends the tracks. The check for duplicates and the insert are one transaction, so the
+/// answer of `Duplicates::Refuse` and what `Duplicates::Skip` leaves out are never outdated.
 pub(crate) fn add(
     transaction: &Transaction<'_>,
     playlist: PlaylistId,
     tracks: &[TrackId],
-    at: Option<usize>,
-) -> Result<Vec<PlaylistItemId>> {
+    on_duplicates: Duplicates,
+) -> Result<AddedTracks> {
+    let present = track_ids(transaction, playlist)?;
+    let len = present.len();
+    let mut held: HashSet<TrackId> = present.into_iter().collect();
+    let duplicates = tracks.iter().filter(|track| held.contains(track)).count();
+    let wanted: Vec<TrackId> = match on_duplicates {
+        Duplicates::Refuse if duplicates > 0 => Vec::new(),
+        Duplicates::Refuse | Duplicates::Add => tracks.to_vec(),
+        Duplicates::Skip => tracks
+            .iter()
+            .copied()
+            .filter(|track| held.insert(*track))
+            .collect(),
+    };
     let key = playlist.to_string();
-    ensure_playlist(transaction, &key)?;
-    let mut order = ordered_item_ids(transaction, &key)?;
-    let position = at.unwrap_or(order.len());
-    if tracks.is_empty() && position <= order.len() {
-        return Ok(Vec::new());
+    let items = append(transaction, &key, len, &wanted)?;
+    if !items.is_empty() {
+        touch_playlist(transaction, &key, db::now_ms())?;
     }
-    if position > order.len() {
-        return Err(StorageError::PositionOutOfRange {
-            position,
-            len: order.len(),
-        });
-    }
-    if order.len().saturating_add(tracks.len()) > MAX_PLAYLIST_ITEMS {
+    Ok(AddedTracks { items, duplicates })
+}
+
+/// Adds the tracks after the `len` items the playlist has.
+fn append(
+    transaction: &Transaction<'_>,
+    playlist: &str,
+    len: usize,
+    tracks: &[TrackId],
+) -> Result<Vec<PlaylistItemId>> {
+    if len.saturating_add(tracks.len()) > MAX_PLAYLIST_ITEMS {
         return Err(StorageError::PlaylistTooLarge(MAX_PLAYLIST_ITEMS));
     }
-
     let now = db::now_ms();
-    let mut added = Vec::with_capacity(tracks.len());
     let mut track_exists = transaction.prepare_cached("SELECT 1 FROM tracks WHERE id = ?1")?;
     let mut insert = transaction.prepare_cached(
         "INSERT INTO playlist_items (playlist_id, track_id, position, added_at_ms) \
          VALUES (?1, ?2, ?3, ?4)",
     )?;
+    let mut added = Vec::with_capacity(tracks.len());
     for (offset, track) in tracks.iter().enumerate() {
-        if !track_exists.exists([track.to_string()])? {
+        let track = track.to_string();
+        if !track_exists.exists([&track])? {
             return Err(StorageError::NotFound("track"));
         }
-        insert.execute(params![
-            key,
-            track.to_string(),
-            sql_index(order.len() + offset)?,
-            now
-        ])?;
-        added.push(transaction.last_insert_rowid());
+        insert.execute(params![playlist, track, sql_index(len + offset)?, now])?;
+        added.push(PlaylistItemId(transaction.last_insert_rowid()));
     }
-    order.splice(position..position, added.iter().copied());
-    write_positions(transaction, &order)?;
-    touch_playlist(transaction, &key, now)?;
-    Ok(added.into_iter().map(PlaylistItemId).collect())
+    Ok(added)
 }
 
 pub(crate) fn remove(
@@ -182,31 +237,38 @@ pub(crate) fn remove(
     touch_playlist(transaction, &key, db::now_ms())
 }
 
-pub(crate) fn move_item(
+/// Puts the items, in the order they have in the playlist, right before the item `before`, or
+/// at the end. When `before` is one of the moved items, they gather at its place.
+pub(crate) fn move_items(
     transaction: &Transaction<'_>,
     playlist: PlaylistId,
-    item: PlaylistItemId,
-    to: usize,
+    items: &[PlaylistItemId],
+    before: Option<PlaylistItemId>,
 ) -> Result<()> {
     let key = playlist.to_string();
     ensure_playlist(transaction, &key)?;
-    let mut order = ordered_item_ids(transaction, &key)?;
-    let from = order
-        .iter()
-        .position(|candidate| *candidate == item.0)
-        .ok_or(StorageError::NotFound("playlist item"))?;
-    if to >= order.len() {
-        return Err(StorageError::PositionOutOfRange {
-            position: to,
-            len: order.len(),
-        });
+    let order = ordered_item_ids(transaction, &key)?;
+    let requested: HashSet<i64> = items.iter().map(|item| item.0).collect();
+    let target = match before {
+        Some(before) => order
+            .iter()
+            .position(|item| *item == before.0)
+            .ok_or(StorageError::NotFound("playlist item"))?,
+        None => order.len(),
+    };
+    let moves = |item: &i64| requested.contains(item);
+    let moved: Vec<i64> = order.iter().copied().filter(moves).collect();
+    if moved.len() != requested.len() {
+        return Err(StorageError::NotFound("playlist item"));
     }
-    if from == to {
+    let (ahead, behind) = order.split_at(target);
+    let stay =
+        |part: &[i64]| -> Vec<i64> { part.iter().copied().filter(|item| !moves(item)).collect() };
+    let reordered = [stay(ahead), moved, stay(behind)].concat();
+    if reordered == order {
         return Ok(());
     }
-    let moved = order.remove(from);
-    order.insert(to, moved);
-    write_positions(transaction, &order)?;
+    write_positions(transaction, &reordered)?;
     touch_playlist(transaction, &key, db::now_ms())
 }
 

@@ -6,7 +6,9 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Condvar, Mutex, PoisonError};
 
 use rusqlite::types::Type;
-use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
+use rusqlite::{
+    Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params, params_from_iter,
+};
 use spotless_core::{
     AlbumId, AlbumRef, AlbumSummary, AlbumUpdate, ArtistId, ArtistSummary, AudioContainer,
     AudioProperties, ContentHash, DomainError, NewAlbum, NewTrack, TagUpdate, Track, TrackId,
@@ -301,6 +303,12 @@ const TRACK_SELECT: &str = "SELECT t.id, t.title, t.track_number, t.disc_number,
      FROM tracks t \
      LEFT JOIN albums al ON al.id = t.album_id \
      LEFT JOIN artists aa ON aa.id = al.album_artist_id";
+const IN_ADDED_ORDER: &str = "t.added_at_ms, t.id";
+const OF_ALBUM: &str = "t.album_id = ?1";
+/// Tracks without a number come last.
+const IN_ALBUM_ORDER: &str =
+    "ifnull(t.disc_number, 1), t.track_number IS NULL, t.track_number, t.added_at_ms, t.id";
+const OF_ARTIST: &str = "t.id IN (SELECT track_id FROM track_artists WHERE artist_id = ?1)";
 
 fn track_from_row(row: &Row<'_>) -> rusqlite::Result<Track> {
     let album = match row.get::<_, Option<String>>(14)? {
@@ -461,28 +469,30 @@ fn find_or_create_album(transaction: &Transaction<'_>, album: &NewAlbum) -> Resu
 
 pub(crate) fn get_track(connection: &Connection, id: TrackId) -> Result<Option<Track>> {
     let track = connection
-        .query_row(
-            &format!("{TRACK_SELECT} WHERE t.id = ?1"),
-            [id.to_string()],
-            track_from_row,
-        )
+        .prepare_cached(&format!("{TRACK_SELECT} WHERE t.id = ?1"))?
+        .query_row([id.to_string()], track_from_row)
         .optional()?;
     let Some(mut track) = track else {
         return Ok(None);
     };
+    track.artists = artists_of(connection, id)?;
+    Ok(Some(track))
+}
+
+fn artists_of(connection: &Connection, track: TrackId) -> Result<Vec<String>> {
     let mut statement = connection.prepare_cached(
         "SELECT ar.name FROM track_artists ta JOIN artists ar ON ar.id = ta.artist_id \
          WHERE ta.track_id = ?1 ORDER BY ta.position",
     )?;
-    track.artists = statement
-        .query_map([id.to_string()], |row| row.get(0))?
+    let artists = statement
+        .query_map([track.to_string()], |row| row.get(0))?
         .collect::<rusqlite::Result<_>>()?;
-    Ok(Some(track))
+    Ok(artists)
 }
 
 pub(crate) fn list_tracks(connection: &Connection, limit: u32, offset: u32) -> Result<Vec<Track>> {
     let mut statement = connection.prepare_cached(&format!(
-        "{TRACK_SELECT} ORDER BY t.added_at_ms, t.id LIMIT ?1 OFFSET ?2"
+        "{TRACK_SELECT} ORDER BY {IN_ADDED_ORDER} LIMIT ?1 OFFSET ?2"
     ))?;
     let mut tracks: Vec<Track> = statement
         .query_map(params![limit, offset], track_from_row)?
@@ -520,19 +530,53 @@ fn filtered_tracks(
     let mut tracks: Vec<Track> = statement
         .query_map(params![value, limit, offset], track_from_row)?
         .collect::<rusqlite::Result<_>>()?;
-    let mut statement = connection.prepare_cached(
-        "SELECT ar.name FROM track_artists ta JOIN artists ar ON ar.id = ta.artist_id \
-         WHERE ta.track_id = ?1 ORDER BY ta.position",
-    )?;
     for track in &mut tracks {
-        track.artists = statement
-            .query_map([track.id.to_string()], |row| row.get(0))?
-            .collect::<rusqlite::Result<_>>()?;
+        track.artists = artists_of(connection, track.id)?;
     }
     Ok(tracks)
 }
 
-/// The tracks of an album in disc and track order; tracks without a number come last.
+/// The ids of a whole list other than a playlist, in the order its pages come in.
+fn track_ids(
+    connection: &Connection,
+    filter: Option<(&str, String)>,
+    order: &str,
+) -> Result<Vec<TrackId>> {
+    let (condition, value) = filter.unzip();
+    let sql = match condition {
+        Some(condition) => {
+            format!("SELECT t.id FROM tracks t WHERE {condition} ORDER BY {order}")
+        }
+        None => format!("SELECT t.id FROM tracks t ORDER BY {order}"),
+    };
+    let mut statement = connection.prepare_cached(&sql)?;
+    let ids = statement
+        .query_map(params_from_iter(value), |row| parse_column(row, 0))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(ids)
+}
+
+pub(crate) fn all_track_ids(connection: &Connection) -> Result<Vec<TrackId>> {
+    track_ids(connection, None, IN_ADDED_ORDER)
+}
+
+pub(crate) fn album_track_ids(connection: &Connection, album: AlbumId) -> Result<Vec<TrackId>> {
+    track_ids(
+        connection,
+        Some((OF_ALBUM, album.to_string())),
+        IN_ALBUM_ORDER,
+    )
+}
+
+pub(crate) fn artist_track_ids(connection: &Connection, artist: ArtistId) -> Result<Vec<TrackId>> {
+    track_ids(
+        connection,
+        Some((OF_ARTIST, artist.to_string())),
+        IN_ADDED_ORDER,
+    )
+}
+
+/// The tracks of an album in disc and track order.
 pub(crate) fn album_tracks(
     connection: &Connection,
     album: AlbumId,
@@ -541,9 +585,9 @@ pub(crate) fn album_tracks(
 ) -> Result<Vec<Track>> {
     filtered_tracks(
         connection,
-        "t.album_id = ?1",
+        OF_ALBUM,
         &album.to_string(),
-        "ifnull(t.disc_number, 1), t.track_number IS NULL, t.track_number, t.added_at_ms, t.id",
+        IN_ALBUM_ORDER,
         limit,
         offset,
     )
@@ -558,9 +602,9 @@ pub(crate) fn artist_tracks(
 ) -> Result<Vec<Track>> {
     filtered_tracks(
         connection,
-        "t.id IN (SELECT track_id FROM track_artists WHERE artist_id = ?1)",
+        OF_ARTIST,
         &artist.to_string(),
-        "t.added_at_ms, t.id",
+        IN_ADDED_ORDER,
         limit,
         offset,
     )

@@ -23,8 +23,9 @@ pub use job::{
 };
 pub use media::{AudioContainer, AudioProperties};
 pub use model::{
-    AlbumRef, AlbumSummary, AlbumUpdate, ArtistSummary, MAX_TRACK_ARTISTS, NewAlbum, NewTrack,
-    Playlist, PlaylistItem, TagUpdate, TextKind, Track, normalize_playlist_name, storable_text,
+    AddedTracks, AlbumRef, AlbumSummary, AlbumUpdate, ArtistSummary, Duplicates, MAX_TRACK_ARTISTS,
+    NewAlbum, NewTrack, Playlist, PlaylistItem, PlaylistTrack, TagUpdate, TextKind, Track,
+    TrackList, normalize_playlist_name, storable_text,
 };
 pub use player::{PlaybackStatus, RepeatMode, Volume};
 pub use source::{SourceError, SourceItem, TrackSource};

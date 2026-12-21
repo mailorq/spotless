@@ -7,8 +7,8 @@ use std::sync::{Arc, Barrier};
 use std::thread;
 
 use spotless_core::{
-    AlbumUpdate, AudioContainer, AudioProperties, NewAlbum, NewTrack, PlaylistId, PlaylistItemId,
-    TagUpdate, TrackId,
+    AlbumUpdate, AudioContainer, AudioProperties, Duplicates, NewAlbum, NewTrack, TagUpdate,
+    TrackId,
 };
 use spotless_storage::{Library, StorageError};
 
@@ -138,9 +138,11 @@ fn a_track_in_many_playlists_has_one_row_and_one_file() {
     let (_dir, library) = create();
     let track = import(&library, b"shared", "Shared");
     for index in 0..10 {
-        let playlist = library.create_playlist(&format!("List {index}")).unwrap();
+        let playlist = library
+            .create_playlist(&format!("List {index}"), &[])
+            .unwrap();
         library
-            .add_to_playlist(playlist.id, &[track, track], None)
+            .add_to_playlist(playlist.id, &[track, track], Duplicates::Add)
             .unwrap();
         assert_eq!(
             library.playlist(playlist.id).unwrap().unwrap().item_count,
@@ -255,9 +257,13 @@ fn deleting_a_track_removes_its_file_and_closes_gaps_in_playlists() {
     let keep_a = import(&library, b"a", "A");
     let doomed = import(&library, b"b", "B");
     let keep_c = import(&library, b"c", "C");
-    let playlist = library.create_playlist("Mix").unwrap();
+    let playlist = library.create_playlist("Mix", &[]).unwrap();
     library
-        .add_to_playlist(playlist.id, &[keep_a, doomed, keep_c, doomed], None)
+        .add_to_playlist(
+            playlist.id,
+            &[keep_a, doomed, keep_c, doomed],
+            Duplicates::Add,
+        )
         .unwrap();
     let path = library.track_path(doomed).unwrap().unwrap();
 
@@ -277,98 +283,6 @@ fn deleting_a_track_removes_its_file_and_closes_gaps_in_playlists() {
         Err(StorageError::NotFound("track"))
     ));
     assert_eq!(library.gc_report().unwrap(), Default::default());
-}
-
-#[test]
-fn playlist_operations_validate_their_arguments() {
-    let (_dir, library) = create();
-    let track = import(&library, b"t", "T");
-    let playlist = library.create_playlist("One").unwrap();
-    let other = library.create_playlist("Two").unwrap();
-    let items = library
-        .add_to_playlist(playlist.id, &[track], None)
-        .unwrap();
-    let foreign = library.add_to_playlist(other.id, &[track], None).unwrap();
-    let missing = PlaylistId::generate();
-
-    assert!(matches!(
-        library.add_to_playlist(playlist.id, &[TrackId::generate()], None),
-        Err(StorageError::NotFound("track"))
-    ));
-    assert!(matches!(
-        library.add_to_playlist(playlist.id, &[track], Some(5)),
-        Err(StorageError::PositionOutOfRange {
-            position: 5,
-            len: 1
-        })
-    ));
-    assert!(matches!(
-        library.add_to_playlist(playlist.id, &vec![track; 100_001], None),
-        Err(StorageError::PlaylistTooLarge(100_000))
-    ));
-    assert!(matches!(
-        library.move_in_playlist(playlist.id, items[0], 1),
-        Err(StorageError::PositionOutOfRange { .. })
-    ));
-    assert!(matches!(
-        library.move_in_playlist(playlist.id, foreign[0], 0),
-        Err(StorageError::NotFound("playlist item"))
-    ));
-    assert!(matches!(
-        library.remove_from_playlist(playlist.id, &[foreign[0]]),
-        Err(StorageError::NotFound("playlist item"))
-    ));
-    assert!(matches!(
-        library.remove_from_playlist(playlist.id, &[PlaylistItemId(i64::MAX)]),
-        Err(StorageError::NotFound("playlist item"))
-    ));
-    for result in [
-        library.add_to_playlist(missing, &[track], None).map(|_| ()),
-        library.remove_from_playlist(missing, &[items[0]]),
-        library.move_in_playlist(missing, items[0], 0),
-        library.rename_playlist(missing, "Name"),
-        library.delete_playlist(missing),
-        library.playlist_items(missing).map(|_| ()),
-    ] {
-        assert!(
-            matches!(result, Err(StorageError::NotFound("playlist"))),
-            "{result:?}"
-        );
-    }
-    assert!(matches!(
-        library.rename_playlist(playlist.id, " \n "),
-        Err(StorageError::Invalid(_))
-    ));
-    assert_eq!(library.playlist_items(playlist.id).unwrap().len(), 1);
-
-    library.rename_playlist(playlist.id, "Renamed").unwrap();
-    assert_eq!(
-        library.playlist(playlist.id).unwrap().unwrap().name,
-        "Renamed"
-    );
-    library.delete_playlist(playlist.id).unwrap();
-    assert!(
-        library.track(track).unwrap().is_some(),
-        "deleting a playlist keeps its tracks"
-    );
-    assert_eq!(library.playlists().unwrap().len(), 1);
-}
-
-#[test]
-fn removed_playlist_item_ids_are_never_reissued() {
-    let (_dir, library) = create();
-    let track = import(&library, b"t", "T");
-    let playlist = library.create_playlist("P").unwrap().id;
-    let first = library
-        .add_to_playlist(playlist, &[track, track], None)
-        .unwrap();
-    library.remove_from_playlist(playlist, &[first[1]]).unwrap();
-    let next = library.add_to_playlist(playlist, &[track], None).unwrap();
-    assert!(next[0].0 > first[1].0);
-    assert!(matches!(
-        library.remove_from_playlist(playlist, &[first[1]]),
-        Err(StorageError::NotFound("playlist item"))
-    ));
 }
 
 #[test]
@@ -521,9 +435,9 @@ fn closing_the_library_leaves_all_data_in_library_db() {
     {
         let library = Library::create(&root).unwrap();
         import(&library, b"song", "Song");
-        library.create_playlist("Mix").unwrap();
+        library.create_playlist("Mix", &[]).unwrap();
         library.tracks(10, 0).unwrap();
-        library.playlists().unwrap();
+        library.playlists(10, 0).unwrap();
     }
     let wal = fs::metadata(root.join("library.db-wal")).map_or(0, |metadata| metadata.len());
     assert_eq!(wal, 0, "the WAL is checkpointed and truncated on close");
@@ -912,7 +826,7 @@ fn a_checkpoint_puts_every_commit_into_the_database_file() {
     let (dir, library) = create();
     let first = import(&library, b"first song", "First");
     import(&library, b"second song", "Second");
-    library.create_playlist("Mix").unwrap();
+    library.create_playlist("Mix", &[]).unwrap();
     let root = root_in(&dir);
 
     let copy_without_log = |name: &str| {

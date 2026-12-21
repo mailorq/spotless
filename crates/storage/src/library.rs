@@ -7,9 +7,10 @@ use std::sync::{PoisonError, RwLock};
 use std::time::Duration;
 
 use spotless_core::{
-    AlbumId, AlbumSummary, ArtistId, ArtistSummary, AudioContainer, ContentHash, DomainError, Job,
-    JobCounts, JobId, JobOutcome, NewJob, NewTrack, Playlist, PlaylistId, PlaylistItem,
-    PlaylistItemId, TagUpdate, Track, TrackId, normalize_playlist_name,
+    AddedTracks, AlbumId, AlbumSummary, ArtistId, ArtistSummary, AudioContainer, ContentHash,
+    DomainError, Duplicates, Job, JobCounts, JobId, JobOutcome, NewJob, NewTrack, Playlist,
+    PlaylistId, PlaylistItem, PlaylistItemId, PlaylistTrack, TagUpdate, Track, TrackId, TrackList,
+    normalize_playlist_name,
 };
 
 use crate::db;
@@ -437,6 +438,16 @@ impl Library {
             .read(|connection| store::artist_tracks(connection, artist, limit, offset))
     }
 
+    /// The ids of the whole list, in the order its pages come in.
+    pub fn track_ids(&self, list: TrackList) -> Result<Vec<TrackId>> {
+        self.store.read(|connection| match list {
+            TrackList::All => store::all_track_ids(connection),
+            TrackList::Album(album) => store::album_track_ids(connection, album),
+            TrackList::Artist(artist) => store::artist_track_ids(connection, artist),
+            TrackList::Playlist(playlist) => playlists::track_ids(connection, playlist),
+        })
+    }
+
     pub fn track_path(&self, id: TrackId) -> Result<Option<PathBuf>> {
         Ok(self.track(id)?.map(|track| {
             self.pool
@@ -520,13 +531,14 @@ impl Library {
         Ok(DeleteOutcome { file_removed: true })
     }
 
-    pub fn create_playlist(&self, name: &str) -> Result<Playlist> {
+    /// Creates a playlist that holds `tracks`, or nothing at all when one of them is unknown.
+    pub fn create_playlist(&self, name: &str, tracks: &[TrackId]) -> Result<Playlist> {
         let name = normalize_playlist_name(name)?;
         self.store
-            .write(|transaction| playlists::create(transaction, &name))
+            .write(|transaction| playlists::create(transaction, &name, tracks))
     }
 
-    pub fn rename_playlist(&self, id: PlaylistId, name: &str) -> Result<()> {
+    pub fn rename_playlist(&self, id: PlaylistId, name: &str) -> Result<Playlist> {
         let name = normalize_playlist_name(name)?;
         self.store
             .write(|transaction| playlists::rename(transaction, id, &name))
@@ -542,8 +554,10 @@ impl Library {
         self.store.read(|connection| playlists::get(connection, id))
     }
 
-    pub fn playlists(&self) -> Result<Vec<Playlist>> {
-        self.store.read(playlists::list)
+    /// Playlists in the order they were created.
+    pub fn playlists(&self, limit: u32, offset: u32) -> Result<Vec<Playlist>> {
+        self.store
+            .read(|connection| playlists::list(connection, limit, offset))
     }
 
     pub fn playlist_items(&self, id: PlaylistId) -> Result<Vec<PlaylistItem>> {
@@ -551,16 +565,26 @@ impl Library {
             .read(|connection| playlists::items(connection, id))
     }
 
-    /// Inserts the tracks at `at` (appends when `None`). The same track may appear more than
-    /// once in a playlist.
+    pub fn playlist_tracks(
+        &self,
+        id: PlaylistId,
+        limit: u32,
+        offset: u32,
+    ) -> Result<Vec<PlaylistTrack>> {
+        self.store
+            .read(|connection| playlists::tracks(connection, id, limit, offset))
+    }
+
+    /// Appends the tracks. The same track may appear more than once in a playlist;
+    /// `on_duplicates` says what to do about tracks it already holds.
     pub fn add_to_playlist(
         &self,
         playlist: PlaylistId,
         tracks: &[TrackId],
-        at: Option<usize>,
-    ) -> Result<Vec<PlaylistItemId>> {
+        on_duplicates: Duplicates,
+    ) -> Result<AddedTracks> {
         self.store
-            .write(|transaction| playlists::add(transaction, playlist, tracks, at))
+            .write(|transaction| playlists::add(transaction, playlist, tracks, on_duplicates))
     }
 
     pub fn remove_from_playlist(
@@ -572,14 +596,16 @@ impl Library {
             .write(|transaction| playlists::remove(transaction, playlist, items))
     }
 
+    /// Moves the items as a block, in the order they have in the playlist, right before the
+    /// item `before`, or to the end when it is `None`.
     pub fn move_in_playlist(
         &self,
         playlist: PlaylistId,
-        item: PlaylistItemId,
-        to: usize,
+        items: &[PlaylistItemId],
+        before: Option<PlaylistItemId>,
     ) -> Result<()> {
         self.store
-            .write(|transaction| playlists::move_item(transaction, playlist, item, to))
+            .write(|transaction| playlists::move_items(transaction, playlist, items, before))
     }
 
     /// Adds a job, or returns the active job that holds its idempotency key.

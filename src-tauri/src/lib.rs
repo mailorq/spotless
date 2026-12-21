@@ -271,7 +271,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("library");
         let library = spotless_storage::Library::create(&root).unwrap();
-        library.create_playlist("Mix").unwrap();
+        library.create_playlist("Mix", &[]).unwrap();
         let wal =
             || std::fs::metadata(root.join("library.db-wal")).map_or(0, |metadata| metadata.len());
         assert!(wal() > 0, "the commit is still in the log");

@@ -192,17 +192,51 @@ pub struct PlaylistItem {
     pub added_at_ms: i64,
 }
 
+/// An entry of a playlist together with its track.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlaylistTrack {
+    pub item: PlaylistItemId,
+    pub track: Track,
+}
+
+/// What adding to a playlist does when the playlist already holds some of the tracks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Duplicates {
+    /// Adds nothing, so the caller can ask first.
+    Refuse,
+    /// Adds only tracks that are not there yet, each once.
+    Skip,
+    Add,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AddedTracks {
+    pub items: Vec<PlaylistItemId>,
+    /// How many of the given tracks the playlist held before.
+    pub duplicates: usize,
+}
+
+/// A list of tracks the library can give, each in an order of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrackList {
+    All,
+    Album(AlbumId),
+    Artist(ArtistId),
+    Playlist(PlaylistId),
+}
+
 pub fn normalize_playlist_name(name: &str) -> Result<String, DomainError> {
     clean_text(name, "playlist name", MAX_PLAYLIST_NAME_CHARS)
 }
 
-/// Free text of a track, each kind with its own length limit.
+/// Free text that comes from a file or a folder, each kind with its own length limit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TextKind {
     /// A track or album title.
     Title,
     /// An artist name.
     Name,
+    PlaylistName,
 }
 
 impl TextKind {
@@ -210,12 +244,13 @@ impl TextKind {
         match self {
             Self::Title => MAX_TITLE_CHARS,
             Self::Name => MAX_NAME_CHARS,
+            Self::PlaylistName => MAX_PLAYLIST_NAME_CHARS,
         }
     }
 }
 
 /// Turns untrusted text, such as a tag or a file name, into text that `NewTrack::normalized`
-/// accepts: control characters become spaces, characters that are never part of a name are
+/// or `normalize_playlist_name` accepts: control characters become spaces, characters that are never part of a name are
 /// dropped, and the rest is trimmed and cut to the limit. `None` when nothing visible is left.
 pub fn storable_text(value: &str, kind: TextKind) -> Option<String> {
     let kept: String = value

@@ -32,8 +32,6 @@ pub enum StorageError {
     NotFound(&'static str),
     #[error("invalid input: {0}")]
     Invalid(#[from] DomainError),
-    #[error("position {position} is outside the playlist of length {len}")]
-    PositionOutOfRange { position: usize, len: usize },
     #[error("the playlist would exceed {0} items")]
     PlaylistTooLarge(usize),
     #[error("a pool entry with this name is not a regular file: {0}")]
