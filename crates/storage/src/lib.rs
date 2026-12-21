@@ -4,6 +4,7 @@ mod error;
 mod jobs;
 mod library;
 mod lock;
+mod playlists;
 mod pool;
 mod store;
 

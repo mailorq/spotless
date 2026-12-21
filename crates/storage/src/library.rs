@@ -16,6 +16,7 @@ use crate::db;
 use crate::error::{Result, StorageError, io_error};
 use crate::jobs::{self, Enqueued, RecoveredJobs};
 use crate::lock::LibraryLock;
+use crate::playlists;
 use crate::pool::{CommitOutcome, Existing, FileState, Pool, StagedFile};
 use crate::store::{self, PooledFile, Store};
 
@@ -522,33 +523,32 @@ impl Library {
     pub fn create_playlist(&self, name: &str) -> Result<Playlist> {
         let name = normalize_playlist_name(name)?;
         self.store
-            .write(|transaction| store::create_playlist(transaction, &name))
+            .write(|transaction| playlists::create(transaction, &name))
     }
 
     pub fn rename_playlist(&self, id: PlaylistId, name: &str) -> Result<()> {
         let name = normalize_playlist_name(name)?;
         self.store
-            .write(|transaction| store::rename_playlist(transaction, id, &name))
+            .write(|transaction| playlists::rename(transaction, id, &name))
     }
 
     /// Deletes the playlist. Its tracks stay in the library.
     pub fn delete_playlist(&self, id: PlaylistId) -> Result<()> {
         self.store
-            .write(|transaction| store::delete_playlist(transaction, id))
+            .write(|transaction| playlists::delete(transaction, id))
     }
 
     pub fn playlist(&self, id: PlaylistId) -> Result<Option<Playlist>> {
-        self.store
-            .read(|connection| store::get_playlist(connection, id))
+        self.store.read(|connection| playlists::get(connection, id))
     }
 
     pub fn playlists(&self) -> Result<Vec<Playlist>> {
-        self.store.read(store::list_playlists)
+        self.store.read(playlists::list)
     }
 
     pub fn playlist_items(&self, id: PlaylistId) -> Result<Vec<PlaylistItem>> {
         self.store
-            .read(|connection| store::playlist_items(connection, id))
+            .read(|connection| playlists::items(connection, id))
     }
 
     /// Inserts the tracks at `at` (appends when `None`). The same track may appear more than
@@ -560,7 +560,7 @@ impl Library {
         at: Option<usize>,
     ) -> Result<Vec<PlaylistItemId>> {
         self.store
-            .write(|transaction| store::add_to_playlist(transaction, playlist, tracks, at))
+            .write(|transaction| playlists::add(transaction, playlist, tracks, at))
     }
 
     pub fn remove_from_playlist(
@@ -569,7 +569,7 @@ impl Library {
         items: &[PlaylistItemId],
     ) -> Result<()> {
         self.store
-            .write(|transaction| store::remove_from_playlist(transaction, playlist, items))
+            .write(|transaction| playlists::remove(transaction, playlist, items))
     }
 
     pub fn move_in_playlist(
@@ -579,7 +579,7 @@ impl Library {
         to: usize,
     ) -> Result<()> {
         self.store
-            .write(|transaction| store::move_in_playlist(transaction, playlist, item, to))
+            .write(|transaction| playlists::move_item(transaction, playlist, item, to))
     }
 
     /// Adds a job, or returns the active job that holds its idempotency key.
