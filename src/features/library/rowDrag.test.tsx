@@ -5,12 +5,15 @@ import { type PlaylistEntry, playlists } from "../../ipc/playlists";
 import { useBrowseStore, useTrackList } from "../../state/browse";
 import { useNoticeStore } from "../../state/notices";
 import { entries, pagesOf, playlist, settle, track, tracks } from "../../test-fixtures";
+import { formatTime } from "../player/time";
 import { TrackList } from "./TrackList";
 import { scrollSpeed } from "./useRowDrag";
 
 vi.mock("../../ipc/player", () => ({ MAX_QUEUE: 100_000, player: { playList: vi.fn(() => Promise.resolve()) } }));
 vi.mock("../../ipc/library", () => ({ MAX_PAGE: 500, library: { tracks: vi.fn() } }));
 vi.mock("../../ipc/playlists", () => ({ playlists: { list: vi.fn(), tracks: vi.fn(), move: vi.fn() } }));
+/** Every row formats its duration once per render. */
+vi.mock("../player/time", () => ({ formatTime: vi.fn(() => "3:00") }));
 
 /** The list as it is laid out here: rows of 56 px from y = 100, 720 px of them in sight. */
 const ROW = 56;
@@ -213,6 +216,19 @@ describe("dragging rows of a playlist", () => {
     const stopped = scroller().scrollTop;
     act(() => paint(start + 2000));
     expect(scroller().scrollTop).toBe(stopped);
+  });
+
+  it("renders no row while the pointer moves", async () => {
+    await showPlaylist(letters("abcdef"));
+    fireEvent.click(rowAt(5));
+    grab(5);
+    point(middle(4));
+    vi.mocked(formatTime).mockClear();
+    point(middle(2));
+    point(middle(0));
+    expect(line()).toHaveStyle({ transform: `translateY(${ROW}px)` });
+    expect(formatTime).not.toHaveBeenCalled();
+    fireEvent.keyDown(window, { key: "Escape" });
   });
 
   it("does not drag rows of other views", async () => {
