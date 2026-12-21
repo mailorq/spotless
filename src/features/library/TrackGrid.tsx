@@ -14,8 +14,8 @@ import { remToPx, useVirtualRows } from "../../ui/useVirtualRows";
 import { DragChip, DropLine } from "./DragLayer";
 import { listRows, rowKey } from "./listRows";
 import { selectByKey, selectByMove } from "./rowSelection";
-import { SelectionCount } from "./SelectionCount";
 import { TrackDetails } from "./TrackDetails";
+import { TrackHead } from "./TrackHead";
 import { TrackMenu } from "./TrackMenu";
 import { TrackRow } from "./TrackRow";
 import { usePlaylistEditing } from "./usePlaylistEditing";
@@ -157,24 +157,7 @@ export function TrackGrid({ view, total }: TrackGridProps) {
         aria-colcount={showNumber ? 3 : 2}
         aria-busy={loading}
       >
-        <div role="rowgroup" className="tracks__head">
-          <div role="row" aria-rowindex={1} className="tracks__row tracks__row--head">
-            {showNumber && (
-              <span role="columnheader" className="tracks__number">
-                <span aria-hidden="true">#</span>
-                <span className="visually-hidden">{t("library.column.number")}</span>
-              </span>
-            )}
-            <span role="columnheader" className="tracks__main">
-              {t("library.column.title")}
-              <SelectionCount />
-            </span>
-            <span role="columnheader" className="tracks__end" title={t("library.column.duration")}>
-              <Icon name="clock" />
-              <span className="visually-hidden">{t("library.column.duration")}</span>
-            </span>
-          </div>
-        </div>
+        <TrackHead showNumber={showNumber} />
         <div
           ref={scrollRef}
           className="tracks__scroller"
