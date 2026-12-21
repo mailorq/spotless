@@ -15,8 +15,9 @@ use spotless_ingest::{Rejection, SourceFormat, StorageMode};
 use spotless_sidecar::Build;
 
 pub use playlists::{
-    AddOutcome, ListSource, ListStart, OnDuplicates, PlaylistCard, PlaylistEntry, add_outcome,
-    playlist_card, playlist_entry, playlist_error, playlist_items, track_list, tracks_to_add,
+    AddOutcome, FolderPlaylist, ListSource, ListStart, OnDuplicates, PlaylistCard, PlaylistEntry,
+    add_outcome, folder_playlist, playlist_card, playlist_entry, playlist_error, playlist_items,
+    track_list, tracks_to_add,
 };
 
 /// Upper bound on one page of the track list.
@@ -589,9 +590,11 @@ pub struct ImportFinished {
     pub refused: Vec<FileProblem<RefusalCode>>,
     pub failed: Vec<FileProblem<FailureCode>>,
     pub stopped: Option<StopCode>,
+    /// Present when the import was asked to make a playlist.
+    pub playlist: Option<FolderPlaylist>,
 }
 
-pub fn import_finished(report: &ImportReport) -> ImportFinished {
+pub fn import_finished(report: &ImportReport, playlist: Option<FolderPlaylist>) -> ImportFinished {
     let path = |path: &std::path::Path| path.to_string_lossy().into_owned();
     ImportFinished {
         progress: report.progress.into(),
@@ -619,16 +622,18 @@ pub fn import_finished(report: &ImportReport) -> ImportFinished {
             Stop::Cancelled => StopCode::Cancelled,
             Stop::NoSpace => StopCode::NoSpace,
         }),
+        playlist,
     }
 }
 
 /// The report of an import that ended on an internal error before it could report.
-pub fn import_failed(progress: Progress) -> ImportFinished {
+pub fn import_failed(progress: Progress, playlist: Option<FolderPlaylist>) -> ImportFinished {
     ImportFinished {
         progress: progress.into(),
         refused: Vec::new(),
         failed: Vec::new(),
         stopped: Some(StopCode::Failed),
+        playlist,
     }
 }
 
@@ -775,10 +780,11 @@ mod tests {
             },
             refused: vec![(PathBuf::from("cut.flac"), Rejection::Truncated)],
             failed: vec![(PathBuf::from("gone.mp3"), Failure::Io)],
+            tracks: Vec::new(),
             stopped: Some(Stop::NoSpace),
         };
         assert_eq!(
-            serde_json::to_value(import_finished(&report)).unwrap(),
+            serde_json::to_value(import_finished(&report, None)).unwrap(),
             serde_json::json!({
                 "progress": {
                     "total": 3, "done": 2, "imported": 1,
@@ -787,6 +793,7 @@ mod tests {
                 "refused": [{ "path": "cut.flac", "reason": "truncated" }],
                 "failed": [{ "path": "gone.mp3", "reason": "io" }],
                 "stopped": "noSpace",
+                "playlist": null,
             })
         );
         let storage: Storage = serde_json::from_str("\"mp3\"").unwrap();
@@ -797,7 +804,7 @@ mod tests {
             "importRunning"
         );
         assert_eq!(
-            serde_json::to_value(import_failed(report.progress)).unwrap()["stopped"],
+            serde_json::to_value(import_failed(report.progress, None)).unwrap()["stopped"],
             "failed"
         );
     }

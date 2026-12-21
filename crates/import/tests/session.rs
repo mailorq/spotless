@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use std::time::SystemTime;
 
 use common::setup;
-use spotless_import::{Progress, Stop, import};
+use spotless_import::{Progress, Stop, folder_playlist, import};
 use spotless_ingest::{Rejection, StorageMode};
 use spotless_sidecar::Cancel;
 
@@ -460,4 +460,38 @@ fn the_year_of_a_copy_does_not_split_a_compilation_without_one() {
     let albums = setup.library.albums(10, 0).unwrap();
     assert_eq!(albums.len(), 1, "{albums:?}");
     assert_eq!((albums[0].year, albums[0].track_count), (None, 2));
+}
+
+#[test]
+fn a_folder_becomes_a_playlist_in_the_order_of_its_files() {
+    let Some(setup) = setup() else { return };
+    for (relative, frequency, title) in [
+        ("10 Last.mp3", 300, "Last"),
+        ("2 Middle.mp3", 400, "Middle"),
+        ("1 First.mp3", 500, "First"),
+    ] {
+        tagged(&setup, relative, frequency, &[("title", title)]);
+    }
+    fs::copy(
+        setup.music.join("1 First.mp3"),
+        setup.music.join("3 First again.mp3"),
+    )
+    .unwrap();
+    // One of the files is in the library before the folder is imported.
+    let mut one = setup.scan();
+    one.candidates
+        .retain(|file| file.relative == Path::new("2 Middle.mp3"));
+    assert_eq!(setup.run(&one, &Cancel::new()).progress.imported, 1);
+
+    let report = setup.run(&setup.scan(), &Cancel::new());
+    let playlist = folder_playlist(&setup.library, " My\nmix ", &report)
+        .unwrap()
+        .unwrap();
+    assert_eq!((playlist.name.as_str(), playlist.item_count), ("My mix", 3));
+    let entries = setup.library.playlist_tracks(playlist.id, 10, 0).unwrap();
+    let titles: Vec<&str> = entries
+        .iter()
+        .map(|entry| entry.track.title.as_str())
+        .collect();
+    assert_eq!(titles, ["First", "Middle", "Last"]);
 }

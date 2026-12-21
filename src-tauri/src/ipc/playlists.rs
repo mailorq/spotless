@@ -39,6 +39,32 @@ pub fn playlist_entry(entry: &PlaylistTrack) -> PlaylistEntry {
     }
 }
 
+/// What became of the playlist an import was asked to make of its folder.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "state", rename_all = "camelCase")]
+pub enum FolderPlaylist {
+    Created {
+        playlist: PlaylistCard,
+    },
+    /// The import did not finish, or no file reached the library.
+    Skipped,
+    Failed {
+        error: CommandError,
+    },
+}
+
+pub fn folder_playlist(created: Result<Option<Playlist>, StorageError>) -> FolderPlaylist {
+    match created {
+        Ok(Some(playlist)) => FolderPlaylist::Created {
+            playlist: playlist_card(&playlist),
+        },
+        Ok(None) => FolderPlaylist::Skipped,
+        Err(error) => FolderPlaylist::Failed {
+            error: playlist_error(&error),
+        },
+    }
+}
+
 /// What to do with tracks the playlist already holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -154,6 +180,10 @@ mod tests {
             serde_json::to_value(playlist_card(&playlist)).unwrap(),
             card
         );
+        assert_eq!(
+            serde_json::to_value(folder_playlist(Ok(Some(playlist)))).unwrap(),
+            json!({ "state": "created", "playlist": card })
+        );
         let outcome = add_outcome(&AddedTracks {
             items: vec![PlaylistItemId(7)],
             duplicates: 2,
@@ -161,6 +191,14 @@ mod tests {
         assert_eq!(
             serde_json::to_value(outcome).unwrap(),
             json!({ "added": 1, "duplicates": 2 })
+        );
+        assert_eq!(
+            serde_json::to_value(folder_playlist(Ok(None))).unwrap(),
+            json!({ "state": "skipped" })
+        );
+        assert_eq!(
+            serde_json::to_value(folder_playlist(Err(StorageError::PlaylistTooLarge(1)))).unwrap(),
+            json!({ "state": "failed", "error": "playlistFull" })
         );
         for (name, expected) in [
             ("ask", Duplicates::Refuse),
