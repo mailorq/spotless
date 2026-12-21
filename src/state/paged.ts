@@ -33,7 +33,7 @@ export interface PagedList<T extends { id: string }> {
   /**
    * Puts a change made in this window in place at once. Rows on their way may show the list
    * without it, so they are dropped and asked for again. `more` says that the change added rows
-   * at the end that are not loaded.
+   * at the end that are not loaded. A list left without rows asks for the ones that follow.
    */
   edit: (change: (items: T[]) => T[], more?: boolean) => void;
 }
@@ -150,7 +150,9 @@ export function createPagedList<T extends { id: string }>(
         });
         const dropped = loading ? running?.kind : undefined;
         if (dropped === "refresh") void get().refresh();
-        else if (dropped === "page" || (more && complete)) void get().loadMore();
+        else if (dropped === "page" || (more && complete) || (next.length === 0 && items.length > 0)) {
+          void get().loadMore();
+        }
       },
     };
   });

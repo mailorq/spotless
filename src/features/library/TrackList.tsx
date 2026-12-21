@@ -4,7 +4,7 @@ import { useBrowseStore, useTrackList, type View, viewKey } from "../../state/br
 import { libraryProblem } from "../../state/library";
 import { playView } from "../../state/playing";
 import { expectedTracks } from "./listRows";
-import { EmptyLibrary, LibraryUnavailable, LoadFailed, Loading } from "./ListStates";
+import { EmptyLibrary, EmptyPlaylist, LibraryUnavailable, LoadFailed, Loading } from "./ListStates";
 import { TrackGrid } from "./TrackGrid";
 import { ViewHeader } from "./ViewHeader";
 
@@ -33,7 +33,7 @@ function ViewTracks({ view }: { view: View }) {
     <section className="view" aria-labelledby="view-title">
       <ViewHeader view={view} count={total} onPlay={empty ? null : () => void playView(view, null)} />
       {empty && !complete && firstPage}
-      {empty && complete && <p className="state">{t("library.viewEmpty")}</p>}
+      {empty && complete && (view.kind === "playlist" ? <EmptyPlaylist /> : <p className="state">{t("library.viewEmpty")}</p>)}
       {!empty && <TrackGrid view={view} total={total} />}
       {error !== null && !empty && <LoadFailed onRetry={retry} />}
     </section>

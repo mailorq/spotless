@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { useT } from "../../i18n";
 import type { MessageKey } from "../../i18n/messages";
+import { useBrowseStore } from "../../state/browse";
 import type { LibraryProblem } from "../../state/library";
 import { openImport } from "../../state/tools";
 import { Icon } from "../../ui/Icon";
@@ -38,6 +39,26 @@ export function LoadFailed({ onRetry }: { onRetry: () => void }) {
         {t("common.retry")}
       </button>
     </div>
+  );
+}
+
+/** Says how tracks get into a playlist: nothing in the view itself adds them. */
+export function EmptyPlaylist() {
+  const { t } = useT();
+  const open = useBrowseStore((store) => store.open);
+  return (
+    <section className="empty" aria-labelledby="empty-title">
+      <span className="empty__art" aria-hidden="true">
+        <Icon name="playlist" />
+      </span>
+      <h3 id="empty-title" className="empty__title">
+        {t("playlist.empty")}
+      </h3>
+      <p className="empty__text">{t("playlist.emptyHint")}</p>
+      <button type="button" className="button" onClick={() => open({ kind: "all" })}>
+        {t("playlist.browse")}
+      </button>
+    </section>
   );
 }
 

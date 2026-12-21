@@ -53,8 +53,12 @@ export function selectByKey(focused: ListedTrack, event: KeyboardEvent): boolean
   return true;
 }
 
-/** The rows a key or a menu acts on: the selection, or the focused row while nothing is selected. */
-export function targetRows(focused: ListedTrack | undefined): ListedTrack[] {
+/**
+ * The rows a key acts on: the selection, or the focused row while nothing is selected. None
+ * while every row is being selected, since the user means more than there is so far.
+ */
+export function targetRows(focused: ListedTrack): ListedTrack[] {
+  if (useSelectionStore.getState().selectingAll) return [];
   const selected = selectedRows();
-  return selected.length === 0 && focused ? [focused] : selected;
+  return selected.length === 0 ? [focused] : selected;
 }

@@ -2,7 +2,7 @@
 import { useEffect, useMemo } from "react";
 import { useT } from "../../i18n";
 import type { TrackSummary } from "../../ipc/library";
-import { albumOf, useBrowseStore, useTrackList, type View } from "../../state/browse";
+import { albumOf, type ListedTrack, useBrowseStore, useTrackList, type View } from "../../state/browse";
 import { enqueueRows, playRows, playRowsNext } from "../../state/playing";
 import { usePlaylistDialogs } from "../../state/playlistDialogs";
 import { pickRows, useSelectionStore } from "../../state/selection";
@@ -15,11 +15,12 @@ interface TrackMenuProps {
   /** Plays the whole list from the row, when it is the only one selected. */
   onPlay: (id: string) => void;
   onDetails: (track: TrackSummary) => void;
+  onRemove: (rows: ListedTrack[]) => void;
   onClose: (restoreFocus: boolean) => void;
 }
 
 /** The actions for the selected rows. It follows the selection, so it never acts on rows that are gone. */
-export function TrackMenu({ view, x, y, onPlay, onDetails, onClose }: TrackMenuProps) {
+export function TrackMenu({ view, x, y, onPlay, onDetails, onRemove, onClose }: TrackMenuProps) {
   const { t, tn } = useT();
   const openView = useBrowseStore((store) => store.open);
   const openDialog = usePlaylistDialogs((store) => store.open);
@@ -45,6 +46,9 @@ export function TrackMenu({ view, x, y, onPlay, onDetails, onClose }: TrackMenuP
       onSelect: () => openDialog({ kind: "add", trackIds: rows.map((row) => row.track.id) }),
     },
   ];
+  if (view.kind === "playlist") {
+    entries.push({ key: "remove", label: t("menu.removeFromPlaylist"), onSelect: () => onRemove(rows) });
+  }
   if (one) {
     const album = albumOf(first.track);
     if (album && !(view.kind === "album" && view.album.id === album.id)) {

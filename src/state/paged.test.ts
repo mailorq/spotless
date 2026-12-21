@@ -252,6 +252,20 @@ describe("changes made in the window", () => {
     expect(long.source).toHaveBeenCalledTimes(1);
   });
 
+  it("asks for the rows that follow when a change leaves none, but not of a complete list", async () => {
+    const rows = tracks(PAGE_SIZE + 2);
+    const source = pagesOf(rows);
+    const list = createPagedList<ReturnType<typeof track>>();
+    await list.getState().open(source);
+    rows.splice(0, PAGE_SIZE);
+    list.getState().edit(() => []);
+    await vi.waitFor(() => expect(list.getState().items).toEqual(rows));
+    expect(source).toHaveBeenLastCalledWith(PAGE_SIZE, 0);
+    list.getState().edit(() => []);
+    expect(list.getState()).toMatchObject({ loading: false, complete: true });
+    expect(source).toHaveBeenCalledTimes(2);
+  });
+
   it("asks for pages only between changes", async () => {
     let change: ReturnType<typeof deferred<void>> | null = deferred<void>();
     const source = pagesOf(tracks(2));

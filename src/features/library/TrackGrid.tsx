@@ -17,6 +17,7 @@ import { SelectionCount } from "./SelectionCount";
 import { TrackDetails } from "./TrackDetails";
 import { TrackMenu } from "./TrackMenu";
 import { TrackRow } from "./TrackRow";
+import { usePlaylistEditing } from "./usePlaylistEditing";
 
 const ROW_REM = 3.5;
 const DISC_REM = 2.5;
@@ -51,6 +52,7 @@ export function TrackGrid({ view, total }: TrackGridProps) {
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [details, setDetails] = useState<TrackSummary | null>(null);
   const showNumber = layout === "wide";
+  const playlist = view.kind === "playlist" ? view.playlist.id : null;
 
   const rows = useMemo(() => listRows(view, tracks, complete), [view, tracks, complete]);
   const discRows = useMemo(() => rows.filter((row) => row.kind === "disc").length, [rows]);
@@ -70,7 +72,7 @@ export function TrackGrid({ view, total }: TrackGridProps) {
     const row = rows[index];
     return row?.kind === "track" ? row.entry : undefined;
   };
-  const { scrollRef, virtualizer, active, setActive, ...virtualRows } = useVirtualRows({
+  const { scrollRef, virtualizer, active, setActive, focusRow, ...virtualRows } = useVirtualRows({
     count: rows.length,
     estimateSize,
     getItemKey,
@@ -81,8 +83,10 @@ export function TrackGrid({ view, total }: TrackGridProps) {
       if (start && end) selectByMove(start, end, event);
     },
   });
+  const editing = usePlaylistEditing(playlist ?? "", focusRow);
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     const focused = entryAt(active);
+    if (focused && playlist !== null && editing.onKey(focused, event)) return;
     if (focused && selectByKey(focused, event)) return;
     virtualRows.onKeyDown(event);
   };
@@ -202,7 +206,7 @@ export function TrackGrid({ view, total }: TrackGridProps) {
         </div>
       </div>
       <p id="tracks-hint" className="visually-hidden">
-        {t("library.hint")}
+        {t("library.hint")} {playlist !== null && t("library.playlistHint")}
       </p>
       {menu && (
         <TrackMenu
@@ -211,6 +215,7 @@ export function TrackGrid({ view, total }: TrackGridProps) {
           y={menu.y}
           onPlay={(id) => play(tracks.findIndex((row) => row.id === id))}
           onDetails={setDetails}
+          onRemove={editing.remove}
           onClose={closeMenu}
         />
       )}

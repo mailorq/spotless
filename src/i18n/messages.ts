@@ -29,6 +29,10 @@ const en = {
   "library.emptyHint":
     "Import a folder with music. Spotless checks every file and keeps its own copy; the folder stays as it is.",
   "library.viewEmpty": "There are no tracks here.",
+  "playlist.empty": "This playlist is empty",
+  "playlist.emptyHint":
+    "Select tracks anywhere in your library, open their menu and choose “Add to playlist…”. They play in the order you put them in.",
+  "playlist.browse": "Show all tracks",
   "library.unavailable": "The library could not be opened.",
   "library.locked": "The library is open in another Spotless window. Close it and start the app again.",
   "library.tooNew": "The library was written by a newer version of Spotless. Update the app to open it.",
@@ -44,6 +48,8 @@ const en = {
   "library.more": "More actions for {title}",
   "library.hint":
     "The arrow keys select a track and Enter plays it. Shift with the arrow keys selects several, Ctrl+Space adds or drops one, Ctrl+A selects all. Shift+F10 or the context menu key opens more actions.",
+  "library.playlistHint":
+    "Alt with the up or down arrow key moves the selected tracks, Delete takes them out of the playlist.",
   "selection.loading": "Selecting all tracks…",
   "view.playlist": "Playlist",
   "view.album": "Album",
@@ -57,6 +63,7 @@ const en = {
   "menu.album": "Go to album",
   "menu.details": "Track details",
   "menu.addToPlaylist": "Add to playlist…",
+  "menu.removeFromPlaylist": "Remove from this playlist",
   "menu.rename": "Rename…",
   "menu.delete": "Delete…",
   "playlist.new": "New playlist",
@@ -75,6 +82,8 @@ const en = {
   "playlist.noMatch": "No playlist has this in its name.",
   "playlist.listFailed": "The playlists could not be loaded.",
   "playlist.back": "Back",
+  "playlist.atStart": "Already at the start",
+  "playlist.atEnd": "Already at the end",
   "playlist.addAgain": "Add again",
   "playlist.doNotAdd": "Do not add",
   "playlist.addAll": "Add all",
@@ -307,6 +316,9 @@ export interface PluralMessages {
   "playlist.duplicatesAll": Plural;
   "playlist.duplicatesSome": Plural;
   "playlist.added": Plural;
+  "playlist.removed": Plural;
+  "playlist.moved": Plural;
+  "playlist.movedTo": Plural;
   "import.audioFiles": Plural;
   "import.notTried": Plural;
 }
@@ -327,6 +339,15 @@ const enPlurals: PluralMessages = {
     other: "{count} of {total} tracks are already in “{name}”.",
   },
   "playlist.added": { one: "Added {count} track to “{name}”", other: "Added {count} tracks to “{name}”" },
+  "playlist.removed": { one: "Removed {count} track", other: "Removed {count} tracks" },
+  "playlist.moved": {
+    one: "Moved to position {position} of {total}",
+    other: "Moved {count} tracks to position {position} of {total}",
+  },
+  "playlist.movedTo": {
+    one: "Moved to position {position}",
+    other: "Moved {count} tracks to position {position}",
+  },
   "import.audioFiles": { one: "{count} audio file", other: "{count} audio files" },
   "import.notTried": { one: "{count} file was not tried.", other: "{count} files were not tried." },
 };
