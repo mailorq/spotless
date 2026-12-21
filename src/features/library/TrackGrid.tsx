@@ -97,7 +97,7 @@ export function TrackGrid({ view, total, onPlay }: TrackGridProps) {
     },
     [active, scrollRef],
   );
-  const menuTrack = menu ? tracks[menu.position] : undefined;
+  const menuTrack = menu ? tracks[menu.position]?.track : undefined;
 
   return (
     <>
@@ -133,7 +133,8 @@ export function TrackGrid({ view, total, onPlay }: TrackGridProps) {
               const row = rows[item.index];
               if (!row) return null;
               if (row.kind === "track") {
-                const { track, position } = row;
+                const { position } = row;
+                const { track } = row.entry;
                 const number =
                   view.kind === "album" ? (track.trackNumber === null ? "" : String(track.trackNumber)) : String(position + 1);
                 return (

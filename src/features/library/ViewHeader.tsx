@@ -6,7 +6,7 @@ import { Icon } from "../../ui/Icon";
 
 interface ViewHeaderProps {
   view: View;
-  /** Number of tracks when it is known: from the list once it is complete, else from the album or artist. */
+  /** Number of tracks when it is known: from the list once it is complete, else from the view. */
   count: number | null;
   onPlay: (() => void) | null;
 }
@@ -21,6 +21,10 @@ export function ViewHeader({ view, count, onPlay }: ViewHeaderProps) {
     case "all":
       title = t("nav.allTracks");
       meta.push(t("nav.allTracksCaption"));
+      break;
+    case "playlist":
+      kind = t("view.playlist");
+      title = view.playlist.name;
       break;
     case "album":
       kind = t("view.album");
@@ -38,6 +42,7 @@ export function ViewHeader({ view, count, onPlay }: ViewHeaderProps) {
   return (
     <div className="view__header">
       {view.kind === "all" && <Cover seed="all" size="view" glyph="note" accent />}
+      {view.kind === "playlist" && <Cover seed={view.playlist.id} size="view" glyph="playlist" />}
       {view.kind === "album" && <Cover seed={view.album.id} size="view" />}
       {view.kind === "artist" && (
         <Cover seed={view.artist.id} size="view" round letter={initialOf(view.artist.name, locale)} />

@@ -6,7 +6,7 @@ import { MAX_QUEUE, player } from "../../ipc/player";
 import { useBrowseStore, useTrackList } from "../../state/browse";
 import { useImportStore } from "../../state/import";
 import { usePlayerStore } from "../../state/player";
-import { album, artist, pagesOf, settle, track, tracks } from "../../test-fixtures";
+import { album, artist, listed, pagesOf, settle, track, tracks } from "../../test-fixtures";
 import { listRows } from "./listRows";
 import { playFrom, TrackList } from "./TrackList";
 
@@ -110,7 +110,7 @@ describe("TrackList", () => {
     expect(useTrackList.getState().items).toHaveLength(1000);
     expect(trackRows().length).toBeLessThan(60);
 
-    act(() => useTrackList.setState({ items: all, complete: true }));
+    act(() => useTrackList.setState({ items: listed(all), complete: true }));
     expect(grid).toHaveAttribute("aria-rowcount", "50001");
     expect(trackRows().length).toBeLessThan(60);
   });
@@ -125,7 +125,7 @@ describe("TrackList", () => {
   });
 
   it("cuts a list longer than the queue to a window that starts at the chosen track", () => {
-    const all = tracks(MAX_QUEUE + 10);
+    const all = listed(tracks(MAX_QUEUE + 10));
     void playFrom(all, MAX_QUEUE + 5);
     const [ids, start] = vi.mocked(player.playTracks).mock.calls[0]!;
     expect(ids).toHaveLength(MAX_QUEUE);

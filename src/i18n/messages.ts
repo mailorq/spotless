@@ -40,6 +40,7 @@ const en = {
   "library.play": "Play {title}",
   "library.more": "More actions for {title}",
   "library.hint": "Enter plays the selected track. Shift+F10 or the context menu key opens more actions.",
+  "view.playlist": "Playlist",
   "view.album": "Album",
   "view.artist": "Artist",
   "view.playAll": "Play",

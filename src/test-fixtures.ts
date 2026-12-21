@@ -2,6 +2,8 @@
 // Values shared by the tests.
 import { act } from "@testing-library/react";
 import type { AlbumItem, ArtistItem, TrackSummary } from "./ipc/library";
+import type { PlaylistCard, PlaylistEntry } from "./ipc/playlists";
+import type { ListedTrack } from "./state/browse";
 
 export function track(id: string, overrides: Partial<TrackSummary> = {}): TrackSummary {
   return {
@@ -25,6 +27,20 @@ export function track(id: string, overrides: Partial<TrackSummary> = {}): TrackS
 /** `count` tracks with ids `t0`, `t1`, and so on from `from`. */
 export function tracks(count: number, from = 0): TrackSummary[] {
   return Array.from({ length: count }, (_, index) => track(`t${from + index}`));
+}
+
+export function playlist(id: string, overrides: Partial<PlaylistCard> = {}): PlaylistCard {
+  return { id, name: `Playlist ${id}`, trackCount: 3, ...overrides };
+}
+
+/** Playlist entries numbered from 1 in the order of the tracks, as the playlist command answers. */
+export function entries(items: readonly TrackSummary[]): PlaylistEntry[] {
+  return items.map((track, index) => ({ item: index + 1, track }));
+}
+
+/** Tracks as the rows of a view other than a playlist. */
+export function listed(items: readonly TrackSummary[]): ListedTrack[] {
+  return items.map((track) => ({ id: track.id, track, item: null }));
 }
 
 export function album(id: string, overrides: Partial<AlbumItem> = {}): AlbumItem {

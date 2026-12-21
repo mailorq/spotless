@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { useCallback } from "react";
 import { useT } from "../../i18n";
-import type { TrackSummary } from "../../ipc/library";
 import { MAX_QUEUE, player } from "../../ipc/player";
-import { useBrowseStore, useTrackList, type View, viewKey } from "../../state/browse";
+import { type ListedTrack, useBrowseStore, useTrackList, type View, viewKey } from "../../state/browse";
 import { libraryProblem } from "../../state/library";
 import { expectedTracks } from "./listRows";
 import { EmptyLibrary, LibraryUnavailable, LoadFailed, Loading } from "./ListStates";
@@ -11,9 +10,9 @@ import { TrackGrid } from "./TrackGrid";
 import { ViewHeader } from "./ViewHeader";
 
 /** Plays the list from `position`; a list longer than the queue is cut to a window that starts there. */
-export function playFrom(tracks: readonly TrackSummary[], position: number): Promise<void> {
+export function playFrom(tracks: readonly ListedTrack[], position: number): Promise<void> {
   const start = Math.max(0, Math.min(position, tracks.length - MAX_QUEUE));
-  const ids = tracks.slice(start, start + MAX_QUEUE).map((track) => track.id);
+  const ids = tracks.slice(start, start + MAX_QUEUE).map(({ track }) => track.id);
   return player.playTracks(ids, position - start);
 }
 
