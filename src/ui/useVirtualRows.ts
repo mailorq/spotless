@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { defaultRangeExtractor, type Range, useVirtualizer } from "@tanstack/react-virtual";
-import { type KeyboardEvent, useCallback, useLayoutEffect, useRef, useState } from "react";
+import { type KeyboardEvent, useCallback, useLayoutEffect, useReducer, useRef, useState } from "react";
 
 export interface VirtualRowsOptions {
   count: number;
@@ -9,6 +9,11 @@ export interface VirtualRowsOptions {
   /** Rows that take the keyboard focus; headings and placeholders are skipped. */
   focusable?: (index: number) => boolean;
   overscan?: number;
+  /**
+   * Follows the keys that move the focus, for a list whose rows are selected. Ctrl (Cmd on
+   * macOS) with these keys is left alone unless the list has this.
+   */
+  onMove?: (from: number, to: number, event: KeyboardEvent<HTMLElement>) => void;
 }
 
 const always = () => true;
@@ -37,10 +42,18 @@ function nearest(index: number, count: number, focusable: (index: number) => boo
  * focus between rows, and the row that holds the focus stays rendered while it is scrolled
  * out of view, so the focus never falls back to the page.
  */
-export function useVirtualRows({ count, estimateSize, getItemKey, focusable = always, overscan = 6 }: VirtualRowsOptions) {
+export function useVirtualRows({
+  count,
+  estimateSize,
+  getItemKey,
+  focusable = always,
+  overscan = 6,
+  onMove,
+}: VirtualRowsOptions) {
   "use no memo";
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [wanted, setWanted] = useState(0);
+  const [, render] = useReducer((renders: number) => renders + 1, 0);
   // Set by a key press and cleared once the row has the focus; a re-render alone never moves it.
   const focusPending = useRef(false);
   const active = nearest(Math.min(wanted, count - 1), count, focusable);
@@ -80,6 +93,8 @@ export function useVirtualRows({ count, estimateSize, getItemKey, focusable = al
     (index: number) => {
       focusPending.current = true;
       setWanted(index);
+      // The same index can be another row by now, and only a render moves the focus to it.
+      render();
       virtualizer.scrollToIndex(index, { align: "auto" });
     },
     [virtualizer],
@@ -98,7 +113,7 @@ export function useVirtualRows({ count, estimateSize, getItemKey, focusable = al
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    if (active < 0 || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (active < 0 || event.altKey || ((event.ctrlKey || event.metaKey) && !onMove)) return;
     const visible = Math.max(1, Math.floor((scrollRef.current?.clientHeight ?? 0) / estimateSize(active)) - 1);
     let next: number;
     switch (event.key) {
@@ -124,6 +139,7 @@ export function useVirtualRows({ count, estimateSize, getItemKey, focusable = al
         return;
     }
     event.preventDefault();
+    onMove?.(active, next, event);
     focusRow(next);
   };
 
