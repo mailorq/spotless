@@ -26,4 +26,8 @@ export const ERROR_MESSAGE: Record<CommandError, MessageKey> = {
   installFailed: "error.installFailed",
   toolsCancelled: "error.toolsCancelled",
   toolsBusy: "error.toolsBusy",
+  playlistMissing: "error.playlistMissing",
+  listChanged: "error.listChanged",
+  playlistFull: "error.playlistFull",
+  playlistName: "error.playlistName",
 };

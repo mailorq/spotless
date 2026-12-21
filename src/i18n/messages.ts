@@ -257,6 +257,10 @@ const en = {
   "error.installFailed": "FFmpeg could not be installed. Try again.",
   "error.toolsCancelled": "The installation of FFmpeg was cancelled.",
   "error.toolsBusy": "FFmpeg is already being installed. Wait for it to finish, then try again.",
+  "error.playlistMissing": "This playlist no longer exists.",
+  "error.listChanged": "The list has changed and was loaded again. Try once more.",
+  "error.playlistFull": "A playlist holds up to 100,000 tracks, and there is not enough room for these.",
+  "error.playlistName": "This name cannot be used. Give the playlist a name of up to 200 characters.",
 } as const;
 
 export type MessageKey = keyof typeof en;
