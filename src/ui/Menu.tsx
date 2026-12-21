@@ -10,6 +10,8 @@ export interface MenuItem {
 
 interface MenuProps {
   label: string;
+  /** Shown above the items when the menu needs to say what it is for. */
+  title?: string;
   items: MenuItem[];
   /** Viewport coordinates of the pointer, or of the row the keyboard opened the menu for. */
   x: number;
@@ -19,7 +21,7 @@ interface MenuProps {
 }
 
 /** A context menu: arrow keys move, Enter or Space choose, Escape and Tab close. */
-export function Menu({ label, items, x, y, onClose }: MenuProps) {
+export function Menu({ label, title, items, x, y, onClose }: MenuProps) {
   const ref = useRef<HTMLDivElement>(null);
 
   useLayoutEffect(() => {
@@ -80,6 +82,11 @@ export function Menu({ label, items, x, y, onClose }: MenuProps) {
 
   return createPortal(
     <div ref={ref} className="menu" role="menu" aria-label={label} onKeyDown={onKeyDown}>
+      {title !== undefined && (
+        <p className="menu__title" aria-hidden="true">
+          {title}
+        </p>
+      )}
       {items.map((item) => (
         <button
           key={item.key}

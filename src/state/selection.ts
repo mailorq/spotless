@@ -66,10 +66,14 @@ export async function selectAll(): Promise<void> {
   select(new Set(rows.map((row) => row.id)), useSelectionStore.getState().anchor ?? rows[0]?.id ?? null);
 }
 
+/** The rows with these ids, in the order of the list. */
+export function pickRows(rows: readonly ListedTrack[], ids: ReadonlySet<string>): ListedTrack[] {
+  return ids.size === 0 ? [] : rows.filter((row) => ids.has(row.id));
+}
+
 /** The selected rows in the order of the list, whatever the order they were chosen in. */
 export function selectedRows(): ListedTrack[] {
-  const { ids } = useSelectionStore.getState();
-  return ids.size === 0 ? [] : useTrackList.getState().items.filter((row) => ids.has(row.id));
+  return pickRows(useTrackList.getState().items, useSelectionStore.getState().ids);
 }
 
 /** Drops rows that are gone, so no command is sent for them and the count stays true. */

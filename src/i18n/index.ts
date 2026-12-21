@@ -28,10 +28,11 @@ export function formatNumber(locale: Locale, value: number): string {
   return formatter.format(value);
 }
 
-export function translatePlural(locale: Locale, key: keyof PluralMessages, count: number): string {
+/** `values` fill the placeholders other than `{count}`. */
+export function translatePlural(locale: Locale, key: keyof PluralMessages, count: number, values?: Values): string {
   const forms = catalogs[locale].plurals[key];
   const category = new Intl.PluralRules(locale).select(count);
-  return format(forms[category] ?? forms.other, { count: formatNumber(locale, count) });
+  return format(forms[category] ?? forms.other, { ...values, count: formatNumber(locale, count) });
 }
 
 interface LocaleStore {
@@ -43,7 +44,10 @@ export const useLocaleStore = create<LocaleStore>(() => ({ locale: "en" }));
 export function useT() {
   const locale = useLocaleStore((store) => store.locale);
   const t = useCallback((key: MessageKey, values?: Values) => translate(locale, key, values), [locale]);
-  const tn = useCallback((key: keyof PluralMessages, count: number) => translatePlural(locale, key, count), [locale]);
+  const tn = useCallback(
+    (key: keyof PluralMessages, count: number, values?: Values) => translatePlural(locale, key, count, values),
+    [locale],
+  );
   const num = useCallback((value: number) => formatNumber(locale, value), [locale]);
   return { t, tn, num, locale };
 }

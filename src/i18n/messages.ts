@@ -40,7 +40,9 @@ const en = {
   "library.disc": "Disc {number}",
   "library.play": "Play {title}",
   "library.more": "More actions for {title}",
-  "library.hint": "Enter plays the selected track. Shift+F10 or the context menu key opens more actions.",
+  "library.hint":
+    "The arrow keys select a track and Enter plays it. Shift with the arrow keys selects several, Ctrl+Space adds or drops one, Ctrl+A selects all. Shift+F10 or the context menu key opens more actions.",
+  "selection.loading": "Selecting all tracks…",
   "view.playlist": "Playlist",
   "view.album": "Album",
   "view.artist": "Artist",
@@ -272,6 +274,8 @@ export interface PluralMessages {
   "queue.more": Plural;
   "player.volumeValue": Plural;
   "tracks.count": Plural;
+  "selection.count": Plural;
+  "menu.labelMany": Plural;
   "import.audioFiles": Plural;
   "import.notTried": Plural;
 }
@@ -280,6 +284,8 @@ const enPlurals: PluralMessages = {
   "queue.more": { one: "and {count} more track", other: "and {count} more tracks" },
   "player.volumeValue": { one: "{count} percent", other: "{count} percent" },
   "tracks.count": { one: "{count} track", other: "{count} tracks" },
+  "selection.count": { one: "{count} track selected", other: "{count} tracks selected" },
+  "menu.labelMany": { one: "Actions for {count} track", other: "Actions for {count} tracks" },
   "import.audioFiles": { one: "{count} audio file", other: "{count} audio files" },
   "import.notTried": { one: "{count} file was not tried.", other: "{count} files were not tried." },
 };

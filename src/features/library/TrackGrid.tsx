@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { type KeyboardEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { useLayout } from "../../app/layout";
 import { useT } from "../../i18n";
 import type { TrackSummary } from "../../ipc/library";
@@ -7,10 +7,13 @@ import { player } from "../../ipc/player";
 import { useTrackList, type View } from "../../state/browse";
 import { usePlayerStore } from "../../state/player";
 import { playView } from "../../state/playing";
+import { selectOnly, useSelectionStore } from "../../state/selection";
 import { Cover } from "../../ui/Cover";
 import { Icon } from "../../ui/Icon";
 import { remToPx, useVirtualRows } from "../../ui/useVirtualRows";
 import { listRows, rowKey } from "./listRows";
+import { selectByKey, selectByMove } from "./rowSelection";
+import { SelectionCount } from "./SelectionCount";
 import { TrackDetails } from "./TrackDetails";
 import { TrackMenu } from "./TrackMenu";
 import { TrackRow } from "./TrackRow";
@@ -23,7 +26,6 @@ const PREFETCH_ROWS = 60;
 function ignore() {}
 
 interface MenuState {
-  position: number;
   x: number;
   y: number;
 }
@@ -64,13 +66,26 @@ export function TrackGrid({ view, total }: TrackGridProps) {
     },
     [rows],
   );
-  const { scrollRef, virtualizer, active, setActive, onKeyDown } = useVirtualRows({
+  const entryAt = (index: number) => {
+    const row = rows[index];
+    return row?.kind === "track" ? row.entry : undefined;
+  };
+  const { scrollRef, virtualizer, active, setActive, ...virtualRows } = useVirtualRows({
     count: rows.length,
     estimateSize,
     getItemKey,
     focusable: (index) => rows[index]?.kind === "track",
     overscan: 10,
+    onMove: (from, to, event) => {
+      const [start, end] = [entryAt(from), entryAt(to)];
+      if (start && end) selectByMove(start, end, event);
+    },
   });
+  const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    const focused = entryAt(active);
+    if (focused && selectByKey(focused, event)) return;
+    virtualRows.onKeyDown(event);
+  };
 
   const end = virtualizer.range?.endIndex ?? 0;
   const loaded = tracks.length;
@@ -89,9 +104,10 @@ export function TrackGrid({ view, total }: TrackGridProps) {
   );
   const toggle = useCallback(() => player.toggle().catch(ignore), []);
   const openMenu = useCallback(
-    (position: number, rowIndex: number, x: number, y: number) => {
+    (id: string, rowIndex: number, x: number, y: number) => {
       setActive(rowIndex);
-      setMenu({ position, x, y });
+      if (!useSelectionStore.getState().ids.has(id)) selectOnly(id);
+      setMenu({ x, y });
     },
     [setActive],
   );
@@ -104,13 +120,13 @@ export function TrackGrid({ view, total }: TrackGridProps) {
     },
     [active, scrollRef],
   );
-  const menuTrack = menu ? tracks[menu.position]?.track : undefined;
 
   return (
     <>
       <div
         className={showNumber ? "tracks tracks--numbered" : "tracks"}
         role="grid"
+        aria-multiselectable="true"
         aria-labelledby="view-title"
         aria-describedby="tracks-hint"
         aria-rowcount={total === null ? -1 : total + discRows + 1}
@@ -127,6 +143,7 @@ export function TrackGrid({ view, total }: TrackGridProps) {
             )}
             <span role="columnheader" className="tracks__main">
               {t("library.column.title")}
+              <SelectionCount />
             </span>
             <span role="columnheader" className="tracks__end" title={t("library.column.duration")}>
               <Icon name="clock" />
@@ -140,14 +157,14 @@ export function TrackGrid({ view, total }: TrackGridProps) {
               const row = rows[item.index];
               if (!row) return null;
               if (row.kind === "track") {
-                const { position } = row;
-                const { track } = row.entry;
+                const { entry, position } = row;
+                const { track } = entry;
                 const number =
                   view.kind === "album" ? (track.trackNumber === null ? "" : String(track.trackNumber)) : String(position + 1);
                 return (
                   <TrackRow
                     key={item.key}
-                    track={track}
+                    entry={entry}
                     rowIndex={item.index}
                     position={position}
                     number={showNumber ? number : null}
@@ -187,13 +204,12 @@ export function TrackGrid({ view, total }: TrackGridProps) {
       <p id="tracks-hint" className="visually-hidden">
         {t("library.hint")}
       </p>
-      {menu && menuTrack && (
+      {menu && (
         <TrackMenu
           view={view}
-          track={menuTrack}
           x={menu.x}
           y={menu.y}
-          onPlay={() => play(menu.position)}
+          onPlay={(id) => play(tracks.findIndex((row) => row.id === id))}
           onDetails={setDetails}
           onClose={closeMenu}
         />

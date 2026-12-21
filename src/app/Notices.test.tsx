@@ -56,6 +56,29 @@ describe("Notices", () => {
     expect(document.querySelector(".toast")).toBeNull();
   });
 
+  it("reads out what is plain to see without showing it, again when the words are the same", () => {
+    render(<Notices />);
+    act(() => store().announce("Position 2 of 5"));
+    act(() => vi.advanceTimersByTime(200));
+    expect(screen.getByRole("status")).toHaveTextContent("Position 2 of 5");
+    expect(document.querySelector(".toast")).toBeNull();
+    act(() => store().announce("Position 2 of 5"));
+    expect(screen.getByRole("status")).toBeEmptyDOMElement();
+    act(() => vi.advanceTimersByTime(200));
+    expect(screen.getByRole("status")).toHaveTextContent("Position 2 of 5");
+    act(() => store().say("Added"));
+    act(() => vi.advanceTimersByTime(200));
+    expect(screen.getByRole("status")).toHaveTextContent("Added");
+    act(() => vi.advanceTimersByTime(6000));
+    expect(screen.getByRole("status")).toBeEmptyDOMElement();
+  });
+
+  it("does not blame a folder for a refused argument", () => {
+    render(<Notices />);
+    act(() => store().fail("invalidInput"));
+    expect(document.querySelector(".toast")).toHaveTextContent("Something went wrong");
+  });
+
   it("starts over with the next notice, also when it says the same", () => {
     render(<Notices />);
     act(() => store().say("Added"));

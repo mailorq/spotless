@@ -1,34 +1,51 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { useEffect, useMemo } from "react";
 import { useT } from "../../i18n";
 import type { TrackSummary } from "../../ipc/library";
-import { player } from "../../ipc/player";
-import { albumOf, useBrowseStore, type View } from "../../state/browse";
+import { albumOf, useBrowseStore, useTrackList, type View } from "../../state/browse";
+import { enqueueRows, playRows, playRowsNext } from "../../state/playing";
+import { pickRows, useSelectionStore } from "../../state/selection";
 import { Menu, type MenuItem } from "../../ui/Menu";
-
-function ignore() {}
 
 interface TrackMenuProps {
   view: View;
-  track: TrackSummary;
   x: number;
   y: number;
-  onPlay: () => void;
+  /** Plays the whole list from the row, when it is the only one selected. */
+  onPlay: (id: string) => void;
   onDetails: (track: TrackSummary) => void;
   onClose: (restoreFocus: boolean) => void;
 }
 
-export function TrackMenu({ view, track, x, y, onPlay, onDetails, onClose }: TrackMenuProps) {
-  const { t } = useT();
+/** The actions for the selected rows. It follows the selection, so it never acts on rows that are gone. */
+export function TrackMenu({ view, x, y, onPlay, onDetails, onClose }: TrackMenuProps) {
+  const { t, tn } = useT();
   const openView = useBrowseStore((store) => store.open);
-  const items: MenuItem[] = [
-    { key: "play", label: t("menu.play"), onSelect: onPlay },
-    { key: "next", label: t("menu.playNext"), onSelect: () => player.playNext([track.id]).catch(ignore) },
-    { key: "queue", label: t("menu.enqueue"), onSelect: () => player.enqueue([track.id]).catch(ignore) },
+  const ids = useSelectionStore((store) => store.ids);
+  const items = useTrackList((store) => store.items);
+  const rows = useMemo(() => pickRows(items, ids), [items, ids]);
+  const first = rows[0];
+  const gone = first === undefined;
+
+  useEffect(() => {
+    if (gone) onClose(true);
+  }, [gone, onClose]);
+
+  if (gone) return null;
+  const one = rows.length === 1;
+  const entries: MenuItem[] = [
+    { key: "play", label: t("menu.play"), onSelect: () => (one ? onPlay(first.id) : void playRows(rows)) },
+    { key: "next", label: t("menu.playNext"), onSelect: () => void playRowsNext(rows) },
+    { key: "queue", label: t("menu.enqueue"), onSelect: () => void enqueueRows(rows) },
   ];
-  const album = albumOf(track);
-  if (album && !(view.kind === "album" && view.album.id === album.id)) {
-    items.push({ key: "album", label: t("menu.album"), onSelect: () => openView({ kind: "album", album }) });
+  if (one) {
+    const album = albumOf(first.track);
+    if (album && !(view.kind === "album" && view.album.id === album.id)) {
+      entries.push({ key: "album", label: t("menu.album"), onSelect: () => openView({ kind: "album", album }) });
+    }
+    entries.push({ key: "details", label: t("menu.details"), onSelect: () => onDetails(first.track) });
   }
-  items.push({ key: "details", label: t("menu.details"), onSelect: () => onDetails(track) });
-  return <Menu label={t("menu.label", { title: track.title })} items={items} x={x} y={y} onClose={onClose} />;
+  const label = one ? t("menu.label", { title: first.track.title }) : tn("menu.labelMany", rows.length);
+  const title = one ? undefined : tn("selection.count", rows.length);
+  return <Menu label={label} title={title} items={entries} x={x} y={y} onClose={onClose} />;
 }

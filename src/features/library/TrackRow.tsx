@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { type KeyboardEvent, memo } from "react";
 import { useT } from "../../i18n";
-import type { TrackSummary } from "../../ipc/library";
+import type { ListedTrack } from "../../state/browse";
+import { useSelectionStore } from "../../state/selection";
 import { Cover } from "../../ui/Cover";
 import { Icon } from "../../ui/Icon";
 import { formatTime } from "../player/time";
+import { hasCommand, selectByClick } from "./rowSelection";
 
 export interface TrackRowProps {
-  track: TrackSummary;
+  entry: ListedTrack;
   /** Index among the rendered rows, which also counts disc headings. */
   rowIndex: number;
-  /** Index among the tracks of the list, which is what playing and the menu work with. */
+  /** Index among the tracks of the list, which is what playing works with. */
   position: number;
   /** Shown in the number column; null when the window is too narrow for it. */
   number: string | null;
@@ -22,12 +24,12 @@ export interface TrackRowProps {
   size: number;
   onPlay: (position: number) => void;
   onToggle: () => void;
-  onMenu: (position: number, rowIndex: number, x: number, y: number) => void;
+  onMenu: (id: string, rowIndex: number, x: number, y: number) => void;
   onFocusRow: (rowIndex: number) => void;
 }
 
 export const TrackRow = memo(function TrackRow({
-  track,
+  entry,
   rowIndex,
   position,
   number,
@@ -42,6 +44,8 @@ export const TrackRow = memo(function TrackRow({
   onFocusRow,
 }: TrackRowProps) {
   const { t } = useT();
+  const { id, track } = entry;
+  const selected = useSelectionStore((store) => store.ids.has(id));
   const title = track.title || t("track.unknownTitle");
   const artists = track.artists.length > 0 ? track.artists.join(", ") : t("track.unknownArtist");
   const pause = current && playing;
@@ -54,28 +58,37 @@ export const TrackRow = memo(function TrackRow({
     } else if (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) {
       event.preventDefault();
       const rect = event.currentTarget.getBoundingClientRect();
-      onMenu(position, rowIndex, rect.left + rect.width / 2, rect.top + rect.height / 2);
+      onMenu(id, rowIndex, rect.left + rect.width / 2, rect.top + rect.height / 2);
     }
   };
 
+  let className = "tracks__row";
+  if (current) className += " tracks__row--current";
+  if (selected) className += " tracks__row--selected";
   return (
     <div
       role="row"
       aria-rowindex={rowIndex + 2}
+      aria-selected={selected}
       aria-current={current ? "true" : undefined}
       data-index={rowIndex}
       tabIndex={tabStop ? 0 : -1}
-      className={current ? "tracks__row tracks__row--current" : "tracks__row"}
+      className={className}
       style={{ transform: `translateY(${start}px)`, height: size }}
       onFocus={(event) => {
         if (event.target === event.currentTarget) onFocusRow(rowIndex);
       }}
       onMouseDown={() => onFocusRow(rowIndex)}
-      onDoubleClick={() => onPlay(position)}
+      onClick={(event) => {
+        if (!(event.target as Element).closest("button")) selectByClick(id, event);
+      }}
+      onDoubleClick={(event) => {
+        if (!event.shiftKey && !hasCommand(event)) onPlay(position);
+      }}
       onKeyDown={onKeyDown}
       onContextMenu={(event) => {
         event.preventDefault();
-        onMenu(position, rowIndex, event.clientX, event.clientY);
+        onMenu(id, rowIndex, event.clientX, event.clientY);
       }}
     >
       {number !== null && (
@@ -115,7 +128,7 @@ export const TrackRow = memo(function TrackRow({
           title={t("library.more", { title })}
           onClick={(event) => {
             const rect = event.currentTarget.getBoundingClientRect();
-            onMenu(position, rowIndex, rect.left, rect.bottom);
+            onMenu(id, rowIndex, rect.left, rect.bottom);
           }}
           onDoubleClick={(event) => event.stopPropagation()}
         >

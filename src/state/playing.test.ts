@@ -2,13 +2,16 @@
 import { library } from "../ipc/library";
 import { player } from "../ipc/player";
 import { playlists } from "../ipc/playlists";
-import { album, artist, deferred, entries, pagesOf, playlist, tracks } from "../test-fixtures";
+import { album, artist, deferred, entries, listed, pagesOf, playlist, tracks } from "../test-fixtures";
 import { useBrowseStore, useTrackList } from "./browse";
 import { useNoticeStore } from "./notices";
-import { playView } from "./playing";
+import { enqueueRows, playRows, playRowsNext, playView } from "./playing";
 import { moveInPlaylist } from "./playlists";
 
-vi.mock("../ipc/player", () => ({ player: { playList: vi.fn() } }));
+vi.mock("../ipc/player", () => ({
+  MAX_QUEUE: 5,
+  player: { playList: vi.fn(), playTracks: vi.fn(), playNext: vi.fn(), enqueue: vi.fn() },
+}));
 vi.mock("../ipc/library", () => ({ MAX_PAGE: 500, library: { tracks: vi.fn() }, listenToLibrary: vi.fn() }));
 vi.mock("../ipc/playlists", () => ({ playlists: { list: vi.fn(), tracks: vi.fn(), move: vi.fn() } }));
 
@@ -63,6 +66,25 @@ describe("playing a list", () => {
     await playView(view, null);
     expect(useNoticeStore.getState().notice).toMatchObject({ error: "playlistMissing" });
     expect(useBrowseStore.getState().view).toEqual({ kind: "all" });
+  });
+
+  it("plays, queues and puts next exactly the rows given, up to what a queue holds", async () => {
+    for (const command of [player.playTracks, player.playNext, player.enqueue]) {
+      vi.mocked(command).mockResolvedValue(undefined);
+    }
+    const rows = listed(tracks(8));
+    await playRows([rows[1]!, rows[3]!]);
+    expect(player.playTracks).toHaveBeenCalledWith(["t1", "t3"], 0);
+    await playRowsNext([rows[2]!]);
+    expect(player.playNext).toHaveBeenCalledWith(["t2"]);
+    await enqueueRows(rows);
+    expect(player.enqueue).toHaveBeenCalledWith(["t0", "t1", "t2", "t3", "t4"]);
+  });
+
+  it("says when the queue did not take the rows", async () => {
+    vi.mocked(player.enqueue).mockRejectedValueOnce("invalidInput");
+    await enqueueRows(listed(tracks(1)));
+    expect(useNoticeStore.getState().notice).toMatchObject({ error: "invalidInput" });
   });
 
   it("leaves a missing player to the player bar", async () => {

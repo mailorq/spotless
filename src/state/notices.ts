@@ -8,8 +8,11 @@ export type Notice = { id: number } & ({ text: string } | { error: CommandError 
 interface NoticeStore {
   /** Only the newest is shown. */
   notice: Notice | null;
+  /** Said to screen readers only, about something that is plain to see in the window. */
+  announcement: { id: number; text: string } | null;
   say: (text: string) => void;
   fail: (error: CommandError) => void;
+  announce: (text: string) => void;
   dismiss: () => void;
 }
 
@@ -17,7 +20,9 @@ let lastId = 0;
 
 export const useNoticeStore = create<NoticeStore>((set) => ({
   notice: null,
-  say: (text) => set({ notice: { id: (lastId += 1), text } }),
-  fail: (error) => set({ notice: { id: (lastId += 1), error } }),
+  announcement: null,
+  say: (text) => set({ notice: { id: (lastId += 1), text }, announcement: null }),
+  fail: (error) => set({ notice: { id: (lastId += 1), error }, announcement: null }),
+  announce: (text) => set({ announcement: { id: (lastId += 1), text } }),
   dismiss: () => set({ notice: null }),
 }));

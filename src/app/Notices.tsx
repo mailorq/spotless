@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { useEffect, useState } from "react";
 import { useT } from "../i18n";
-import { ERROR_MESSAGE } from "../i18n/errors";
+import { actionError } from "../i18n/errors";
 import { type Notice, useNoticeStore } from "../state/notices";
 import { Icon } from "../ui/Icon";
 
@@ -18,16 +18,18 @@ const ANNOUNCE_AFTER_MS = 150;
 export function Notices() {
   const { t } = useT();
   const notice = useNoticeStore((store) => store.notice);
+  const latest = useNoticeStore((store) => store.announcement ?? store.notice);
   const [announced, setAnnounced] = useState<Notice | null>(null);
   const text = (shown: Notice | null) =>
-    shown === null ? "" : "error" in shown ? t(ERROR_MESSAGE[shown.error]) : shown.text;
+    shown === null ? "" : "error" in shown ? t(actionError(shown.error)) : shown.text;
 
   useEffect(() => {
-    const timer = setTimeout(() => setAnnounced(notice), notice === null ? 0 : ANNOUNCE_AFTER_MS);
+    const timer = setTimeout(() => setAnnounced(latest), latest === null ? 0 : ANNOUNCE_AFTER_MS);
     return () => clearTimeout(timer);
-  }, [notice]);
+  }, [latest]);
 
-  const current = announced?.id === notice?.id ? announced : null;
+  // Empty in between, so that the same words are read out again.
+  const current = announced?.id === latest?.id ? announced : null;
   const failed = current !== null && "error" in current;
   return (
     <>
