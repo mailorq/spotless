@@ -9,6 +9,7 @@ const en = {
   "common.close": "Close",
   "common.cancel": "Cancel",
   "common.retry": "Try again",
+  "notice.dismiss": "Dismiss",
   "nav.library": "Library",
   "nav.open": "Show the library",
   "nav.close": "Hide the library",

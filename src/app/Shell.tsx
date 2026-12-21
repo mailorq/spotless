@@ -16,6 +16,7 @@ import { connectPlayer } from "../state/player";
 import { connectTools } from "../state/tools";
 import { Icon } from "../ui/Icon";
 import { type Layout, useLayout } from "./layout";
+import { Notices } from "./Notices";
 import { useShortcuts } from "./shortcuts";
 
 const CONNECTIONS = [connectPlayer, connectLibrary, connectImport, connectTools];
@@ -138,6 +139,7 @@ export function Shell() {
       </main>
       {queueOpen && <QueuePanel onDismiss={layout === "wide" ? undefined : closeQueue} />}
       <PlayerBar queueOpen={queueOpen} onToggleQueue={toggleQueue} compact={layout === "narrow"} />
+      <Notices />
       {/* Before the import dialog: it has to close before that one opens over the page. */}
       <ToolsDialog />
       <ImportDialog />
