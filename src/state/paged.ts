@@ -12,7 +12,7 @@ export interface PagedList<T extends { id: string }> {
   complete: boolean;
   loading: boolean;
   error: CommandError | null;
-  /** Changes whenever the list starts over, so answers for an older source are dropped. */
+  /** Changes whenever the rows on their way are outdated, so their answer is dropped. */
   generation: number;
   source: Fetch<T> | null;
   /** Replaces the source and loads its first page. */
@@ -20,101 +20,138 @@ export interface PagedList<T extends { id: string }> {
   /** Loads the next page unless one is on its way or the list is complete. */
   loadMore: () => Promise<void>;
   /**
+   * Loads every page that is left and puts them in place at once. False when a page failed or
+   * the source was replaced in the meantime.
+   */
+  loadAll: () => Promise<boolean>;
+  /**
    * Loads again as many rows as are shown, at least one page, and puts them in place at once:
    * counts that changed are updated and new rows appear, while the rows on screen, and the one
    * that holds the keyboard focus, stay until the new ones arrive.
    */
   refresh: () => Promise<void>;
+  /**
+   * Puts a change made in this window in place at once. Rows on their way may show the list
+   * without it, so they are dropped and asked for again. `more` says that the change added rows
+   * at the end that are not loaded.
+   */
+  edit: (change: (items: T[]) => T[], more?: boolean) => void;
 }
 
 export type PagedListStore<T extends { id: string }> = UseBoundStore<StoreApi<PagedList<T>>>;
 
-/** `onPage` sees every page that arrives for the current source. */
-export function createPagedList<T extends { id: string }>(onPage?: (items: T[]) => void): PagedListStore<T> {
-  return create<PagedList<T>>((set, get) => ({
-    items: [],
-    offset: 0,
-    complete: false,
-    loading: false,
-    error: null,
-    stale: false,
-    generation: 0,
-    source: null,
-    open: (source) => {
-      set((state) => ({
-        source,
-        items: [],
-        offset: 0,
-        complete: false,
-        loading: false,
-        error: null,
-        generation: state.generation + 1,
-      }));
-      return get().loadMore();
-    },
-    loadMore: async () => {
-      const { source, loading, complete, offset, generation } = get();
-      if (!source || loading || complete) {
-        return;
-      }
-      set({ loading: true, error: null });
-      try {
-        const page = await source(PAGE_SIZE, offset);
-        if (get().generation !== generation) {
-          return;
-        }
-        const known = new Set(get().items.map((item) => item.id));
-        // A track added with an older clock lands inside the list and shifts the rows after it
-        // by one; the shifted row would come twice.
-        const fresh = page.filter((item) => !known.has(item.id));
-        set((state) => ({
-          items: fresh.length > 0 ? [...state.items, ...fresh] : state.items,
-          offset: state.offset + page.length,
-          complete: page.length < PAGE_SIZE,
-          loading: false,
-        }));
-        onPage?.(page);
-      } catch (reason) {
-        if (get().generation === generation) {
-          set({ loading: false, error: commandError(reason) });
-        }
-      }
-    },
-    refresh: async () => {
-      const { source, items } = get();
-      if (!source) {
-        return;
-      }
-      // A page on its way may predate the change; its answer is dropped.
-      const generation = get().generation + 1;
-      set({ generation, loading: true, error: null });
-      const wanted = Math.max(items.length, 1);
+/**
+ * `onPage` sees the rows that arrive for the current source. A page is asked for only when
+ * `settled` has nothing to wait for, so it never shows the list between two changes.
+ */
+export function createPagedList<T extends { id: string }>(
+  onPage?: (items: T[]) => void,
+  settled?: () => Promise<void> | null,
+): PagedListStore<T> {
+  return create<PagedList<T>>((set, get) => {
+    let running: { kind: "page" | "all" | "refresh"; done: Promise<void> } | null = null;
+
+    /** The rows from `start` up to `end` or the end of the list; null once they are outdated. */
+    const read = async (source: Fetch<T>, start: number, end: number) => {
+      const { generation } = get();
       const rows: T[] = [];
-      const seen = new Set<string>();
-      let offset = 0;
+      let offset = start;
       let last = false;
-      try {
-        while (!last && offset < wanted) {
-          const page = await source(PAGE_SIZE, offset);
-          if (get().generation !== generation) {
-            return;
-          }
-          for (const item of page) {
-            if (!seen.has(item.id)) {
-              seen.add(item.id);
-              rows.push(item);
-            }
-          }
-          offset += page.length;
-          last = page.length < PAGE_SIZE;
-          onPage?.(page);
-        }
-        set({ items: rows, offset, complete: last, loading: false });
-      } catch (reason) {
-        if (get().generation === generation) {
-          set({ loading: false, error: commandError(reason) });
-        }
+      while (!last && offset < end) {
+        for (let wait = settled?.() ?? null; wait !== null; wait = settled?.() ?? null) await wait;
+        if (get().generation !== generation) return null;
+        const page = await source(PAGE_SIZE, offset);
+        if (get().generation !== generation) return null;
+        for (const row of page) rows.push(row);
+        offset += page.length;
+        last = page.length < PAGE_SIZE;
       }
-    },
-  }));
+      return { rows, offset, last };
+    };
+
+    /** Reads rows and puts them after the ones loaded, or in their place when it starts at 0. */
+    const load = (kind: "page" | "all" | "refresh", start: number, end: number): Promise<void> => {
+      const { source, generation } = get();
+      if (!source) return Promise.resolve();
+      set({ loading: true, error: null });
+      const done = read(source, start, end).then(
+        (result) => {
+          if (result === null) return;
+          const kept = start === 0 ? [] : get().items;
+          const known = new Set(kept.map((item) => item.id));
+          // A track added with an older clock lands inside the list and shifts the rows after it
+          // by one; the shifted row would come twice.
+          const fresh = result.rows.filter((item) => !known.has(item.id) && known.add(item.id));
+          set({
+            items: fresh.length > 0 || start === 0 ? [...kept, ...fresh] : kept,
+            offset: result.offset,
+            complete: result.last,
+            loading: false,
+          });
+          onPage?.(result.rows);
+        },
+        (reason) => {
+          if (get().generation === generation) set({ loading: false, error: commandError(reason) });
+        },
+      );
+      running = { kind, done };
+      return done;
+    };
+
+    return {
+      items: [],
+      offset: 0,
+      complete: false,
+      loading: false,
+      error: null,
+      generation: 0,
+      source: null,
+      open: (source) => {
+        set((state) => ({
+          source,
+          items: [],
+          offset: 0,
+          complete: false,
+          loading: false,
+          error: null,
+          generation: state.generation + 1,
+        }));
+        return get().loadMore();
+      },
+      loadMore: () => {
+        const { loading, complete, offset } = get();
+        return loading || complete ? Promise.resolve() : load("page", offset, offset + 1);
+      },
+      loadAll: async () => {
+        const { source } = get();
+        if (!source) return false;
+        // A change or a refresh drops what is read here, so it goes on until the end is reached.
+        while (get().source === source && !get().complete) {
+          await (get().loading && running ? running.done : load("all", get().offset, Infinity));
+          if (get().error !== null) return false;
+        }
+        return get().source === source;
+      },
+      refresh: () => {
+        // A page on its way may predate the change; its answer is dropped.
+        set((state) => ({ generation: state.generation + 1 }));
+        return load("refresh", 0, Math.max(get().items.length, 1));
+      },
+      edit: (change, more = false) => {
+        const { source, items, offset, complete, loading, generation } = get();
+        if (!source) return;
+        const next = change(items);
+        set({
+          items: next,
+          offset: offset + next.length - items.length,
+          complete: complete && !more,
+          loading: false,
+          generation: generation + 1,
+        });
+        const dropped = loading ? running?.kind : undefined;
+        if (dropped === "refresh") void get().refresh();
+        else if (dropped === "page" || (more && complete)) void get().loadMore();
+      },
+    };
+  });
 }

@@ -4,7 +4,7 @@ import { useLocaleStore } from "../../i18n";
 import { library } from "../../ipc/library";
 import { refreshLibrary, useBrowseStore } from "../../state/browse";
 import { useAlbums, useArtists } from "../../state/library";
-import { album, artist, pagesOf, settle, track } from "../../test-fixtures";
+import { album, artist, deferred, pagesOf, settle, track } from "../../test-fixtures";
 import { LibraryPanel } from "./LibraryPanel";
 import { TrackList } from "./TrackList";
 
@@ -17,12 +17,6 @@ vi.mock("../../ipc/library", () => ({
   library: { tracks: vi.fn(), albumTracks: vi.fn(), artistTracks: vi.fn(), albums: vi.fn(), artists: vi.fn() },
   listenToLibrary: vi.fn(),
 }));
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((done) => (resolve = done));
-  return { promise, resolve };
-}
 
 describe("library refresh after an import", () => {
   beforeEach(() => {

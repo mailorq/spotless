@@ -40,6 +40,17 @@ export function pagesOf<T>(items: readonly T[]) {
   return vi.fn(async (limit: number, offset: number) => items.slice(offset, offset + limit));
 }
 
+/** A promise that is answered by hand, for answers that come late or in another order. */
+export function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((done, fail) => {
+    resolve = done;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
+}
+
 /**
  * Lets pages, events and the scroll work of the list virtualizer finish inside `act`, so their
  * updates land before the test ends rather than in the next one.

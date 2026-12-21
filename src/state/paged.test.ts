@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { pagesOf, track, tracks } from "../test-fixtures";
+import { deferred, pagesOf, track, tracks } from "../test-fixtures";
 import { createPagedList, PAGE_SIZE } from "./paged";
+
+const ids = (list: ReturnType<typeof createPagedList<ReturnType<typeof track>>>) =>
+  list.getState().items.map((item) => item.id);
 
 describe("paged list", () => {
   it("loads one page at a time until a short page ends the list", async () => {
@@ -128,6 +131,143 @@ describe("paged list", () => {
     const list = createPagedList();
     await list.getState().loadMore();
     await list.getState().refresh();
+    list.getState().edit(() => tracks(1));
+    expect(await list.getState().loadAll()).toBe(false);
     expect(list.getState().items).toEqual([]);
+  });
+});
+
+describe("paged list loaded to its end", () => {
+  it("reads the pages that are left and puts them in place once", async () => {
+    const source = pagesOf(tracks(PAGE_SIZE * 3 + 7));
+    const onPage = vi.fn();
+    const list = createPagedList(onPage);
+    await list.getState().open(source);
+    const sizes: number[] = [];
+    const stop = list.subscribe((state) => sizes.push(state.items.length));
+    expect(await list.getState().loadAll()).toBe(true);
+    stop();
+    expect(source).toHaveBeenCalledTimes(4);
+    expect(new Set(sizes)).toEqual(new Set([PAGE_SIZE, PAGE_SIZE * 3 + 7]));
+    expect(onPage).toHaveBeenCalledTimes(2);
+    expect(await list.getState().loadAll()).toBe(true);
+    expect(source).toHaveBeenCalledTimes(4);
+  });
+
+  it("goes on after a page that was on its way and after a refresh that drops its rows", async () => {
+    const rows = tracks(PAGE_SIZE * 2 + 1);
+    const list = createPagedList<ReturnType<typeof track>>();
+    await list.getState().open(pagesOf(rows));
+    void list.getState().loadMore();
+    const all = list.getState().loadAll();
+    rows.push(track("added"));
+    void list.getState().refresh();
+    expect(await all).toBe(true);
+    expect(ids(list)).toEqual(rows.map((row) => row.id));
+  });
+
+  it("says no when a page fails or another list is opened", async () => {
+    const source = pagesOf(tracks(PAGE_SIZE + 1));
+    const list = createPagedList<ReturnType<typeof track>>();
+    await list.getState().open(source);
+    source.mockRejectedValueOnce("storageFailed");
+    expect(await list.getState().loadAll()).toBe(false);
+    expect(list.getState()).toMatchObject({ error: "storageFailed", loading: false });
+    expect(list.getState().items).toHaveLength(PAGE_SIZE);
+
+    const slow = deferred<ReturnType<typeof tracks>>();
+    source.mockReturnValueOnce(slow.promise);
+    const all = list.getState().loadAll();
+    await list.getState().open(pagesOf([track("other")]));
+    slow.resolve(tracks(1));
+    expect(await all).toBe(false);
+    expect(ids(list)).toEqual(["other"]);
+  });
+});
+
+describe("changes made in the window", () => {
+  /** A backend list whose pages show it as it was when they were asked for. */
+  async function opened(count: number) {
+    const rows = tracks(count);
+    const source = pagesOf(rows);
+    const list = createPagedList<ReturnType<typeof track>>();
+    await list.getState().open(source);
+    return { rows, source, list };
+  }
+
+  it("shows a change at once and goes on from the row after the ones loaded", async () => {
+    const { rows, source, list } = await opened(PAGE_SIZE + 3);
+    rows.splice(1, 2);
+    list.getState().edit((items) => items.filter((item) => item.id !== "t1" && item.id !== "t2"));
+    expect(list.getState().items).toHaveLength(PAGE_SIZE - 2);
+    await list.getState().loadMore();
+    expect(source).toHaveBeenLastCalledWith(PAGE_SIZE, PAGE_SIZE - 2);
+    expect(ids(list)).toEqual(rows.map((row) => row.id));
+    expect(list.getState().complete).toBe(true);
+  });
+
+  it("drops a page that was asked for before the change and asks for it again", async () => {
+    const { rows, source, list } = await opened(PAGE_SIZE + 3);
+    const old = deferred<ReturnType<typeof tracks>>();
+    source.mockReturnValueOnce(old.promise);
+    const loading = list.getState().loadMore();
+    // The old page starts at row 500 of a list that has one row less by now.
+    rows.shift();
+    list.getState().edit((items) => items.slice(1));
+    old.resolve(tracks(3, PAGE_SIZE));
+    await loading;
+    await list.getState().loadAll();
+    expect(ids(list)).toEqual(rows.map((row) => row.id));
+    expect(source).toHaveBeenLastCalledWith(PAGE_SIZE, PAGE_SIZE - 1);
+  });
+
+  it("starts a refresh over when a change comes before its answer", async () => {
+    const { rows, source, list } = await opened(3);
+    const old = deferred<ReturnType<typeof tracks>>();
+    source.mockReturnValueOnce(old.promise);
+    const refreshing = list.getState().refresh();
+    const before = [...rows];
+    rows.reverse();
+    rows[0] = { ...rows[0]!, title: "Changed" };
+    list.getState().edit((items) => [...items].reverse());
+    old.resolve(before);
+    await refreshing;
+    await vi.waitFor(() => expect(list.getState().loading).toBe(false));
+    expect(ids(list)).toEqual(["t2", "t1", "t0"]);
+    expect(list.getState().items[0]?.title).toBe("Changed");
+  });
+
+  it("loads rows a change added at the end only when the list was complete", async () => {
+    const { rows, source, list } = await opened(2);
+    rows.push(track("added"));
+    list.getState().edit((items) => items, true);
+    await vi.waitFor(() => expect(ids(list)).toEqual(["t0", "t1", "added"]));
+    expect(source).toHaveBeenLastCalledWith(PAGE_SIZE, 2);
+    expect(list.getState().complete).toBe(true);
+
+    const long = await opened(PAGE_SIZE * 2);
+    long.list.getState().edit((items) => items, true);
+    expect(long.source).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks for pages only between changes", async () => {
+    let change: ReturnType<typeof deferred<void>> | null = deferred<void>();
+    const source = pagesOf(tracks(2));
+    const list = createPagedList<ReturnType<typeof track>>(undefined, () => change?.promise ?? null);
+    const opening = list.getState().open(source);
+    const first = change;
+    change = deferred<void>();
+    const second = change;
+    first.resolve();
+    await first.promise;
+    // Edits while it waits cost no extra request: only the last one is still wanted.
+    list.getState().edit((items) => items);
+    list.getState().edit((items) => items);
+    expect(source).not.toHaveBeenCalled();
+    change = null;
+    second.resolve();
+    await opening;
+    await vi.waitFor(() => expect(list.getState().complete).toBe(true));
+    expect(source).toHaveBeenCalledTimes(1);
   });
 });
