@@ -33,6 +33,8 @@ interface ImportStore {
   phase: ImportPhase;
   /** The choice of the import at hand. */
   storage: Storage;
+  /** Whether the import at hand ends with a playlist of the folder. */
+  playlist: boolean;
   /** What every import starts with, kept across starts. */
   defaultStorage: Storage;
   /** The last command that failed in the current step. */
@@ -44,6 +46,7 @@ interface ImportStore {
   choose: () => Promise<void>;
   stopScan: () => void;
   setStorage: (storage: Storage) => void;
+  setPlaylist: (playlist: boolean) => void;
   setDefaultStorage: (storage: Storage) => void;
   start: () => Promise<void>;
   stop: () => void;
@@ -90,6 +93,7 @@ export const useImportStore = create<ImportStore>((set, get) => {
     visible: false,
     phase: INTRO,
     storage: defaultStorage,
+    playlist: false,
     defaultStorage,
     error: null,
     attempt: 0,
@@ -130,7 +134,7 @@ export const useImportStore = create<ImportStore>((set, get) => {
         set({ phase: INTRO });
         return;
       }
-      set({ phase: { step: "scanning", folder } });
+      set({ phase: { step: "scanning", folder }, playlist: false });
       try {
         const preview = await importer.scan(folder.id);
         if (current()) set({ phase: { step: "preview", folder, preview } });
@@ -145,6 +149,7 @@ export const useImportStore = create<ImportStore>((set, get) => {
       }
     },
     setStorage: (storage) => set({ storage }),
+    setPlaylist: (playlist) => set({ playlist }),
     setDefaultStorage: (storage) => {
       try {
         localStorage.setItem(STORAGE_KEY, storage);
@@ -154,12 +159,12 @@ export const useImportStore = create<ImportStore>((set, get) => {
       set({ defaultStorage: storage });
     },
     start: async () => {
-      const { phase, storage } = get();
+      const { phase, storage, playlist } = get();
       if (phase.step !== "preview") return;
       const current = begin();
       set({ phase: { ...phase, step: "starting" }, error: null });
       try {
-        await importer.start(phase.folder.id, storage);
+        await importer.start(phase.folder.id, storage, playlist);
       } catch (reason) {
         if (current() && get().phase.step === "starting") {
           set({ phase, error: commandError(reason) });

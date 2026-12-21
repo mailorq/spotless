@@ -7,6 +7,7 @@ import type { CommandError } from "../../ipc/invoke";
 import { useImportStore } from "../../state/import";
 import { Icon } from "../../ui/Icon";
 import { FileList } from "./FileList";
+import { PlaylistChoice, PlaylistOutcome } from "./FolderPlaylist";
 import { formatSize } from "./size";
 import { StorageChoice } from "./StorageChoice";
 
@@ -168,6 +169,7 @@ export function PreviewStep({ folder, preview, starting }: { folder: FolderChoic
         </p>
       )}
       {hasAudio && <StorageChoice value={storage} onChange={setStorage} disabled={starting} />}
+      {hasAudio && <PlaylistChoice folder={folder.name} disabled={starting} />}
       <div className="dialog__actions">
         <button type="button" className="button" onClick={hide}>
           {t("common.cancel")}
@@ -270,6 +272,7 @@ export function ReportStep({ report, preview }: { report: ImportFinished; previe
     <>
       <Counts progress={progress} finished />
       {stopped !== null && notTried > 0 && <p className="dialog__summary">{tn("import.notTried", notTried)}</p>}
+      {report.playlist !== null && <PlaylistOutcome made={report.playlist} stopped={stopped} />}
       {preview !== null && <Skipped preview={preview} />}
       {stopped === "noSpace" && (
         <p className="notice notice--warning">

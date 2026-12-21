@@ -20,7 +20,7 @@ const preview: ScanPreview = {
 };
 const folder = { id: 7, name: "Music" };
 const progress = { total: 3, done: 1, imported: 1, duplicates: 0, refused: 0, failed: 0, updated: 0 };
-const report: ImportFinished = { progress: { ...progress, done: 3, imported: 3 }, refused: [], failed: [], stopped: null };
+const report: ImportFinished = { progress: { ...progress, done: 3, imported: 3 }, refused: [], failed: [], stopped: null, playlist: null };
 
 const state = () => useImportStore.getState();
 
@@ -32,6 +32,7 @@ describe("import flow", () => {
       visible: true,
       phase: { step: "intro" },
       storage: "original",
+      playlist: false,
       defaultStorage: "original",
       error: null,
     });
@@ -99,7 +100,7 @@ describe("import flow", () => {
     await state().choose();
     state().setStorage("mp3");
     await state().start();
-    expect(importer.start).toHaveBeenCalledWith(7, "mp3");
+    expect(importer.start).toHaveBeenCalledWith(7, "mp3", false);
     expect(state().phase).toMatchObject({ step: "importing", folder, progress: { total: 3, done: 0 } });
     state().onProgress(progress);
     expect(state().phase).toMatchObject({ step: "importing", progress });
@@ -199,6 +200,30 @@ describe("import flow", () => {
     state().setStorage("mp3");
     await state().choose();
     expect(state().storage).toBe("mp3");
+  });
+
+  it("asks for a playlist only for the folder it was chosen for", async () => {
+    await state().choose();
+    expect(state().playlist).toBe(false);
+    state().setPlaylist(true);
+    // The choice stays while the dialog is hidden and after a start that failed.
+    state().hide();
+    state().show();
+    vi.mocked(importer.start).mockRejectedValueOnce("importRunning");
+    await state().start();
+    await state().start();
+    expect(vi.mocked(importer.start).mock.calls).toEqual([
+      [7, "original", true],
+      [7, "original", true],
+    ]);
+    state().onFinished(report);
+    await state().choose();
+    expect(state().playlist).toBe(false);
+
+    state().setPlaylist(true);
+    await state().choose();
+    await state().start();
+    expect(importer.start).toHaveBeenLastCalledWith(7, "original", false);
   });
 
   it("falls back to the original for an unknown stored format and works without storage", () => {

@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { useEffect } from "react";
 import { useT } from "../../i18n";
-import { useBrowseStore } from "../../state/browse";
 import { useNoticeStore } from "../../state/notices";
-import { type PlaylistDialog, usePlaylistDialogs } from "../../state/playlistDialogs";
+import { type PlaylistDialog, showPlaylist, usePlaylistDialogs, VIEW_FOCUS } from "../../state/playlistDialogs";
 import { createPlaylist, deletePlaylist, renamePlaylist } from "../../state/playlists";
 import { Dialog } from "../../ui/Dialog";
 import { AddToPlaylist } from "./AddToPlaylist";
@@ -13,14 +12,12 @@ import { NameForm } from "./NameForm";
 import { useChange } from "./useChange";
 
 const PANEL_FOCUS = '#library-panel [role="option"][tabindex="0"]';
-const VIEW_FOCUS = "#main";
 
 type DialogOf<K extends PlaylistDialog["kind"]> = Extract<PlaylistDialog, { kind: K }>;
 
 function CreatePlaylist({ dialog }: { dialog: DialogOf<"create"> }) {
   const { t } = useT();
   const close = usePlaylistDialogs((store) => store.close);
-  const openView = useBrowseStore((store) => store.open);
   const { busy, error, run } = useChange(dialog);
   return (
     <>
@@ -36,8 +33,7 @@ function CreatePlaylist({ dialog }: { dialog: DialogOf<"create"> }) {
             () => createPlaylist(name, []),
             (playlist, open) => {
               if (!open) return;
-              openView({ kind: "playlist", playlist });
-              close(VIEW_FOCUS);
+              showPlaylist(playlist);
               useNoticeStore.getState().announce(t("playlist.created", { name: playlist.name }));
             },
           )

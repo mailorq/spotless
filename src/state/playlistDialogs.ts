@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { create } from "zustand";
 import type { PlaylistCard } from "../ipc/playlists";
+import { useBrowseStore } from "./browse";
 
 export type PlaylistDialog =
   | { kind: "create" }
@@ -23,3 +24,11 @@ export const usePlaylistDialogs = create<PlaylistDialogStore>((set) => ({
   open: (dialog) => set({ dialog, focusAfter: null }),
   close: (focusAfter) => set({ dialog: null, focusAfter: focusAfter ?? null }),
 }));
+
+export const VIEW_FOCUS = "#main";
+
+/** Opens the view of a playlist and moves the focus there from the dialog that led to it. */
+export function showPlaylist(playlist: PlaylistCard) {
+  useBrowseStore.getState().open({ kind: "playlist", playlist });
+  usePlaylistDialogs.getState().close(VIEW_FOCUS);
+}

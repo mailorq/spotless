@@ -3,7 +3,8 @@
 // sees or sends a path: a chosen folder is referred to by the id the Rust side hands out.
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import { listenAll } from "./events";
-import { call } from "./invoke";
+import { call, type CommandError } from "./invoke";
+import type { PlaylistCard } from "./playlists";
 
 export interface FolderChoice {
   id: number;
@@ -76,19 +77,32 @@ export interface FileProblem<T> {
   reason: T;
 }
 
+/** What became of the playlist an import was asked to make of its folder. */
+export type FolderPlaylist =
+  | { state: "created"; playlist: PlaylistCard }
+  /** The import stopped, or no file reached the library. */
+  | { state: "skipped" }
+  | { state: "failed"; error: CommandError };
+
 export interface ImportFinished {
   progress: ImportProgress;
   refused: FileProblem<RefusalCode>[];
   failed: FileProblem<FailureCode>[];
   stopped: StopCode | null;
+  /** Null when no playlist was asked for. */
+  playlist: FolderPlaylist | null;
 }
 
 export const importer = {
   /** Opens the system folder dialog; null when the user closed it. */
   chooseFolder: () => call<FolderChoice | null>("import_choose_folder"),
   scan: (folder: number) => call<ScanPreview>("import_scan", { folder }),
-  /** Starts importing what the last scan of `folder` found; progress arrives as events. */
-  start: (folder: number, storage: Storage) => call<null>("import_start", { folder, storage }),
+  /**
+   * Starts importing what the last scan of `folder` found, and with `playlist` makes a playlist
+   * of it afterwards; progress arrives as events.
+   */
+  start: (folder: number, storage: Storage, playlist: boolean) =>
+    call<null>("import_start", { folder, storage, playlist }),
   /** Stops the scan or import that runs, if any. */
   cancel: () => call<null>("import_cancel"),
 };

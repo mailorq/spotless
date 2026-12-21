@@ -197,6 +197,8 @@ const en = {
   "import.storage.mp3Hint": "Takes less space, loses quality.",
   "import.storage.mp3Warning":
     "MP3 discards part of the sound. The library keeps only the converted copy, so the lost quality cannot be restored from it. Lossless files such as FLAC lose the most.",
+  "import.playlist": "Make a playlist from this folder",
+  "import.playlistHint": "It is called “{folder}” and includes tracks that are already in your library.",
   "import.start": "Start import",
   "import.importing": "Importing {folder}",
   "import.importingUnknown": "Importing",
@@ -218,6 +220,11 @@ const en = {
   "import.stopped.failed": "Import stopped by an internal error",
   "import.noSpaceHint":
     "Free some space on the disk of the library, then import the folder again. Files already imported are skipped as duplicates.",
+  "import.openPlaylist": "Open playlist",
+  "import.playlistStopped":
+    "The playlist was not made because the import stopped. Import the folder again to make it.",
+  "import.playlistEmpty": "The playlist was not made because no file could be imported.",
+  "import.playlistFailed": "The playlist could not be made.",
   "import.again": "Import another folder",
   "import.done": "Done",
   "import.refusedList": "Refused files",
@@ -321,6 +328,7 @@ export interface PluralMessages {
   "playlist.movedTo": Plural;
   "import.audioFiles": Plural;
   "import.notTried": Plural;
+  "import.playlistMade": Plural;
 }
 
 const enPlurals: PluralMessages = {
@@ -350,6 +358,10 @@ const enPlurals: PluralMessages = {
   },
   "import.audioFiles": { one: "{count} audio file", other: "{count} audio files" },
   "import.notTried": { one: "{count} file was not tried.", other: "{count} files were not tried." },
+  "import.playlistMade": {
+    one: "Made the playlist “{name}” with {count} track.",
+    other: "Made the playlist “{name}” with {count} tracks.",
+  },
 };
 
 export const LOCALES = ["en"] as const;

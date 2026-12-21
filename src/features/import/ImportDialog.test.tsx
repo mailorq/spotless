@@ -11,7 +11,11 @@ import {
   type ScanPreview,
 } from "../../ipc/import";
 import { COMMAND_ERRORS } from "../../ipc/invoke";
+import { useBrowseStore } from "../../state/browse";
 import { useImportStore } from "../../state/import";
+import { usePlaylists } from "../../state/library";
+import { playlist } from "../../test-fixtures";
+import { PlaylistDialogs } from "../playlists/PlaylistDialogs";
 import { ImportButton } from "./ImportButton";
 import { ImportDialog } from "./ImportDialog";
 
@@ -47,6 +51,20 @@ function renderImport() {
   );
 }
 
+function finish(report: Partial<ImportFinished>) {
+  act(() => {
+    useImportStore.getState().onFinished({
+      progress: { total: 3, done: 3, imported: 3, duplicates: 0, refused: 0, failed: 0, updated: 0 },
+      refused: [],
+      failed: [],
+      stopped: null,
+      playlist: null,
+      ...report,
+    });
+    useImportStore.getState().show();
+  });
+}
+
 async function toPreview() {
   renderImport();
   fireEvent.click(screen.getByRole("button", { name: "Import a folder" }));
@@ -59,7 +77,8 @@ describe("import dialog", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     useLocaleStore.setState({ locale: "en" });
-    useImportStore.setState({ visible: false, phase: { step: "intro" }, storage: "original", error: null });
+    useImportStore.setState({ visible: false, phase: { step: "intro" }, storage: "original", playlist: false, error: null });
+    usePlaylists.setState({ items: [] });
     vi.mocked(importer.chooseFolder).mockResolvedValue(folder);
     vi.mocked(importer.scan).mockResolvedValue(preview);
     vi.mocked(importer.start).mockResolvedValue(null);
@@ -111,7 +130,7 @@ describe("import dialog", () => {
     expect(mp3).toHaveAccessibleDescription(/loses quality.*MP3 discards part of the sound/);
     fireEvent.click(within(dialog).getByRole("button", { name: "Start import" }));
     await flush();
-    expect(importer.start).toHaveBeenCalledWith(4, "mp3");
+    expect(importer.start).toHaveBeenCalledWith(4, "mp3", false);
   });
 
   it("does not offer to start when the folder holds no audio", async () => {
@@ -164,6 +183,7 @@ describe("import dialog", () => {
         refused: [],
         failed: [],
         stopped: null,
+        playlist: null,
       }),
     );
     const skipped = within(screen.getByRole("dialog", { name: "Import finished" })).getByRole("region", {
@@ -182,6 +202,7 @@ describe("import dialog", () => {
       ],
       failed: [{ path: "c/gone.mp3", reason: "io" }],
       stopped: "noSpace",
+      playlist: null,
     };
     renderImport();
     act(() => useImportStore.getState().onFinished(report));
@@ -210,6 +231,7 @@ describe("import dialog", () => {
         refused: [],
         failed: [],
         stopped: "failed",
+        playlist: null,
       }),
     );
     act(() => useImportStore.getState().show());
@@ -226,6 +248,7 @@ describe("import dialog", () => {
         refused: [],
         failed: [],
         stopped: "cancelled",
+        playlist: null,
       }),
     );
     act(() => useImportStore.getState().show());
@@ -245,6 +268,67 @@ describe("import dialog", () => {
     fireEvent.click(screen.getByRole("button", { name: "Stop it" }));
     expect(importer.cancel).toHaveBeenCalledOnce();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("offers to make a playlist of the folder, and only when it is asked for", async () => {
+    const dialog = await toPreview();
+    const box = within(dialog).getByRole("checkbox", { name: /Make a playlist from this folder/ });
+    expect(box).not.toBeChecked();
+    expect(box).toHaveAccessibleDescription(/It is called “Records”/);
+    fireEvent.click(box);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Choose another folder" }));
+    await flush();
+    const next = within(dialog).getByRole("checkbox", { name: /Make a playlist from this folder/ });
+    expect(next).not.toBeChecked();
+    fireEvent.click(next);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Start import" }));
+    await flush();
+    expect(importer.start).toHaveBeenCalledWith(4, "original", true);
+  });
+
+  it("does not offer a playlist of a folder without audio", async () => {
+    vi.mocked(importer.scan).mockResolvedValue({ ...preview, audioFiles: 0, audioBytes: 0, formats: [] });
+    const dialog = await toPreview();
+    expect(within(dialog).queryByRole("checkbox")).not.toBeInTheDocument();
+  });
+
+  it("opens the playlist it has made, under the name it has by then", () => {
+    render(
+      <>
+        <main id="main" tabIndex={-1} />
+        <ImportDialog />
+        <PlaylistDialogs />
+      </>,
+    );
+    const made = playlist("p1", { name: "Records", trackCount: 1 });
+    finish({ playlist: { state: "created", playlist: made } });
+    expect(screen.getByRole("dialog")).toHaveTextContent("Made the playlist “Records” with 1 track.");
+    act(() => usePlaylists.setState({ items: [{ ...made, name: "Old records", trackCount: 3 }] }));
+    expect(screen.getByRole("dialog")).toHaveTextContent("Made the playlist “Old records” with 3 tracks.");
+    fireEvent.click(screen.getByRole("button", { name: "Open playlist" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(useBrowseStore.getState().view).toEqual({
+      kind: "playlist",
+      playlist: { ...made, name: "Old records", trackCount: 3 },
+    });
+    expect(document.activeElement).toHaveAttribute("id", "main");
+  });
+
+  it("says why there is no playlist", () => {
+    renderImport();
+    finish({ stopped: "cancelled", playlist: { state: "skipped" } });
+    expect(screen.getByRole("dialog")).toHaveTextContent(
+      "The playlist was not made because the import stopped. Import the folder again to make it.",
+    );
+    finish({ playlist: { state: "skipped" } });
+    expect(screen.getByRole("dialog")).toHaveTextContent("The playlist was not made because no file could be imported.");
+    finish({ playlist: { state: "failed", error: "noSpace" } });
+    expect(screen.getByRole("dialog")).toHaveTextContent(
+      `The playlist could not be made. ${translate("en", ERROR_MESSAGE.noSpace)}`,
+    );
+    finish({});
+    expect(screen.getByRole("dialog")).not.toHaveTextContent("playlist");
+    expect(screen.queryByRole("button", { name: "Open playlist" })).not.toBeInTheDocument();
   });
 
   it("has words for every refusal and failure", () => {
