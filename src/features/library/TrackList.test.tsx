@@ -173,6 +173,7 @@ describe("TrackList", () => {
       "Play",
       "Play next",
       "Add to queue",
+      "Add to playlist…",
       "Go to album",
       "Track details",
     ]);

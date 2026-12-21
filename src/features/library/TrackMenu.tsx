@@ -4,6 +4,7 @@ import { useT } from "../../i18n";
 import type { TrackSummary } from "../../ipc/library";
 import { albumOf, useBrowseStore, useTrackList, type View } from "../../state/browse";
 import { enqueueRows, playRows, playRowsNext } from "../../state/playing";
+import { usePlaylistDialogs } from "../../state/playlistDialogs";
 import { pickRows, useSelectionStore } from "../../state/selection";
 import { Menu, type MenuItem } from "../../ui/Menu";
 
@@ -21,6 +22,7 @@ interface TrackMenuProps {
 export function TrackMenu({ view, x, y, onPlay, onDetails, onClose }: TrackMenuProps) {
   const { t, tn } = useT();
   const openView = useBrowseStore((store) => store.open);
+  const openDialog = usePlaylistDialogs((store) => store.open);
   const ids = useSelectionStore((store) => store.ids);
   const items = useTrackList((store) => store.items);
   const rows = useMemo(() => pickRows(items, ids), [items, ids]);
@@ -37,6 +39,11 @@ export function TrackMenu({ view, x, y, onPlay, onDetails, onClose }: TrackMenuP
     { key: "play", label: t("menu.play"), onSelect: () => (one ? onPlay(first.id) : void playRows(rows)) },
     { key: "next", label: t("menu.playNext"), onSelect: () => void playRowsNext(rows) },
     { key: "queue", label: t("menu.enqueue"), onSelect: () => void enqueueRows(rows) },
+    {
+      key: "add",
+      label: t("menu.addToPlaylist"),
+      onSelect: () => openDialog({ kind: "add", trackIds: rows.map((row) => row.track.id) }),
+    },
   ];
   if (one) {
     const album = albumOf(first.track);
