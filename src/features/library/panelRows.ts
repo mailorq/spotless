@@ -1,14 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import type { AlbumItem, ArtistItem } from "../../ipc/library";
+import type { PlaylistCard } from "../../ipc/playlists";
 import type { View } from "../../state/browse";
 import { libraryProblem } from "../../state/library";
 import type { PagedList } from "../../state/paged";
 
-export type ListName = "albums" | "artists";
+export interface PanelLists {
+  playlists: PagedList<PlaylistCard>;
+  albums: PagedList<AlbumItem>;
+  artists: PagedList<ArtistItem>;
+}
+
+export type ListName = keyof PanelLists;
 
 export type PanelRow =
   | { kind: "all" }
   | { kind: "heading"; list: ListName }
+  | { kind: "playlist"; playlist: PlaylistCard }
   | { kind: "album"; album: AlbumItem }
   | { kind: "artist"; artist: ArtistItem }
   | { kind: "pending"; list: ListName; failed: boolean };
@@ -31,12 +39,16 @@ function addList<T extends { id: string }>(
 }
 
 /**
- * "All tracks", then the albums, then the artists, each in the order they were added. The
- * artists follow once every album is loaded, because the number of albums is not known before.
+ * "All tracks", then the playlists, the albums and the artists, each in the order they were
+ * added. A list follows once the one before it is loaded to its end, because its length is not
+ * known before.
  */
-export function panelRows(albums: PagedList<AlbumItem>, artists: PagedList<ArtistItem>): PanelRow[] {
+export function panelRows({ playlists, albums, artists }: PanelLists): PanelRow[] {
   const rows: PanelRow[] = [{ kind: "all" }];
-  if (addList(rows, "albums", albums, (album) => ({ kind: "album", album }))) {
+  if (
+    addList(rows, "playlists", playlists, (playlist) => ({ kind: "playlist", playlist })) &&
+    addList(rows, "albums", albums, (album) => ({ kind: "album", album }))
+  ) {
     addList(rows, "artists", artists, (artist) => ({ kind: "artist", artist }));
   }
   return rows;
@@ -48,6 +60,8 @@ export function rowKey(row: PanelRow): string {
       return "all";
     case "heading":
       return `heading:${row.list}`;
+    case "playlist":
+      return `playlist:${row.playlist.id}`;
     case "album":
       return `album:${row.album.id}`;
     case "artist":
@@ -61,6 +75,8 @@ export function isSelected(row: PanelRow, view: View): boolean {
   switch (row.kind) {
     case "all":
       return view.kind === "all";
+    case "playlist":
+      return view.kind === "playlist" && view.playlist.id === row.playlist.id;
     case "album":
       return view.kind === "album" && view.album.id === row.album.id;
     case "artist":

@@ -1,15 +1,32 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useT } from "../../i18n";
+import type { MessageKey } from "../../i18n/messages";
 import { useBrowseStore } from "../../state/browse";
-import { useAlbums, useArtists } from "../../state/library";
+import type { PlaylistCard } from "../../ipc/playlists";
+import { useAlbums, useArtists, usePlaylists } from "../../state/library";
+import { usePlaylistDialogs } from "../../state/playlistDialogs";
+import { Icon } from "../../ui/Icon";
 import { remToPx, useVirtualRows } from "../../ui/useVirtualRows";
+import { PlaylistMenu } from "../playlists/PlaylistMenu";
 import { PanelOption } from "./PanelOption";
-import { isOption, isSelected, type PanelRow, panelRows, rowKey } from "./panelRows";
+import { isOption, isSelected, type ListName, type PanelRow, panelRows, rowKey } from "./panelRows";
 
 const OPTION_REM = 4;
 const HEADING_REM = 2.5;
 const DIVIDER_REM = 1;
+
+const HEADING: Record<ListName, MessageKey> = {
+  playlists: "nav.playlists",
+  albums: "nav.albums",
+  artists: "nav.artists",
+};
+
+interface MenuState {
+  playlist: PlaylistCard;
+  x: number;
+  y: number;
+}
 
 interface LibraryPanelProps {
   /** Covers only, without titles; the names stay available to assistive technology and as tooltips. */
@@ -20,19 +37,23 @@ interface LibraryPanelProps {
 
 export function LibraryPanel({ collapsed, onNavigate }: LibraryPanelProps) {
   const { t } = useT();
+  const playlists = usePlaylists();
   const albums = useAlbums();
   const artists = useArtists();
   const view = useBrowseStore((store) => store.view);
   const open = useBrowseStore((store) => store.open);
+  const openDialog = usePlaylistDialogs((store) => store.open);
   const [rem] = useState(() => remToPx(1));
-  const rows = useMemo(() => panelRows(albums, artists), [albums, artists]);
+  const [menu, setMenu] = useState<MenuState | null>(null);
+  const lists = useMemo(() => ({ playlists, albums, artists }), [playlists, albums, artists]);
+  const rows = useMemo(() => panelRows(lists), [lists]);
   // Position of each option among the options, for `aria-posinset`.
   const positions = useMemo(() => {
     const map = new Map<PanelRow, number>();
     rows.filter(isOption).forEach((row, index) => map.set(row, index + 1));
     return map;
   }, [rows]);
-  const complete = albums.complete && artists.complete;
+  const complete = playlists.complete && albums.complete && artists.complete;
 
   // The virtualizer measures every row again when these change.
   const estimateSize = useCallback(
@@ -69,16 +90,17 @@ export function LibraryPanel({ collapsed, onNavigate }: LibraryPanelProps) {
   const end = virtualizer.range?.endIndex ?? 0;
   useEffect(() => {
     if (end < rows.length - 4) return;
-    const next = !albums.complete ? albums : artists;
-    if (!next.complete && !next.loading && next.error === null) {
-      void next.loadMore();
-    }
-  }, [end, rows.length, albums, artists]);
+    const next = [lists.playlists, lists.albums, lists.artists].find((list) => !list.complete);
+    if (next && !next.loading && next.error === null) void next.loadMore();
+  }, [end, rows.length, lists]);
 
   const activate = (row: PanelRow) => {
     switch (row.kind) {
       case "all":
         open({ kind: "all" });
+        break;
+      case "playlist":
+        open({ kind: "playlist", playlist: row.playlist });
         break;
       case "album":
         open({ kind: "album", album: row.album });
@@ -87,7 +109,7 @@ export function LibraryPanel({ collapsed, onNavigate }: LibraryPanelProps) {
         open({ kind: "artist", artist: row.artist });
         break;
       case "pending":
-        void (row.list === "albums" ? albums : artists).loadMore();
+        void lists[row.list].loadMore();
         return;
       default:
         return;
@@ -95,17 +117,40 @@ export function LibraryPanel({ collapsed, onNavigate }: LibraryPanelProps) {
     onNavigate?.();
   };
 
+  const openMenu = (playlist: PlaylistCard, index: number, x: number, y: number) => {
+    setActive(index);
+    setMenu({ playlist, x, y });
+  };
+  const closeMenu = useCallback(
+    (restoreFocus: boolean) => {
+      setMenu(null);
+      if (restoreFocus) scrollRef.current?.querySelector<HTMLElement>(`[data-index="${active}"]`)?.focus();
+    },
+    [active, scrollRef],
+  );
+
   return (
     <div className={collapsed ? "panel panel--collapsed" : "panel"}>
-      <h2 id="panel-title" className={collapsed ? "visually-hidden" : "panel__title"}>
-        {t("nav.library")}
-      </h2>
+      <div className="panel__head">
+        <h2 id="panel-title" className={collapsed ? "visually-hidden" : "panel__title"}>
+          {t("nav.library")}
+        </h2>
+        <button
+          type="button"
+          className="icon-button"
+          aria-label={t("playlist.new")}
+          title={t("playlist.new")}
+          onClick={() => openDialog({ kind: "create" })}
+        >
+          <Icon name="plus" />
+        </button>
+      </div>
       <div
         ref={scrollRef}
         className="panel__list"
         role="listbox"
         aria-labelledby="panel-title"
-        aria-busy={albums.loading || artists.loading}
+        aria-busy={playlists.loading || albums.loading || artists.loading}
         onKeyDown={onKeyDown}
       >
         <div className="virtual" style={{ height: virtualizer.getTotalSize() }}>
@@ -116,7 +161,7 @@ export function LibraryPanel({ collapsed, onNavigate }: LibraryPanelProps) {
             if (row.kind === "heading") {
               return (
                 <div key={item.key} className="panel__heading" style={style} role="presentation" aria-hidden="true">
-                  {!collapsed && (row.list === "albums" ? t("nav.albums") : t("nav.artists"))}
+                  {!collapsed && t(HEADING[row.list])}
                 </div>
               );
             }
@@ -140,11 +185,13 @@ export function LibraryPanel({ collapsed, onNavigate }: LibraryPanelProps) {
                 style={style}
                 onFocus={setActive}
                 onActivate={activate}
+                onMenu={openMenu}
               />
             );
           })}
         </div>
       </div>
+      {menu && <PlaylistMenu playlist={menu.playlist} from="panel" x={menu.x} y={menu.y} onClose={closeMenu} />}
     </div>
   );
 }

@@ -3,7 +3,7 @@ import { act, render, screen } from "@testing-library/react";
 import { useLocaleStore } from "../../i18n";
 import { library } from "../../ipc/library";
 import { refreshLibrary, useBrowseStore } from "../../state/browse";
-import { useAlbums, useArtists } from "../../state/library";
+import { useAlbums, useArtists, usePlaylists } from "../../state/library";
 import { album, artist, deferred, pagesOf, settle, track } from "../../test-fixtures";
 import { LibraryPanel } from "./LibraryPanel";
 import { TrackList } from "./TrackList";
@@ -56,6 +56,7 @@ describe("library refresh after an import", () => {
 
   it("keeps the artists in the library panel while the albums load again", async () => {
     await act(async () => {
+      await usePlaylists.getState().open(pagesOf([]));
       await useAlbums.getState().open(pagesOf([album("al1")]));
       await useArtists.getState().open(pagesOf([artist("ar1", { name: "Solo" })]));
     });

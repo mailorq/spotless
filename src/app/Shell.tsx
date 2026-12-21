@@ -10,7 +10,7 @@ import { QueuePanel } from "../features/queue/QueuePanel";
 import { SettingsButton } from "../features/settings/SettingsButton";
 import { ToolsDialog } from "../features/tools/ToolsDialog";
 import { useT } from "../i18n";
-import { connectLibrary } from "../state/browse";
+import { connectLibrary, useBrowseStore, viewKey } from "../state/browse";
 import { connectImport } from "../state/import";
 import { useLocationStore } from "../state/location";
 import { connectPlayer } from "../state/player";
@@ -67,6 +67,15 @@ export function Shell() {
       focusAfterOpen.current = null;
     }
   });
+
+  // The panel covers the list in a narrow window, also when a new playlist opens behind it.
+  useEffect(
+    () =>
+      useBrowseStore.subscribe(({ view }, before) => {
+        if (viewKey(view) !== viewKey(before.view)) setDrawerChoice(false);
+      }),
+    [],
+  );
 
   const toggleQueue = () => {
     if (!queueOpen && layout !== "wide") focusAfterOpen.current = "#queue-panel";

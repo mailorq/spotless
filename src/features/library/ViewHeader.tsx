@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { useState } from "react";
 import { useT } from "../../i18n";
 import type { View } from "../../state/browse";
 import { Cover, initialOf } from "../../ui/Cover";
 import { Icon } from "../../ui/Icon";
+import { PlaylistMenu } from "../playlists/PlaylistMenu";
 
 interface ViewHeaderProps {
   view: View;
@@ -13,6 +15,7 @@ interface ViewHeaderProps {
 
 export function ViewHeader({ view, count, onPlay }: ViewHeaderProps) {
   const { t, tn, locale } = useT();
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const meta: string[] = [];
   let kind: string | null = null;
   let title: string;
@@ -59,6 +62,35 @@ export function ViewHeader({ view, count, onPlay }: ViewHeaderProps) {
           <Icon name="play" />
           {t("view.playAll")}
         </button>
+      )}
+      {view.kind === "playlist" && (
+        <button
+          id="playlist-more"
+          type="button"
+          className="icon-button view__more"
+          aria-label={t("library.more", { title })}
+          aria-haspopup="menu"
+          aria-expanded={menu !== null}
+          title={t("view.more")}
+          onClick={(event) => {
+            const rect = event.currentTarget.getBoundingClientRect();
+            setMenu({ x: rect.left, y: rect.bottom });
+          }}
+        >
+          <Icon name="more" />
+        </button>
+      )}
+      {menu && view.kind === "playlist" && (
+        <PlaylistMenu
+          playlist={view.playlist}
+          from="view"
+          x={menu.x}
+          y={menu.y}
+          onClose={(restoreFocus) => {
+            setMenu(null);
+            if (restoreFocus) document.getElementById("playlist-more")?.focus();
+          }}
+        />
       )}
     </div>
   );

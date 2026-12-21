@@ -662,9 +662,21 @@ input[type="radio"] {
   padding-top: var(--space-2);
 }
 
+.panel__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: 0 var(--space-3) var(--space-2) var(--space-4);
+}
+
+.panel--collapsed .panel__head {
+  justify-content: center;
+  padding-inline: 0;
+}
+
 .panel__title {
   margin: 0;
-  padding: var(--space-2) var(--space-4) var(--space-3);
   font-family: var(--font-display);
   font-size: var(--text-lg);
   font-weight: var(--weight-heavy);
@@ -823,8 +835,13 @@ input[type="radio"] {
   font-size: var(--text-sm);
 }
 
-.view__play {
+.view__play,
+.view__more {
   flex: none;
+}
+
+.view__play + .view__more {
+  margin-left: calc(var(--space-2) - var(--space-6));
 }
 
 .shell[data-layout="medium"] {
