@@ -12,17 +12,28 @@ interface NoticeStore {
   announcement: { id: number; text: string } | null;
   say: (text: string) => void;
   fail: (error: CommandError) => void;
-  announce: (text: string) => void;
+  /** Returns the id to retract it by. */
+  announce: (text: string) => number;
+  /** Takes back an announcement that no longer holds, unless something else was said since. */
+  retract: (id: number) => void;
   dismiss: () => void;
 }
 
 let lastId = 0;
+
+/** Tells whether anything was said since an earlier call. */
+export const lastNoticeId = () => lastId;
 
 export const useNoticeStore = create<NoticeStore>((set) => ({
   notice: null,
   announcement: null,
   say: (text) => set({ notice: { id: (lastId += 1), text }, announcement: null }),
   fail: (error) => set({ notice: { id: (lastId += 1), error }, announcement: null }),
-  announce: (text) => set({ announcement: { id: (lastId += 1), text } }),
+  announce: (text) => {
+    lastId += 1;
+    set({ announcement: { id: lastId, text } });
+    return lastId;
+  },
+  retract: (id) => set(({ announcement }) => (announcement?.id === id ? { announcement: null } : {})),
   dismiss: () => set({ notice: null }),
 }));

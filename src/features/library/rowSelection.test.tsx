@@ -157,7 +157,22 @@ describe("selecting rows", () => {
       press("ArrowDown");
       expect(screen.queryByText(/tracks? selected/)).not.toBeInTheDocument();
       act(() => vi.advanceTimersByTime(1000));
-      expect(useNoticeStore.getState().announcement).toMatchObject({ text: "3 tracks selected" });
+      expect(useNoticeStore.getState().announcement).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not read the count over what was said since the selection changed", async () => {
+    await showTracks(tracks(10));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      act(() => row("t0").focus());
+      press("ArrowDown", { shiftKey: true });
+      act(() => void useNoticeStore.getState().announce("Moved 2 tracks to position 3"));
+      act(() => vi.advanceTimersByTime(1000));
+      press("Escape");
+      expect(useNoticeStore.getState().announcement).toMatchObject({ text: "Moved 2 tracks to position 3" });
     } finally {
       vi.useRealTimers();
     }
