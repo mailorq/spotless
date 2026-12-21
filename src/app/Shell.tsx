@@ -5,6 +5,7 @@ import { ImportDialog } from "../features/import/ImportDialog";
 import { LibraryPanel } from "../features/library/LibraryPanel";
 import { TrackList } from "../features/library/TrackList";
 import { PlayerBar } from "../features/player/PlayerBar";
+import { PlaylistDialogs } from "../features/playlists/PlaylistDialogs";
 import { QueuePanel } from "../features/queue/QueuePanel";
 import { SettingsButton } from "../features/settings/SettingsButton";
 import { ToolsDialog } from "../features/tools/ToolsDialog";
@@ -140,6 +141,7 @@ export function Shell() {
       {queueOpen && <QueuePanel onDismiss={layout === "wide" ? undefined : closeQueue} />}
       <PlayerBar queueOpen={queueOpen} onToggleQueue={toggleQueue} compact={layout === "narrow"} />
       <Notices />
+      <PlaylistDialogs />
       {/* Before the import dialog: it has to close before that one opens over the page. */}
       <ToolsDialog />
       <ImportDialog />

@@ -1537,6 +1537,102 @@ input[type="radio"] {
   font-size: var(--text-xs);
 }
 
+/* A labelled text field. */
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin-bottom: var(--space-4);
+}
+
+.field__label {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-strong);
+}
+
+.field__input {
+  min-height: var(--control);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+}
+
+.field__input[aria-invalid="true"] {
+  border-color: var(--color-danger);
+}
+
+.field__problem {
+  margin: 0;
+  font-size: var(--text-sm);
+}
+
+/* Choice of a playlist. */
+
+.dialog__text--name {
+  overflow-wrap: anywhere;
+}
+
+.picker {
+  max-height: min(24rem, 45vh);
+  overflow-y: auto;
+}
+
+.picker__new,
+.picker__option {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.picker__new {
+  width: 100%;
+  height: var(--row-height);
+  border: 0;
+  background: transparent;
+  font-size: var(--text-md);
+  text-align: start;
+}
+
+.picker__new:hover,
+.picker__option:hover {
+  background: var(--state-hover);
+}
+
+.picker__new:active,
+.picker__option:active {
+  background: var(--state-pressed);
+}
+
+.picker__new:focus-visible,
+.picker__option:focus-visible {
+  outline-offset: -2px;
+}
+
+.picker__plus {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--cover-row);
+  height: var(--cover-row);
+  border-radius: var(--radius-xs);
+  background: var(--color-surface-raised);
+}
+
+.picker__status {
+  margin: var(--space-2) 0 0;
+}
+
+.picker__status:empty {
+  margin: 0;
+}
+
 /* Offer and installation of ffmpeg. */
 
 .tools__privacy {

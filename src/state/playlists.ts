@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { commandError, type CommandError } from "../ipc/invoke";
-import { type AddOutcome, type OnDuplicates, type PlaylistCard, playlists } from "../ipc/playlists";
+import {
+  type AddOutcome,
+  MAX_PLAYLIST_TRACKS,
+  type OnDuplicates,
+  type PlaylistCard,
+  playlists,
+} from "../ipc/playlists";
 import {
   type ListedTrack,
   openPlaylist,
@@ -78,9 +84,15 @@ async function send<T>(id: string | null, change: () => Promise<T>): Promise<T> 
   }
 }
 
+/** More tracks than any playlist holds are refused here: the command takes them for a broken call. */
+function fits(trackIds: readonly string[]) {
+  if (trackIds.length > MAX_PLAYLIST_TRACKS) throw "playlistFull" satisfies CommandError;
+}
+
 /** Makes a playlist of the tracks; it joins the end of the list, where the newest one is. */
 export function createPlaylist(name: string, trackIds: string[]): Promise<PlaylistCard> {
   return send(null, async () => {
+    fits(trackIds);
     const created = await playlists.create(name, trackIds);
     // While pages are left, the last of them brings it.
     if (usePlaylists.getState().complete) usePlaylists.getState().edit((cards) => [...cards, created]);
@@ -110,6 +122,7 @@ export function deletePlaylist(id: string): Promise<void> {
 
 export function addToPlaylist(id: string, trackIds: string[], duplicates: OnDuplicates): Promise<AddOutcome> {
   return send(id, async () => {
+    fits(trackIds);
     const outcome = await playlists.add(id, trackIds, duplicates);
     if (outcome.added > 0) {
       editCard(id, (card) => ({ ...card, trackCount: card.trackCount + outcome.added }));

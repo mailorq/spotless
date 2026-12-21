@@ -7,6 +7,9 @@ import type { TrackSummary } from "./library";
 /** The longest name, in characters. */
 export const MAX_PLAYLIST_NAME = 200;
 
+/** The most tracks one playlist holds (`MAX_PLAYLIST_ITEMS` in crates/storage). */
+export const MAX_PLAYLIST_TRACKS = 100_000;
+
 export interface PlaylistCard {
   id: string;
   name: string;

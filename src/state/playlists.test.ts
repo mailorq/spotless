@@ -21,6 +21,7 @@ vi.mock("../ipc/library", () => ({
   listenToLibrary: vi.fn(),
 }));
 vi.mock("../ipc/playlists", () => ({
+  MAX_PLAYLIST_TRACKS: 1000,
   playlists: {
     list: vi.fn(),
     tracks: vi.fn(),
@@ -318,6 +319,14 @@ describe("playlist changes", () => {
     await idle();
     expect(shown()).toBe("a c");
     expect(library.albums).toHaveBeenCalled();
+  });
+
+  it("refuses more tracks than a playlist holds without asking the backend", async () => {
+    const ids = tracks(1001).map(({ id }) => id);
+    await expect(addToPlaylist("pl1", ids, "ask")).rejects.toBe("playlistFull");
+    await expect(createPlaylist("Everything", ids)).rejects.toBe("playlistFull");
+    expect(playlists.add).not.toHaveBeenCalled();
+    expect(playlists.create).not.toHaveBeenCalled();
   });
 
   it("leaves the lists alone when a playlist is full", async () => {

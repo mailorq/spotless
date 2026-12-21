@@ -15,6 +15,7 @@ const en = {
   "nav.close": "Hide the library",
   "nav.allTracks": "All tracks",
   "nav.allTracksCaption": "In the order they were added",
+  "nav.playlists": "Playlists",
   "nav.albums": "Albums",
   "nav.artists": "Artists",
   "nav.loading": "Loading…",
@@ -53,6 +54,28 @@ const en = {
   "menu.enqueue": "Add to queue",
   "menu.album": "Go to album",
   "menu.details": "Track details",
+  "menu.addToPlaylist": "Add to playlist…",
+  "playlist.new": "New playlist",
+  "playlist.name": "Name",
+  "playlist.nameEmpty": "Give the playlist a name.",
+  "playlist.create": "Create",
+  "playlist.created": "Playlist “{name}” is ready",
+  "playlist.renameTitle": "Rename playlist",
+  "playlist.rename": "Rename",
+  "playlist.deleteTitle": "Delete “{name}”?",
+  "playlist.deleteText": "Only the playlist goes. Its tracks stay in your library.",
+  "playlist.deleteConfirm": "Delete playlist",
+  "playlist.deleted": "Playlist “{name}” is deleted",
+  "playlist.add": "Add to playlist",
+  "playlist.find": "Find a playlist",
+  "playlist.noMatch": "No playlist has this in its name.",
+  "playlist.listFailed": "The playlists could not be loaded.",
+  "playlist.back": "Back",
+  "playlist.addAgain": "Add again",
+  "playlist.doNotAdd": "Do not add",
+  "playlist.addAll": "Add all",
+  "playlist.addNew": "Add only the new ones",
+  "playlist.addedNone": "Nothing new to add: “{name}” already has these tracks",
   "details.title": "Track details",
   "details.artists": "Artists",
   "details.album": "Album",
@@ -276,6 +299,10 @@ export interface PluralMessages {
   "tracks.count": Plural;
   "selection.count": Plural;
   "menu.labelMany": Plural;
+  "playlist.newWith": Plural;
+  "playlist.duplicatesAll": Plural;
+  "playlist.duplicatesSome": Plural;
+  "playlist.added": Plural;
   "import.audioFiles": Plural;
   "import.notTried": Plural;
 }
@@ -286,6 +313,16 @@ const enPlurals: PluralMessages = {
   "tracks.count": { one: "{count} track", other: "{count} tracks" },
   "selection.count": { one: "{count} track selected", other: "{count} tracks selected" },
   "menu.labelMany": { one: "Actions for {count} track", other: "Actions for {count} tracks" },
+  "playlist.newWith": { one: "{count} track goes into it.", other: "{count} tracks go into it." },
+  "playlist.duplicatesAll": {
+    one: "This track is already in “{name}”.",
+    other: "All {count} tracks are already in “{name}”.",
+  },
+  "playlist.duplicatesSome": {
+    one: "{count} of {total} tracks is already in “{name}”.",
+    other: "{count} of {total} tracks are already in “{name}”.",
+  },
+  "playlist.added": { one: "Added {count} track to “{name}”", other: "Added {count} tracks to “{name}”" },
   "import.audioFiles": { one: "{count} audio file", other: "{count} audio files" },
   "import.notTried": { one: "{count} file was not tried.", other: "{count} files were not tried." },
 };
