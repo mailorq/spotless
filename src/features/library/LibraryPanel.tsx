@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useT } from "../../i18n";
 import { useBrowseStore } from "../../state/browse";
 import { useAlbums, useArtists } from "../../state/library";
-import { Cover, initialOf } from "../../ui/Cover";
 import { remToPx, useVirtualRows } from "../../ui/useVirtualRows";
+import { PanelOption } from "./PanelOption";
 import { isOption, isSelected, type PanelRow, panelRows, rowKey } from "./panelRows";
 
 const OPTION_REM = 4;
@@ -19,7 +19,7 @@ interface LibraryPanelProps {
 }
 
 export function LibraryPanel({ collapsed, onNavigate }: LibraryPanelProps) {
-  const { t, locale } = useT();
+  const { t } = useT();
   const albums = useAlbums();
   const artists = useArtists();
   const view = useBrowseStore((store) => store.view);
@@ -34,22 +34,31 @@ export function LibraryPanel({ collapsed, onNavigate }: LibraryPanelProps) {
   }, [rows]);
   const complete = albums.complete && artists.complete;
 
+  // The virtualizer measures every row again when these change.
+  const estimateSize = useCallback(
+    (index: number) => {
+      const kind = rows[index]?.kind;
+      if (kind === "heading") return (collapsed ? DIVIDER_REM : HEADING_REM) * rem;
+      if (kind === "pending") return HEADING_REM * rem;
+      return OPTION_REM * rem;
+    },
+    [rows, collapsed, rem],
+  );
+  const getItemKey = useCallback(
+    (index: number) => {
+      const row = rows[index];
+      return row ? rowKey(row) : index;
+    },
+    [rows],
+  );
   const focusable = (index: number) => {
     const row = rows[index];
     return row !== undefined && isOption(row);
   };
   const { scrollRef, virtualizer, active, setActive, onKeyDown } = useVirtualRows({
     count: rows.length,
-    estimateSize: (index) => {
-      const kind = rows[index]?.kind;
-      if (kind === "heading") return (collapsed ? DIVIDER_REM : HEADING_REM) * rem;
-      if (kind === "pending") return HEADING_REM * rem;
-      return OPTION_REM * rem;
-    },
-    getItemKey: (index) => {
-      const row = rows[index];
-      return row ? rowKey(row) : index;
-    },
+    estimateSize,
+    getItemKey,
     focusable,
   });
 
@@ -86,22 +95,6 @@ export function LibraryPanel({ collapsed, onNavigate }: LibraryPanelProps) {
     onNavigate?.();
   };
 
-  const describe = (row: PanelRow): { title: string; caption: string } => {
-    switch (row.kind) {
-      case "all":
-        return { title: t("nav.allTracks"), caption: t("nav.allTracksCaption") };
-      case "album":
-        return {
-          title: row.album.title,
-          caption: row.album.artist ? t("card.albumBy", { artist: row.album.artist }) : t("card.album"),
-        };
-      case "artist":
-        return { title: row.artist.name, caption: t("card.artist") };
-      default:
-        return { title: "", caption: "" };
-    }
-  };
-
   return (
     <div className={collapsed ? "panel panel--collapsed" : "panel"}>
       <h2 id="panel-title" className={collapsed ? "visually-hidden" : "panel__title"}>
@@ -134,47 +127,20 @@ export function LibraryPanel({ collapsed, onNavigate }: LibraryPanelProps) {
                 </div>
               );
             }
-            const selected = isSelected(row, view);
-            const { title, caption } = describe(row);
             return (
-              <div
+              <PanelOption
                 key={item.key}
-                role="option"
-                data-index={item.index}
-                aria-label={row.kind === "pending" ? t("nav.failed") : `${title}, ${caption}`}
-                aria-selected={selected}
-                aria-posinset={positions.get(row)}
-                aria-setsize={complete ? positions.size : -1}
-                tabIndex={item.index === active ? 0 : -1}
-                className={selected ? "card card--selected" : "card"}
+                row={row}
+                index={item.index}
+                selected={isSelected(row, view)}
+                collapsed={collapsed}
+                position={positions.get(row)}
+                setSize={complete ? positions.size : -1}
+                tabStop={item.index === active}
                 style={style}
-                title={collapsed ? `${title}\n${caption}` : undefined}
-                onFocus={() => setActive(item.index)}
-                onClick={() => activate(row)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" || event.key === " ") {
-                    event.preventDefault();
-                    activate(row);
-                  }
-                }}
-              >
-                {row.kind === "all" && <Cover seed="all" size="card" glyph="note" accent />}
-                {row.kind === "album" && <Cover seed={row.album.id} size="card" />}
-                {row.kind === "artist" && (
-                  <Cover seed={row.artist.id} size="card" round letter={initialOf(row.artist.name, locale)} />
-                )}
-                {row.kind === "pending" && <span className="card__retry" aria-hidden="true" />}
-                <span className={collapsed ? "visually-hidden" : "card__text"}>
-                  {row.kind === "pending" ? (
-                    <span className="card__caption">{t("nav.failed")}</span>
-                  ) : (
-                    <>
-                      <span className="card__title">{title}</span>
-                      <span className="card__caption">{caption}</span>
-                    </>
-                  )}
-                </span>
-              </div>
+                onFocus={setActive}
+                onActivate={activate}
+              />
             );
           })}
         </div>
