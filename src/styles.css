@@ -359,7 +359,8 @@ select {
 }
 
 input[type="range"],
-input[type="radio"] {
+input[type="radio"],
+input[type="checkbox"] {
   accent-color: var(--color-accent);
 }
 
@@ -1496,10 +1497,15 @@ input[type="radio"] {
   font-size: var(--text-sm);
 }
 
+.notice:has(> .button) {
+  align-items: center;
+}
+
 .notice > p,
 .notice > span {
   flex: 1 1 12rem;
   margin: 0;
+  overflow-wrap: anywhere;
 }
 
 .notice--warning {
@@ -1544,6 +1550,7 @@ input[type="radio"] {
 }
 
 .choice__option input {
+  flex: none;
   width: 1rem;
   height: 1rem;
   margin: 0.15rem 0 0;
@@ -1559,6 +1566,7 @@ input[type="radio"] {
 }
 
 .choice__hint {
+  overflow-wrap: anywhere;
   color: var(--color-text-muted);
   font-size: var(--text-sm);
 }

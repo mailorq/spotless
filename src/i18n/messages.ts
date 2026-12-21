@@ -198,7 +198,7 @@ const en = {
   "import.storage.mp3Warning":
     "MP3 discards part of the sound. The library keeps only the converted copy, so the lost quality cannot be restored from it. Lossless files such as FLAC lose the most.",
   "import.playlist": "Make a playlist from this folder",
-  "import.playlistHint": "It is called “{folder}” and includes tracks that are already in your library.",
+  "import.playlistHint": "It is called “{folder}” and keeps the order of the files.",
   "import.start": "Start import",
   "import.importing": "Importing {folder}",
   "import.importingUnknown": "Importing",
