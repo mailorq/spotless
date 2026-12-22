@@ -132,6 +132,23 @@ describe("the covers of a view", () => {
     expect(useNoticeStore.getState().announcement?.text).toContain("is removed");
   });
 
+  it("cannot be changed again before the last change is done", async () => {
+    const answer = deferred<null>();
+    vi.mocked(playlists.chooseCover).mockReturnValueOnce(answer.promise);
+    await showPlaylist([track("a")], playlist("pl1", { name: "Road", trackCount: 1, cover: "own", ownCover: true }));
+    const openMenu = () => fireEvent.click(screen.getByRole("button", { name: "More actions for Road" }));
+    const item = (name: string) => screen.getByRole("menuitem", { name });
+    openMenu();
+    await act(async () => fireEvent.click(item("Change cover…")));
+    openMenu();
+    expect(item("Change cover…")).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(item("Remove cover"));
+    expect(item("Remove cover")).toHaveAttribute("aria-disabled", "true");
+    expect(playlists.removeCover).not.toHaveBeenCalled();
+    await act(async () => answer.resolve(null));
+    expect(item("Remove cover")).not.toHaveAttribute("aria-disabled");
+  });
+
   it("say nothing when the user closes the file dialog", async () => {
     vi.mocked(playlists.chooseCover).mockResolvedValue(null);
     await showPlaylist([track("a", { cover: "c1" })], playlist("pl1", { name: "Road", cover: "c1" }));

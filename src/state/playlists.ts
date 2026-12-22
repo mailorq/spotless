@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { create } from "zustand";
 import { commandError, type CommandError } from "../ipc/invoke";
 import {
   type AddOutcome,
@@ -166,12 +167,12 @@ export function addToPlaylist(id: string, trackIds: string[], duplicates: OnDupl
 }
 
 /** One cover is changed at a time: the system shows one file dialog, and a picture takes a moment to convert. */
-let changingCover = false;
+export const useCoverChange = create<{ running: boolean }>(() => ({ running: false }));
 
 /** Runs the only change of a cover there is. Null when another one runs, and when nothing was changed. */
 async function changeCover(change: () => Promise<PlaylistCard | null>): Promise<PlaylistCard | null> {
-  if (changingCover) return null;
-  changingCover = true;
+  if (useCoverChange.getState().running) return null;
+  useCoverChange.setState({ running: true });
   try {
     return await change();
   } catch (reason) {
@@ -179,7 +180,7 @@ async function changeCover(change: () => Promise<PlaylistCard | null>): Promise<
     if (code !== "importUnavailable" || !(await offerTools())) useNoticeStore.getState().fail(code);
     return null;
   } finally {
-    changingCover = false;
+    useCoverChange.setState({ running: false });
   }
 }
 

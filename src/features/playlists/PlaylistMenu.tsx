@@ -5,7 +5,7 @@ import type { PlaylistCard } from "../../ipc/playlists";
 import { usePlaylists } from "../../state/library";
 import { useNoticeStore } from "../../state/notices";
 import { usePlaylistDialogs } from "../../state/playlistDialogs";
-import { choosePlaylistCover, removePlaylistCover } from "../../state/playlists";
+import { choosePlaylistCover, removePlaylistCover, useCoverChange } from "../../state/playlists";
 import { Menu, type MenuItem } from "../../ui/Menu";
 
 interface PlaylistMenuProps {
@@ -21,6 +21,7 @@ export function PlaylistMenu({ playlist: opened, from, x, y, onClose }: Playlist
   const { t } = useT();
   const openDialog = usePlaylistDialogs((store) => store.open);
   const announce = useNoticeStore((store) => store.announce);
+  const changing = useCoverChange((store) => store.running);
   // Its cover can change while the menu is open: a picture chosen before may be converted by now.
   const playlist = usePlaylists((store) => store.items.find(({ id }) => id === opened.id)) ?? opened;
 
@@ -33,6 +34,7 @@ export function PlaylistMenu({ playlist: opened, from, x, y, onClose }: Playlist
     {
       key: "cover",
       label: playlist.ownCover ? t("menu.changeCover") : t("menu.chooseCover"),
+      disabled: changing,
       onSelect: () => void changeCover(choosePlaylistCover, "playlist.coverChosen"),
     },
   ];
@@ -40,6 +42,7 @@ export function PlaylistMenu({ playlist: opened, from, x, y, onClose }: Playlist
     items.push({
       key: "removeCover",
       label: t("menu.removeCover"),
+      disabled: changing,
       onSelect: () => void changeCover(removePlaylistCover, "playlist.coverRemoved"),
     });
   }

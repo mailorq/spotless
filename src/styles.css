@@ -1423,6 +1423,11 @@ input[type="checkbox"] {
   background: var(--state-hover);
 }
 
+.menu__item[aria-disabled="true"] {
+  color: var(--color-text-muted);
+  cursor: default;
+}
+
 .menu__item:focus-visible {
   outline-offset: -2px;
 }
