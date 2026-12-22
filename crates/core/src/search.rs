@@ -58,38 +58,56 @@ fn other_letter(letter: char, mark: char) -> Option<char> {
     }
 }
 
-/// Marks above, below or across a letter, the points of Hebrew and Arabic, the nukta, and what
-/// only changes the look of a character. The vowel signs of Indic scripts, the vowels and tones
+/// Marks above, below, across or around a letter, the points of Hebrew and Arabic, and the nukta.
+/// The vowel signs of Indic scripts, the vowels and tones
 /// of Thai and the voicing marks of Japanese make other letters and have classes of their own.
 fn is_accent(c: char) -> bool {
     matches!(canonical_combining_class(c), 1 | 7 | 10..=36 | 200..)
         || matches!(c, '\u{20DD}'..='\u{20E0}' | '\u{20E2}'..='\u{20E4}')
-        || matches!(c, '\u{FE00}'..='\u{FE0F}' | '\u{E0100}'..='\u{E01EF}')
 }
 
-/// Quotation marks and characters that are not visible.
+/// Quotation marks, with the letters that look like them, and characters that are not visible.
 fn is_ignored(c: char) -> bool {
+    is_invisible(c)
+        || matches!(
+            c,
+            '\'' | '"'
+                | '`'
+                | '\u{00B4}'
+                | '\u{02B9}'..='\u{02BF}'
+                | '\u{2018}'..='\u{201F}'
+                | '\u{2032}'..='\u{2036}'
+                | '\u{00AB}'
+                | '\u{00BB}'
+                | '\u{2039}'
+                | '\u{203A}'
+                | '\u{FF02}'
+                | '\u{FF07}'
+        )
+}
+
+/// `Default_Ignorable_Code_Point` of Unicode: joiners, marks of direction, variation selectors,
+/// fillers and tags.
+fn is_invisible(c: char) -> bool {
     matches!(
         c,
-        '\'' | '"'
-            | '`'
-            | '\u{00B4}'
-            | '\u{02BC}'
-            | '\u{2018}'..='\u{201F}'
-            | '\u{2032}'..='\u{2036}'
-            | '\u{00AB}'
-            | '\u{00BB}'
-            | '\u{2039}'
-            | '\u{203A}'
-            | '\u{FF02}'
-            | '\u{FF07}'
-            | '\u{00AD}'
+        '\u{00AD}'
+            | '\u{034F}'
             | '\u{061C}'
+            | '\u{115F}'..='\u{1160}'
+            | '\u{17B4}'..='\u{17B5}'
+            | '\u{180B}'..='\u{180F}'
             | '\u{200B}'..='\u{200F}'
             | '\u{202A}'..='\u{202E}'
-            | '\u{2060}'..='\u{2064}'
-            | '\u{2066}'..='\u{2069}'
+            | '\u{2060}'..='\u{206F}'
+            | '\u{3164}'
+            | '\u{FE00}'..='\u{FE0F}'
             | '\u{FEFF}'
+            | '\u{FFA0}'
+            | '\u{FFF0}'..='\u{FFF8}'
+            | '\u{1BCA0}'..='\u{1BCA3}'
+            | '\u{1D173}'..='\u{1D17A}'
+            | '\u{E0000}'..='\u{E0FFF}'
     )
 }
 
@@ -181,10 +199,13 @@ impl SearchQuery {
         if !self.is_complete(in_name) {
             return Some(Relevance::Related);
         }
-        let place = name
-            .0
-            .match_indices(&self.text)
-            .find(|(at, _)| !name.0[..*at].ends_with(char::is_alphanumeric));
+        let mut inside_word = false;
+        let place = name.0.char_indices().find(|(at, c)| {
+            // Every place is tried: where the query repeats itself, its matches overlap.
+            let fits = !inside_word && name.0[*at..].starts_with(&self.text);
+            inside_word = c.is_alphanumeric() || canonical_combining_class(*c) != 0;
+            fits
+        });
         Some(match place {
             Some((0, _)) => Relevance::Start,
             Some(_) => Relevance::Word,
@@ -223,7 +244,11 @@ mod tests {
             ("Röyksopp & Björk", "royksopp & bjork"),
             ("Ænima, Røyksopp, Łona", "aenima, royksopp, lona"),
             ("STRASSE Straße", "strasse strasse"),
-            ("Don\u{2019}t Don't", "dont dont"),
+            ("Don\u{2019}t Don't Don\u{b4}t", "dont dont dont"),
+            (
+                "Hawai\u{2bb}i \u{2bf}Abd Gor\u{2b9}kii",
+                "hawaii abd gorkii",
+            ),
             ("\u{ab}Группа крови\u{bb}", "группа крови"),
             ("A \u{2013} B \u{2014} C", "a - b - c"),
             ("ＡＢＣ　ｄ", "abc d"),
@@ -233,6 +258,7 @@ mod tests {
             ("\u{200b}\u{feff}", ""),
             ("\u{2764}\u{fe0f}", "\u{2764}"),
             ("1\u{fe0f}\u{20e3} \u{2260}", "1 ="),
+            ("a\u{34f}b\u{180e}c\u{3164}d\u{e0061}e", "abcde"),
             (
                 "\u{200e}Abba\u{200f} \u{202a}Gold\u{202c} \u{2068}x\u{2069}",
                 "abba gold x",
@@ -312,6 +338,11 @@ mod tests {
         assert_eq!(find("queen", "Dancing Queen", ""), Some(Word));
         assert_eq!(find("heroes", "The \u{201c}Heroes\u{201d}", ""), Some(Word));
         assert_eq!(find("art", "Smart Art", ""), Some(Word));
+        assert_eq!(find("live", "Alive (Live)", ""), Some(Word));
+        assert_eq!(find("la la", "Shalala la la", ""), Some(Word));
+        let yaar = "\u{92f}\u{93e}\u{930}";
+        let pyaar = "\u{92a}\u{94d}\u{92f}\u{93e}\u{930}";
+        assert_eq!(find(yaar, pyaar, ""), Some(Name));
         assert_eq!(find("art", "Smart", ""), Some(Name));
         assert_eq!(find("hearts queen", "Queen of Hearts", ""), Some(Name));
         assert_eq!(find("queen", "Innuendo", "Queen"), Some(Related));
