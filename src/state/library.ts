@@ -52,5 +52,5 @@ export const usePlaylists = createPagedList<PlaylistCard>(undefined, changesSett
 export const useAlbums = createPagedList<AlbumItem>();
 export const useArtists = createPagedList<ArtistItem>();
 
-/** The counts are null until they are read, and when that failed. */
+/** The counts are null until they are read. */
 export const useGroups = create<{ counts: GroupCounts | null }>(() => ({ counts: null }));

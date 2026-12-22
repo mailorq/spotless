@@ -159,11 +159,12 @@ let countings = 0;
 /** Counts the tracks of the groups again. Two counts may be answered in either order; the last one asked for holds. */
 async function countGroups(): Promise<void> {
   const counting = (countings += 1);
-  let counts: GroupCounts | null = null;
+  let counts: GroupCounts;
   try {
     counts = await library.groups();
   } catch {
-    // Without a count there is no card, and the lists beside it say what is wrong.
+    // The counts of before are closer to the truth than none.
+    return;
   }
   if (counting !== countings) return;
   useGroups.setState({ counts });

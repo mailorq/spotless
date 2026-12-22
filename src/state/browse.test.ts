@@ -110,12 +110,12 @@ describe("browsing", () => {
     expect(useBrowseStore.getState().view).toEqual({ kind: "noAlbum", trackCount: 0 });
   });
 
-  it("knows no groups when they cannot be counted, and keeps the last count asked for", async () => {
+  it("keeps the counts it has when a count fails, and the last one asked for", async () => {
     vi.mocked(library.groups).mockResolvedValue({ noAlbum: 4, noArtist: 1 });
     await refreshLibrary();
     vi.mocked(library.groups).mockRejectedValue("storageFailed");
     await refreshLibrary();
-    expect(useGroups.getState().counts).toBeNull();
+    expect(useGroups.getState().counts).toEqual({ noAlbum: 4, noArtist: 1 });
 
     const early = deferred<GroupCounts>();
     vi.mocked(library.groups).mockReturnValueOnce(early.promise).mockResolvedValue({ noAlbum: 7, noArtist: 0 });
