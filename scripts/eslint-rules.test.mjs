@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { resolve } from "node:path";
 import { ESLint } from "eslint";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 
 const eslint = new ESLint({ cwd: process.cwd() });
 
@@ -11,6 +11,9 @@ async function problems(code, file = "src/probe.tsx") {
   const [result] = await eslint.lintText(code, { filePath: resolve(process.cwd(), file) });
   return result.messages.map((message) => message.ruleId).filter((rule) => SINK_RULES.has(rule));
 }
+
+// The first lint reads the types of the whole project.
+beforeAll(() => problems(""), 60_000);
 
 describe("HTML and code sinks in the frontend", () => {
   it.each([
