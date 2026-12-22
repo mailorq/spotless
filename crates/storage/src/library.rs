@@ -498,6 +498,15 @@ impl Library {
         self.covers.path(picture, size)
     }
 
+    /// Removes those of `covers` that no track and no playlist got.
+    pub fn discard_unused_covers(&self, covers: impl IntoIterator<Item = ContentHash>) {
+        let _exclusive = self
+            .maintenance
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        self.discard_covers(covers);
+    }
+
     /// Removes the files of covers that nothing refers to any more. The caller holds
     /// `maintenance` exclusively. A file that cannot be removed stays without a reference.
     fn discard_covers(&self, covers: impl IntoIterator<Item = ContentHash>) {

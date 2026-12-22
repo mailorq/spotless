@@ -9,3 +9,6 @@ ALTER TABLE playlists ADD COLUMN cover_hash TEXT
 CREATE INDEX tracks_album_cover ON tracks (
     album_id, ifnull(disc_number, 1), track_number IS NULL, track_number, added_at_ms, id
 ) WHERE cover_hash IS NOT NULL;
+
+-- Tells whether any track still has a cover.
+CREATE INDEX tracks_cover ON tracks (cover_hash) WHERE cover_hash IS NOT NULL;

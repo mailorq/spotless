@@ -318,6 +318,7 @@ fn a_library_without_covers_is_brought_up_to_date_with_its_tracks_and_playlists(
     connection
         .execute_batch(
             "DROP INDEX tracks_album_cover;
+             DROP INDEX tracks_cover;
              ALTER TABLE tracks DROP COLUMN cover_hash;
              ALTER TABLE playlists DROP COLUMN cover_hash;
              PRAGMA user_version = 2;",
@@ -378,21 +379,41 @@ fn tracks_without_an_album_or_an_artist_have_lists_of_their_own() {
 }
 
 #[test]
-fn the_cover_of_an_album_is_found_without_sorting_its_tracks() {
+fn covers_are_looked_up_without_reading_all_tracks() {
     let (_dir, library) = create();
     let connection = rusqlite::Connection::open(library.root().join("library.db")).unwrap();
-    let plan: Vec<String> = connection
-        .prepare(
-            "EXPLAIN QUERY PLAN SELECT t.cover_hash FROM tracks t \
-             WHERE t.album_id = 'x' AND t.cover_hash IS NOT NULL \
-             ORDER BY ifnull(t.disc_number, 1), t.track_number IS NULL, t.track_number, \
-             t.added_at_ms, t.id LIMIT 1",
-        )
-        .unwrap()
-        .query_map([], |row| row.get(3))
-        .unwrap()
-        .collect::<Result<_, _>>()
-        .unwrap();
-    assert_eq!(plan.len(), 1, "{plan:?}");
-    assert!(plan[0].contains("tracks_album_cover"), "{plan:?}");
+    let plan = |sql: &str| -> Vec<String> {
+        connection
+            .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+            .unwrap()
+            .query_map([], |row| row.get(3))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    };
+    let of_album = plan(
+        "SELECT t.cover_hash FROM tracks t WHERE t.album_id = 'x' AND t.cover_hash IS NOT NULL \
+         ORDER BY ifnull(t.disc_number, 1), t.track_number IS NULL, t.track_number, \
+         t.added_at_ms, t.id LIMIT 1",
+    );
+    assert_eq!(of_album.len(), 1, "no separate sort: {of_album:?}");
+    assert!(of_album[0].contains("tracks_album_cover"), "{of_album:?}");
+    let in_use = plan("SELECT 1 FROM tracks WHERE cover_hash = 'x'");
+    assert!(in_use[0].starts_with("SEARCH"), "{in_use:?}");
+    assert!(in_use[0].contains("tracks_cover"), "{in_use:?}");
+}
+
+#[test]
+fn unused_covers_are_removed_and_used_ones_kept() {
+    let (dir, library) = create();
+    let [used, unused] = [1, 2].map(|number| add_cover(dir.path(), &library, number));
+    import(
+        &library,
+        &NewTrack {
+            cover: Some(used),
+            ..new_track("Song", None, None)
+        },
+    );
+    library.discard_unused_covers([used, unused, picture(3)]);
+    assert_eq!(cover_files(&library), files_of(&library, &[used]));
 }
