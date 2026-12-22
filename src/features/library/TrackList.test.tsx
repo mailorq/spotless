@@ -204,6 +204,27 @@ describe("TrackList", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
+  it("lets the details return the focus to the row they were opened from", async () => {
+    await showView([track("a"), track("b")]);
+    render(<TrackList />);
+    const row = trackRows()[1]!;
+    act(() => row.focus());
+    fireEvent.keyDown(row, { key: "F10", shiftKey: true });
+    // The browser gives the focus back to the element that has it when the dialog opens.
+    let returnsTo: Element | null = null;
+    const showModal = vi.spyOn(HTMLDialogElement.prototype, "showModal").mockImplementation(function (
+      this: HTMLDialogElement,
+    ) {
+      returnsTo = document.activeElement;
+      this.setAttribute("open", "");
+    });
+    fireEvent.click(screen.getByRole("menuitem", { name: "Track details" }));
+    expect(returnsTo).toBe(row);
+    expect(screen.getByRole("button", { name: "Close" })).toHaveFocus();
+    showModal.mockRestore();
+    await settle();
+  });
+
   it("opens the album of a track from its menu", async () => {
     await showView([track("a", { albumId: "al1", album: "Album one" })]);
     render(

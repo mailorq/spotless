@@ -112,13 +112,14 @@ export function useVirtualRows({
     useFlushSync: false,
   });
 
-  useLayoutEffect(() => {
-    if (!focusPending.current) return;
+  const focusRendered = useCallback((): boolean => {
     const row = scrollRef.current?.querySelector<HTMLElement>(`.virtual > [data-index="${active}"]`);
-    if (row) {
-      focusPending.current = false;
-      row.focus({ preventScroll: true });
-    }
+    row?.focus({ preventScroll: true });
+    return row != null;
+  }, [active]);
+
+  useLayoutEffect(() => {
+    if (focusPending.current && focusRendered()) focusPending.current = false;
   });
 
   const focusRow = useCallback(
@@ -131,11 +132,15 @@ export function useVirtualRows({
     [virtualizer],
   );
 
-  /** Focuses the row that takes the tab stop, wherever it is, without scrolling to it. */
+  /**
+   * Focuses the row that takes the tab stop, wherever it is, without scrolling to it. At once when
+   * it is rendered: a dialog that opens next returns the focus to what has it by then.
+   */
   const focusActive = useCallback(() => {
+    if (focusRendered()) return;
     focusPending.current = true;
     setWanted((current) => ({ ...current }));
-  }, []);
+  }, [focusRendered]);
 
   /** Follows clicks and Tab, which move the focus without the keys below. */
   const setActive = useCallback((index: number) => {
