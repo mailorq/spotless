@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { useEffect } from "react";
 import { player } from "../ipc/player";
+import { hasCommand } from "../ui/keys";
 
 /**
  * Elements that handle the keys themselves, such as sliders, buttons and text fields, and
@@ -21,7 +22,7 @@ export function shortcutFor(event: KeyboardEvent): (() => Promise<void>) | null 
   if (event.defaultPrevented || event.repeat || event.altKey || handlesKeys(event.target)) {
     return null;
   }
-  const command = event.ctrlKey || event.metaKey;
+  const command = hasCommand(event);
   if (event.key === " " && !command && !event.shiftKey) {
     return player.toggle;
   }

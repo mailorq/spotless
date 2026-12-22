@@ -5,8 +5,9 @@ import type { ListedTrack } from "../../state/browse";
 import { useSelectionStore } from "../../state/selection";
 import { Cover } from "../../ui/Cover";
 import { Icon } from "../../ui/Icon";
+import { hasCommand } from "../../ui/keys";
 import { formatTime } from "../player/time";
-import { hasCommand, selectByClick } from "./rowSelection";
+import { selectByClick } from "./rowSelection";
 
 export interface TrackRowProps {
   entry: ListedTrack;

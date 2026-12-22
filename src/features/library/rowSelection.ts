@@ -10,17 +10,7 @@ import {
   toggleSelected,
   useSelectionStore,
 } from "../../state/selection";
-
-/** Ctrl, or Cmd on macOS. */
-export function hasCommand(event: { ctrlKey: boolean; metaKey: boolean }): boolean {
-  return event.ctrlKey || event.metaKey;
-}
-
-/** A letter key by what it types, or by its place on a keyboard that types another alphabet. */
-function isLetter(event: KeyboardEvent, letter: string): boolean {
-  if (/^[a-z]$/i.test(event.key)) return event.key.toLowerCase() === letter;
-  return event.code === `Key${letter.toUpperCase()}`;
-}
+import { hasCommand, isLetter } from "../../ui/keys";
 
 /** A click selects one row; with Ctrl it adds or drops the row, with Shift it takes the range. */
 export function selectByClick(id: string, event: MouseEvent) {
