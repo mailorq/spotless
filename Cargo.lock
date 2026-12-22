@@ -4125,6 +4125,7 @@ dependencies = [
  "spotless-sidecar",
  "spotless-storage",
  "tempfile",
+ "thiserror 2.0.21",
  "walkdir",
 ]
 
