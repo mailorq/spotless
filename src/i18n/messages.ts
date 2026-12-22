@@ -112,11 +112,17 @@ const en = {
   "details.title": "Track details",
   "details.artists": "Artists",
   "details.album": "Album",
+  "details.albumArtist": "Album artist",
   "details.disc": "Disc",
   "details.track": "Track number",
   "details.duration": "Duration",
   "details.format": "Format",
   "details.container": "File type",
+  "details.channels": "Channels",
+  "details.mono": "Mono",
+  "details.stereo": "Stereo",
+  "details.size": "Size",
+  "details.added": "Date added",
   "track.unknownArtist": "Unknown artist",
   "track.unknownTitle": "Unknown track",
   "player.label": "Player",
@@ -343,6 +349,7 @@ export interface PluralMessages {
   "artists.count": Plural;
   "playlists.count": Plural;
   "selection.count": Plural;
+  "channels.count": Plural;
   "menu.labelMany": Plural;
   "playlist.newWith": Plural;
   "playlist.duplicatesAll": Plural;
@@ -364,6 +371,7 @@ const enPlurals: PluralMessages = {
   "artists.count": { one: "{count} artist", other: "{count} artists" },
   "playlists.count": { one: "{count} playlist", other: "{count} playlists" },
   "selection.count": { one: "{count} track selected", other: "{count} tracks selected" },
+  "channels.count": { one: "{count} channel", other: "{count} channels" },
   "menu.labelMany": { one: "Actions for {count} track", other: "Actions for {count} tracks" },
   "playlist.newWith": { one: "{count} track goes into it.", other: "{count} tracks go into it." },
   "playlist.duplicatesAll": {

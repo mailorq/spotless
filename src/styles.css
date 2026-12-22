@@ -1575,6 +1575,18 @@ input[type="checkbox"] {
   margin-top: var(--space-6);
 }
 
+.details__body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-4) var(--space-6);
+}
+
+.details__text {
+  flex: 1 1 16rem;
+  min-width: 0;
+}
+
 .details__track {
   margin: 0 0 var(--space-4);
   font-weight: var(--weight-strong);

@@ -29,6 +29,16 @@ export interface TrackSummary {
   cover: string | null;
 }
 
+/** What the details of a track show besides its row. */
+export interface TrackFacts {
+  track: TrackSummary;
+  albumArtist: string | null;
+  year: number | null;
+  channels: number | null;
+  sizeBytes: number;
+  addedAtMs: number;
+}
+
 export interface AlbumItem {
   id: string;
   title: string;
@@ -85,6 +95,8 @@ export const library = {
   /** The tracks of a group in the order they were added. */
   groupTracks: (group: Group, limit: number, offset: number) =>
     call<TrackSummary[]>("library_group_tracks", { group, limit, offset }),
+  /** Fails with `listChanged` when the track is gone. */
+  trackFacts: (track: string) => call<TrackFacts>("library_track_details", { track }),
   /**
    * The best `limit` albums, artists and playlists for what the user typed. Two searches may be
    * answered in either order.

@@ -16,7 +16,7 @@ vi.mock("../../ipc/player", () => ({
 }));
 vi.mock("../../ipc/library", () => ({
   MAX_PAGE: 500,
-  library: { tracks: vi.fn(), albumTracks: vi.fn(), artistTracks: vi.fn() },
+  library: { tracks: vi.fn(), albumTracks: vi.fn(), artistTracks: vi.fn(), trackFacts: vi.fn() },
 }));
 
 const flush = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
@@ -42,6 +42,7 @@ describe("TrackList", () => {
     useLocaleStore.setState({ locale: "en" });
     usePlayerStore.setState({ state: null, queue: null });
     useImportStore.setState({ visible: false, phase: { step: "intro" }, error: null });
+    vi.mocked(library.trackFacts).mockReturnValue(new Promise(() => {}));
     for (const command of [player.playList, player.playTracks, player.playNext, player.enqueue, player.toggle]) {
       vi.mocked(command).mockResolvedValue(undefined);
     }

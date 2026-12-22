@@ -24,6 +24,7 @@ describe("library commands", () => {
     await library.searchTracks("blue train", 500, 1000);
     await library.groups();
     await library.groupTracks("noArtist", 500, 500);
+    await library.trackFacts("t-1");
     expect(invokeMock.mock.calls).toEqual([
       ["library_tracks", { limit: 500, offset: 1000 }],
       ["library_albums", { limit: 50, offset: 0 }],
@@ -34,6 +35,7 @@ describe("library commands", () => {
       ["library_search_tracks", { query: "blue train", limit: 500, offset: 1000 }],
       ["library_groups", undefined],
       ["library_group_tracks", { group: "noArtist", limit: 500, offset: 500 }],
+      ["library_track_details", { track: "t-1" }],
     ]);
   });
 
