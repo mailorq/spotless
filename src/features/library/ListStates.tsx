@@ -40,7 +40,15 @@ export function LoadFailed({ message = "library.failed", onRetry }: LoadFailedPr
   return (
     <div className="state" role="alert">
       <p className="error-text">{t(message)}</p>
-      <button type="button" className="button" onClick={onRetry}>
+      <button
+        type="button"
+        className="button"
+        onClick={() => {
+          onRetry();
+          // The button is gone until the answer comes.
+          document.getElementById("main")?.focus();
+        }}
+      >
         {t("common.retry")}
       </button>
     </div>

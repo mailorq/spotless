@@ -109,8 +109,6 @@ export function SearchView({ view }: { view: SearchedView }) {
   const retry = () => {
     if (error !== null) retrySearch();
     if (listError !== null) void loadMore();
-    // The button is gone until the answer comes.
-    document.getElementById("main")?.focus();
   };
   const total = found === null ? null : complete ? tracks.length : view.trackCount;
   const lead = (

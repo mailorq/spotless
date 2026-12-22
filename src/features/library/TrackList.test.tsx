@@ -72,11 +72,17 @@ describe("TrackList", () => {
   it("offers to try again when the tracks could not be loaded", async () => {
     vi.mocked(library.tracks).mockRejectedValueOnce("storageFailed");
     useBrowseStore.getState().open({ kind: "all" });
-    render(<TrackList />);
+    render(
+      <main id="main" tabIndex={-1}>
+        <TrackList />
+      </main>,
+    );
     await flush();
     expect(screen.getByRole("alert")).toHaveTextContent("The tracks could not be loaded.");
     vi.mocked(library.tracks).mockImplementation(pagesOf(tracks(2)));
+    act(() => screen.getByRole("button", { name: "Try again" }).focus());
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(screen.getByRole("main")).toHaveFocus();
     await flush();
     expect(trackRows()).toHaveLength(2);
   });
