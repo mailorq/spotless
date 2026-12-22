@@ -9,8 +9,8 @@ use std::time::Duration;
 use spotless_core::{
     AddedTracks, AlbumId, AlbumSummary, ArtistId, ArtistSummary, AudioContainer, ContentHash,
     DomainError, Duplicates, Job, JobCounts, JobId, JobOutcome, NewJob, NewTrack, Playlist,
-    PlaylistId, PlaylistItem, PlaylistItemId, PlaylistTrack, TagUpdate, Track, TrackId, TrackList,
-    normalize_playlist_name,
+    PlaylistId, PlaylistItem, PlaylistItemId, PlaylistTrack, SearchQuery, TagUpdate, Track,
+    TrackId, TrackList, normalize_playlist_name,
 };
 
 use crate::db;
@@ -19,6 +19,7 @@ use crate::jobs::{self, Enqueued, RecoveredJobs};
 use crate::lock::LibraryLock;
 use crate::playlists;
 use crate::pool::{CommitOutcome, Existing, FileState, Pool, StagedFile};
+use crate::search::{self, NameCache, SearchResults};
 use crate::store::{self, PooledFile, Store};
 
 const DATABASE_FILE: &str = "library.db";
@@ -87,6 +88,7 @@ pub struct GcOutcome {
 pub struct Library {
     root: PathBuf,
     store: Store,
+    names: NameCache,
     pool: Pool,
     /// Imports take it shared from recording a pending file until its row is committed;
     /// deletions and garbage collection take it exclusively.
@@ -224,6 +226,7 @@ impl Library {
         let mut library = Self {
             root,
             store: Store::new(writer, database),
+            names: NameCache::default(),
             pool,
             maintenance: RwLock::new(()),
             report: OpenReport {
@@ -440,12 +443,33 @@ impl Library {
 
     /// The ids of the whole list, in the order its pages come in.
     pub fn track_ids(&self, list: TrackList) -> Result<Vec<TrackId>> {
-        self.store.read(|connection| match list {
-            TrackList::All => store::all_track_ids(connection),
-            TrackList::Album(album) => store::album_track_ids(connection, album),
-            TrackList::Artist(artist) => store::artist_track_ids(connection, artist),
-            TrackList::Playlist(playlist) => playlists::track_ids(connection, playlist),
-        })
+        let store = &self.store;
+        match list {
+            TrackList::All => store.read(store::all_track_ids),
+            TrackList::Album(album) => store.read(|db| store::album_track_ids(db, album)),
+            TrackList::Artist(artist) => store.read(|db| store::artist_track_ids(db, artist)),
+            TrackList::Playlist(playlist) => store.read(|db| playlists::track_ids(db, playlist)),
+            TrackList::Search(query) => Ok(self.names.get(store)?.tracks(&query)),
+        }
+    }
+
+    /// The best `limit` albums, artists and playlists for the query and how many there are.
+    pub fn search(&self, query: &SearchQuery, limit: usize) -> Result<SearchResults> {
+        let names = self.names.get(&self.store)?;
+        self.store
+            .read(|connection| search::search(connection, &names, query, limit))
+    }
+
+    /// A page of the tracks that match, the best ones first.
+    pub fn search_tracks(
+        &self,
+        query: &SearchQuery,
+        limit: u32,
+        offset: u32,
+    ) -> Result<Vec<Track>> {
+        let names = self.names.get(&self.store)?;
+        self.store
+            .read(|connection| search::tracks(connection, &names, query, limit, offset))
     }
 
     pub fn track_path(&self, id: TrackId) -> Result<Option<PathBuf>> {
