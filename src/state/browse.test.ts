@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { library, listenToLibrary } from "../ipc/library";
+import { type GroupCounts, library, listenToLibrary } from "../ipc/library";
 import { playlists } from "../ipc/playlists";
-import { album, artist, entries, listed, pagesOf, playlist, track, tracks } from "../test-fixtures";
+import { album, artist, deferred, entries, listed, pagesOf, playlist, track, tracks } from "../test-fixtures";
 import { albumOf, connectLibrary, refreshLibrary, useBrowseStore, useTrackList, viewKey, viewSource } from "./browse";
-import { useAlbums, useArtists, useLibraryStore, usePlaylists } from "./library";
+import { useAlbums, useArtists, useGroups, useLibraryStore, usePlaylists } from "./library";
 
 vi.mock("../ipc/library", () => ({
   MAX_PAGE: 500,
@@ -14,6 +14,8 @@ vi.mock("../ipc/library", () => ({
     albumTracks: vi.fn(),
     artistTracks: vi.fn(),
     searchTracks: vi.fn(),
+    groups: vi.fn(),
+    groupTracks: vi.fn(),
   },
   listenToLibrary: vi.fn(),
 }));
@@ -26,6 +28,8 @@ describe("browsing", () => {
     vi.clearAllMocks();
     useLibraryStore.setState({ byId: new Map() });
     useAlbums.setState({ items: [], complete: false, source: null });
+    useGroups.setState({ counts: null });
+    vi.mocked(library.groups).mockResolvedValue({ noAlbum: 0, noArtist: 0 });
     vi.mocked(library.tracks).mockImplementation(pagesOf(tracks(3)));
     vi.mocked(library.albums).mockImplementation(pagesOf([album("al1")]));
     vi.mocked(library.artists).mockImplementation(pagesOf([artist("ar1")]));
@@ -60,6 +64,66 @@ describe("browsing", () => {
       kind: "playlist",
       playlist: playlist("pl1", { name: "Renamed", trackCount: 8 }),
     });
+
+    vi.mocked(playlists.tracks).mockResolvedValue(entries([track("a", { cover: "picked" })]));
+    const chosen = playlist("pl1", { name: "Renamed", trackCount: 8, cover: "picked", ownCover: true });
+    vi.mocked(playlists.list).mockImplementation(pagesOf([chosen]));
+    await refreshLibrary();
+    expect(useBrowseStore.getState().view).toEqual({ kind: "playlist", playlist: chosen });
+  });
+
+  it("opens the tracks of a group and pages through them", async () => {
+    const pages = pagesOf(tracks(502));
+    vi.mocked(library.groupTracks).mockImplementation((_, limit, offset) => pages(limit, offset));
+    for (const kind of ["noAlbum", "noArtist"] as const) {
+      const view = { kind, trackCount: 502 };
+      expect(viewSource(view)).toEqual({ kind });
+      expect(viewKey(view)).toBe(kind);
+      useBrowseStore.getState().open(view);
+      await flush();
+      expect(library.groupTracks).toHaveBeenLastCalledWith(kind, 500, 0);
+      await useTrackList.getState().loadMore();
+      expect(library.groupTracks).toHaveBeenLastCalledWith(kind, 500, 500);
+      expect(useTrackList.getState().items).toHaveLength(502);
+    }
+  });
+
+  it("counts the groups with the first pages and after every change; the open one follows", async () => {
+    let changed: () => void = () => {};
+    vi.mocked(listenToLibrary).mockImplementation(async (callback) => {
+      changed = callback;
+      return () => {};
+    });
+    vi.mocked(library.groupTracks).mockResolvedValue([]);
+    vi.mocked(library.groups).mockResolvedValue({ noAlbum: 4, noArtist: 1 });
+    useBrowseStore.setState({ view: { kind: "all" } });
+    await connectLibrary();
+    await flush();
+    expect(useGroups.getState().counts).toEqual({ noAlbum: 4, noArtist: 1 });
+    expect(useBrowseStore.getState().view).toEqual({ kind: "all" });
+
+    useBrowseStore.getState().open({ kind: "noAlbum", trackCount: 4 });
+    vi.mocked(library.groups).mockResolvedValue({ noAlbum: 0, noArtist: 2 });
+    changed();
+    await flush();
+    expect(useGroups.getState().counts).toEqual({ noAlbum: 0, noArtist: 2 });
+    expect(useBrowseStore.getState().view).toEqual({ kind: "noAlbum", trackCount: 0 });
+  });
+
+  it("knows no groups when they cannot be counted, and keeps the last count asked for", async () => {
+    vi.mocked(library.groups).mockResolvedValue({ noAlbum: 4, noArtist: 1 });
+    await refreshLibrary();
+    vi.mocked(library.groups).mockRejectedValue("storageFailed");
+    await refreshLibrary();
+    expect(useGroups.getState().counts).toBeNull();
+
+    const early = deferred<GroupCounts>();
+    vi.mocked(library.groups).mockReturnValueOnce(early.promise).mockResolvedValue({ noAlbum: 7, noArtist: 0 });
+    const first = refreshLibrary();
+    await refreshLibrary();
+    early.resolve({ noAlbum: 1, noArtist: 1 });
+    await first;
+    expect(useGroups.getState().counts).toEqual({ noAlbum: 7, noArtist: 0 });
   });
 
   it("opens the tracks of the chosen view and remembers them", async () => {

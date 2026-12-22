@@ -1,10 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { create } from "zustand";
-import { type ArtistItem, type Fetch, library, listenToLibrary, type TrackSummary } from "../ipc/library";
+import {
+  type ArtistItem,
+  type Fetch,
+  type Group,
+  type GroupCounts,
+  library,
+  listenToLibrary,
+  type TrackSummary,
+} from "../ipc/library";
 import type { ListSource } from "../ipc/player";
 import { type PlaylistCard, playlists } from "../ipc/playlists";
 import { changesSettled, libraryChanged } from "./changes";
-import { useAlbums, useArtists, useLibraryStore, usePlaylists } from "./library";
+import { useAlbums, useArtists, useGroups, useLibraryStore, usePlaylists } from "./library";
 import { createPagedList, type LoadedRows } from "./paged";
 
 /** An album to show; details are null when it was opened from a track rather than from the list. */
@@ -23,7 +31,8 @@ export type View =
   | { kind: "playlist"; playlist: PlaylistCard }
   | { kind: "album"; album: AlbumRef }
   | { kind: "artist"; artist: ArtistItem }
-  | { kind: "search"; query: string; trackCount: number };
+  | { kind: "search"; query: string; trackCount: number }
+  | { kind: Group; trackCount: number };
 
 /** A row of the open view. */
 export interface ListedTrack {
@@ -46,13 +55,16 @@ export function viewSource(view: View): ListSource {
       return { kind: "artist", id: view.artist.id };
     case "search":
       return { kind: "search", query: view.query };
+    case "noAlbum":
+    case "noArtist":
+      return { kind: view.kind };
   }
 }
 
 export function viewKey(view: View): string {
   const source = viewSource(view);
-  if (source.kind === "all") return "all";
-  return `${source.kind}:${source.kind === "search" ? source.query : source.id}`;
+  if (source.kind === "search") return `search:${source.query}`;
+  return "id" in source ? `${source.kind}:${source.id}` : source.kind;
 }
 
 /** The tracks of the open view. */
@@ -78,6 +90,9 @@ export function rowsOf(source: ListSource): Fetch<ListedTrack> {
       return listed((limit, offset) => library.artistTracks(source.id, limit, offset));
     case "search":
       return listed((limit, offset) => library.searchTracks(source.query, limit, offset));
+    case "noAlbum":
+    case "noArtist":
+      return listed((limit, offset) => library.groupTracks(source.kind, limit, offset));
   }
 }
 
@@ -139,6 +154,32 @@ usePlaylists.subscribe((list, before) => {
   if (card && !sameCard(card, open)) updateOpenPlaylist(card);
 });
 
+let countings = 0;
+
+/** Counts the tracks of the groups again. Two counts may be answered in either order; the last one asked for holds. */
+async function countGroups(): Promise<void> {
+  const counting = (countings += 1);
+  let counts: GroupCounts | null = null;
+  try {
+    counts = await library.groups();
+  } catch {
+    // Without a count there is no card, and the lists beside it say what is wrong.
+  }
+  if (counting !== countings) return;
+  useGroups.setState({ counts });
+  useBrowseStore.setState(({ view }) => {
+    const now = withCount(view, counts);
+    return now === view ? {} : { view: now };
+  });
+}
+
+/** The view of a group with the number of tracks it has by now; any other view as it is. */
+export function withCount(view: View, counts = useGroups.getState().counts): View {
+  if (counts === null || (view.kind !== "noAlbum" && view.kind !== "noArtist")) return view;
+  const trackCount = counts[view.kind];
+  return view.trackCount === trackCount ? view : { ...view, trackCount };
+}
+
 /** Loads every list again after an import, in place, so what is on screen keeps its focus. */
 export async function refreshLibrary(): Promise<void> {
   libraryChanged();
@@ -147,6 +188,7 @@ export async function refreshLibrary(): Promise<void> {
     usePlaylists.getState().refresh(),
     useAlbums.getState().refresh(),
     useArtists.getState().refresh(),
+    countGroups(),
   ]);
 }
 
@@ -156,6 +198,7 @@ export async function connectLibrary(): Promise<() => void> {
   void usePlaylists.getState().open(playlists.list);
   void useAlbums.getState().open(library.albums);
   void useArtists.getState().open(library.artists);
+  void countGroups();
   return listenToLibrary(() => {
     void refreshLibrary();
   });

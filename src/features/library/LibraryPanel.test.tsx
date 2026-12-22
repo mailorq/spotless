@@ -4,14 +4,14 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { useLocaleStore } from "../../i18n";
 import { library } from "../../ipc/library";
 import { useBrowseStore } from "../../state/browse";
-import { useAlbums, useArtists, usePlaylists } from "../../state/library";
+import { useAlbums, useArtists, useGroups, usePlaylists } from "../../state/library";
 import { usePlaylistDialogs } from "../../state/playlistDialogs";
 import { album, artist, pagesOf, playlist, settle } from "../../test-fixtures";
 import { LibraryPanel } from "./LibraryPanel";
 
 vi.mock("../../ipc/library", () => ({
   MAX_PAGE: 500,
-  library: { tracks: vi.fn(), albumTracks: vi.fn(), artistTracks: vi.fn() },
+  library: { tracks: vi.fn(), albumTracks: vi.fn(), artistTracks: vi.fn(), groupTracks: vi.fn() },
 }));
 vi.mock("../../ipc/playlists", () => ({ playlists: { tracks: vi.fn(() => Promise.resolve([])) } }));
 
@@ -44,6 +44,8 @@ describe("LibraryPanel", () => {
     vi.mocked(library.tracks).mockResolvedValue([]);
     vi.mocked(library.albumTracks).mockResolvedValue([]);
     vi.mocked(library.artistTracks).mockResolvedValue([]);
+    vi.mocked(library.groupTracks).mockResolvedValue([]);
+    useGroups.setState({ counts: null });
     useBrowseStore.setState({ view: { kind: "all" } });
     usePlaylists.setState({ items: [], complete: true, error: null });
     usePlaylistDialogs.setState({ dialog: null });
@@ -152,6 +154,80 @@ describe("LibraryPanel", () => {
     ]);
     act(() => usePlaylists.getState().edit((cards) => cards.map((card) => ({ ...card, cover: "c3" }))));
     expect(pictures()[1]).toBe("http://cover.localhost/c3-small");
+  });
+
+  it("ends the albums and the artists with the tracks that have none", async () => {
+    await withLists([album("al1")], [artist("ar1")]);
+    act(() => useGroups.setState({ counts: { noAlbum: 12, noArtist: 1 } }));
+    const { container, rerender } = render(<LibraryPanel collapsed={false} />);
+    const names = () => options().map((option) => option.getAttribute("aria-label"));
+    expect(names()).toEqual([
+      "All tracks, In the order they were added",
+      "Album al1, Album • Artist",
+      "No album, 12 tracks",
+      "Artist ar1, Artist",
+      "Unknown artist, 1 track",
+    ]);
+    expect(options().map((option) => option.getAttribute("aria-posinset"))).toEqual(["1", "2", "3", "4", "5"]);
+    expect(options()[4]).toHaveAttribute("aria-setsize", "5");
+    rerender(<LibraryPanel collapsed />);
+    expect(options()[2]).toHaveAttribute("title", "No album\n12 tracks");
+
+    // A library whose files have no tags at all has these cards only.
+    await withLists([], []);
+    expect(names().slice(1)).toEqual(["No album, 12 tracks", "Unknown artist, 1 track"]);
+    expect(container.querySelectorAll(".panel__heading")).toHaveLength(2);
+    act(() => useGroups.setState({ counts: { noAlbum: 0, noArtist: 0 } }));
+    expect(names()).toHaveLength(1);
+    expect(container.querySelectorAll(".panel__heading")).toHaveLength(0);
+    act(() => useGroups.setState({ counts: null }));
+    expect(names()).toHaveLength(1);
+  });
+
+  it("holds a group back until its list is loaded to the end", async () => {
+    await withLists(Array.from({ length: 501 }, (_, index) => album(`al${index}`)), [artist("ar1")]);
+    act(() => useGroups.setState({ counts: { noAlbum: 2, noArtist: 2 } }));
+    render(<LibraryPanel collapsed={false} />);
+    const list = screen.getByRole("listbox");
+    const scrollTo = async (row: number) => {
+      await act(async () => {
+        list.scrollTop = row * 64;
+        list.dispatchEvent(new Event("scroll"));
+      });
+      await flush();
+    };
+    await act(async () => {
+      useAlbums.setState({ loading: true });
+    });
+    await scrollTo(501);
+    expect(screen.queryByRole("option", { name: /No album/ })).not.toBeInTheDocument();
+    act(() => useAlbums.setState({ loading: false }));
+    await flush();
+    await scrollTo(510);
+    expect(screen.getByRole("option", { name: "No album, 2 tracks" })).toBeInTheDocument();
+  });
+
+  it("opens a group with a click and with the keyboard and marks it", async () => {
+    await withLists([album("al1")], []);
+    act(() => useGroups.setState({ counts: { noAlbum: 12, noArtist: 1 } }));
+    const onNavigate = vi.fn();
+    render(<LibraryPanel collapsed={false} onNavigate={onNavigate} />);
+    const noAlbum = screen.getByRole("option", { name: /No album/ });
+    fireEvent.click(noAlbum);
+    expect(useBrowseStore.getState().view).toEqual({ kind: "noAlbum", trackCount: 12 });
+    expect(library.groupTracks).toHaveBeenLastCalledWith("noAlbum", 500, 0);
+    expect(noAlbum).toHaveAttribute("aria-selected", "true");
+
+    act(() => noAlbum.focus());
+    fireEvent.keyDown(noAlbum, { key: "ArrowDown" });
+    expect(document.activeElement).toHaveTextContent("Unknown artist");
+    fireEvent.keyDown(document.activeElement!, { key: "Enter" });
+    expect(useBrowseStore.getState().view).toEqual({ kind: "noArtist", trackCount: 1 });
+    expect(noAlbum).toHaveAttribute("aria-selected", "false");
+    expect(onNavigate).toHaveBeenCalledTimes(2);
+    fireEvent.contextMenu(noAlbum);
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    await settle();
   });
 
   it("leaves these keys and the menu alone on albums", async () => {

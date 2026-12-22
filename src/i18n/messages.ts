@@ -29,6 +29,7 @@ const en = {
   "library.emptyHint":
     "Import a folder with music. Spotless checks every file and keeps its own copy; the folder stays as it is.",
   "library.viewEmpty": "There are no tracks here.",
+  "library.noAlbum": "No album",
   "playlist.empty": "This playlist is empty",
   "playlist.emptyHint":
     "Select tracks anywhere in your library, open their menu and choose “Add to playlist…”. They play in the order you put them in.",

@@ -3,6 +3,7 @@
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import { listenAll } from "./events";
 import { call } from "./invoke";
+import type { Group } from "./library";
 
 /** The longest queue the engine takes (`MAX_QUEUE_LEN` in crates/audio). */
 export const MAX_QUEUE = 100_000;
@@ -49,7 +50,8 @@ export type ListSource =
   | { kind: "album"; id: string }
   | { kind: "artist"; id: string }
   | { kind: "playlist"; id: string }
-  | { kind: "search"; query: string };
+  | { kind: "search"; query: string }
+  | { kind: Group };
 
 /** Where to start: the index the window shows and the track it shows there. */
 export interface ListStart {

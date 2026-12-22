@@ -823,6 +823,12 @@ input[type="checkbox"] {
   background: var(--color-accent);
 }
 
+@media (forced-colors: active) {
+  .card--selected::before {
+    background: Highlight;
+  }
+}
+
 .panel--collapsed .card {
   justify-content: center;
   padding-inline: 0;

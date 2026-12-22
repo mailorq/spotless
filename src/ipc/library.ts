@@ -45,6 +45,12 @@ export interface ArtistItem {
   trackCount: number;
 }
 
+/** The tracks that no album and no artist lists. */
+export type Group = "noAlbum" | "noArtist";
+
+/** How many tracks each group has. */
+export type GroupCounts = Record<Group, number>;
+
 export interface Found<T> {
   /** The best matches, at most as many as were asked for. */
   items: T[];
@@ -75,6 +81,10 @@ export const library = {
   /** The tracks an artist is credited on, in the order they were added. */
   artistTracks: (artist: string, limit: number, offset: number) =>
     call<TrackSummary[]>("library_artist_tracks", { artist, limit, offset }),
+  groups: () => call<GroupCounts>("library_groups"),
+  /** The tracks of a group in the order they were added. */
+  groupTracks: (group: Group, limit: number, offset: number) =>
+    call<TrackSummary[]>("library_group_tracks", { group, limit, offset }),
   /**
    * The best `limit` albums, artists and playlists for what the user typed. Two searches may be
    * answered in either order.

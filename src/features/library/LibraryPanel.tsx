@@ -4,7 +4,7 @@ import { useT } from "../../i18n";
 import type { MessageKey } from "../../i18n/messages";
 import { useBrowseStore } from "../../state/browse";
 import type { PlaylistCard } from "../../ipc/playlists";
-import { useAlbums, useArtists, usePlaylists } from "../../state/library";
+import { useAlbums, useArtists, useGroups, usePlaylists } from "../../state/library";
 import { usePlaylistDialogs } from "../../state/playlistDialogs";
 import { Icon } from "../../ui/Icon";
 import { remToPx, useVirtualRows } from "../../ui/useVirtualRows";
@@ -40,13 +40,14 @@ export function LibraryPanel({ collapsed, onNavigate }: LibraryPanelProps) {
   const playlists = usePlaylists();
   const albums = useAlbums();
   const artists = useArtists();
+  const counts = useGroups((store) => store.counts);
   const view = useBrowseStore((store) => store.view);
   const open = useBrowseStore((store) => store.open);
   const openDialog = usePlaylistDialogs((store) => store.open);
   const [rem] = useState(() => remToPx(1));
   const [menu, setMenu] = useState<MenuState | null>(null);
   const lists = useMemo(() => ({ playlists, albums, artists }), [playlists, albums, artists]);
-  const rows = useMemo(() => panelRows(lists), [lists]);
+  const rows = useMemo(() => panelRows(lists, counts), [lists, counts]);
   // Position of each option among the options, for `aria-posinset`.
   const positions = useMemo(() => {
     const map = new Map<PanelRow, number>();
@@ -107,6 +108,9 @@ export function LibraryPanel({ collapsed, onNavigate }: LibraryPanelProps) {
         break;
       case "artist":
         open({ kind: "artist", artist: row.artist });
+        break;
+      case "group":
+        open({ kind: row.group, trackCount: row.trackCount });
         break;
       case "pending":
         void lists[row.list].loadMore();

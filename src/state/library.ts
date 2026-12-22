@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { create } from "zustand";
 import type { CommandError } from "../ipc/invoke";
-import type { AlbumItem, ArtistItem, TrackSummary } from "../ipc/library";
+import type { AlbumItem, ArtistItem, GroupCounts, TrackSummary } from "../ipc/library";
 import type { PlaylistCard } from "../ipc/playlists";
 import { changesSettled } from "./changes";
 import { createPagedList } from "./paged";
@@ -51,3 +51,6 @@ export const useLibraryStore = create<LibraryStore>((set) => ({
 export const usePlaylists = createPagedList<PlaylistCard>(undefined, changesSettled);
 export const useAlbums = createPagedList<AlbumItem>();
 export const useArtists = createPagedList<ArtistItem>();
+
+/** The counts are null until they are read, and when that failed. */
+export const useGroups = create<{ counts: GroupCounts | null }>(() => ({ counts: null }));

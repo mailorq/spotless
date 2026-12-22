@@ -5,9 +5,9 @@ import { album, deferred, entries, pagesOf, playlist, track, tracks } from "../t
 import { useBrowseStore, useTrackList, type View } from "./browse";
 import { libraryChanged } from "./changes";
 import { keepPlace, leaveView, returnTo } from "./leftView";
-import { usePlaylists } from "./library";
+import { useGroups, usePlaylists } from "./library";
 
-vi.mock("../ipc/library", () => ({ MAX_PAGE: 500, library: { tracks: vi.fn(), albumTracks: vi.fn() } }));
+vi.mock("../ipc/library", () => ({ MAX_PAGE: 500, library: { tracks: vi.fn(), albumTracks: vi.fn(), groupTracks: vi.fn() } }));
 vi.mock("../ipc/playlists", () => ({ playlists: { list: vi.fn(), tracks: vi.fn() } }));
 
 const all: View = { kind: "all" };
@@ -91,5 +91,14 @@ describe("a view that was left", () => {
     await flush();
     expect(browse().view).toEqual(all);
     expect(rows()).toHaveLength(20);
+  });
+
+  it("comes back as a group with the number of tracks it has by now", async () => {
+    vi.mocked(library.groupTracks).mockResolvedValue([track("a")]);
+    const left = await leave({ kind: "noArtist", trackCount: 1 });
+    useGroups.setState({ counts: { noAlbum: 0, noArtist: 2 } });
+    returnTo(left);
+    expect(browse().view).toEqual({ kind: "noArtist", trackCount: 2 });
+    expect(rows()).toEqual(["a"]);
   });
 });
