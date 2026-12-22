@@ -59,7 +59,7 @@ const en = {
   "search.nothingHint": "Check the spelling, or use fewer words.",
   "search.loading": "Searching…",
   "search.failed": "The search did not work.",
-  "search.outdated": "The library has changed, and the new results could not be loaded.",
+  "search.incomplete": "Some results could not be loaded, and the others may be out of date.",
   "search.showAll": "Show all {count}",
   "search.showSome": "Show {shown} of {total}",
   "search.showFewer": "Show fewer",

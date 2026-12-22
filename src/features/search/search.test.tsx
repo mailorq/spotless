@@ -501,7 +501,7 @@ describe("searching the library", () => {
       vi.mocked(library.search).mockRejectedValueOnce("storageFailed");
       await change(() => refreshLibrary());
       expect(cardsOf("Albums")).toHaveLength(4);
-      expect(screen.getByRole("main")).toHaveTextContent("the new results could not be loaded");
+      expect(screen.getByRole("main")).toHaveTextContent("Some results could not be loaded");
       fireEvent.click(screen.getByRole("button", { name: "Try again" }));
       await settle();
       expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
