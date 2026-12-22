@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { defaultRangeExtractor, type Range, useVirtualizer } from "@tanstack/react-virtual";
 import { type KeyboardEvent, useCallback, useLayoutEffect, useRef, useState } from "react";
+import { hasCommand } from "./keys";
 
 export interface VirtualRowsOptions {
   count: number;
@@ -162,7 +163,7 @@ export function useVirtualRows({
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    if (active < 0 || event.altKey || ((event.ctrlKey || event.metaKey) && !onMove)) return;
+    if (active < 0 || event.altKey || (hasCommand(event) && !onMove)) return;
     const height = (scrollRef.current?.clientHeight ?? 0) - cover;
     const visible = Math.max(1, Math.floor(height / estimateSize(active)) - 1);
     let next: number;
