@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use spotless_core::{
     AlbumUpdate, AudioContainer, AudioProperties, ContentHash, NewAlbum, NewTrack, SearchQuery,
-    TagUpdate, Track, TrackId,
+    TagUpdate, Track, TrackId, TrackList, UngroupedTracks,
 };
 use spotless_storage::{CoverSize, Library, StorageError};
 
@@ -332,6 +332,49 @@ fn a_library_without_covers_is_brought_up_to_date_with_its_tracks_and_playlists(
     assert_eq!(library.playlists(10, 0).unwrap(), [playlist]);
     let cover = add_cover(dir.path(), &library, 1);
     assert!(update(&library, track, &with_cover(cover)));
+}
+
+#[test]
+fn tracks_without_an_album_or_an_artist_have_lists_of_their_own() {
+    let (_dir, library) = create();
+    assert_eq!(
+        library.ungrouped_tracks().unwrap(),
+        UngroupedTracks::default()
+    );
+    let nameless = |title: &str, album| NewTrack {
+        artists: Vec::new(),
+        ..new_track(title, album, None)
+    };
+    import(&library, &new_track("Filed", Some("Album"), None));
+    let loose = import(&library, &new_track("Loose", None, None));
+    let bare = import(&library, &nameless("Bare", None));
+    let unknown = import(&library, &nameless("Unknown", Some("Album")));
+
+    assert_eq!(
+        library.ungrouped_tracks().unwrap(),
+        UngroupedTracks {
+            no_album: 2,
+            no_artist: 2
+        }
+    );
+    let ids = |tracks: Vec<Track>| tracks.iter().map(|track| track.id).collect::<Vec<_>>();
+    assert_eq!(
+        ids(library.tracks_without_album(10, 0).unwrap()),
+        [loose, bare]
+    );
+    assert_eq!(ids(library.tracks_without_album(1, 1).unwrap()), [bare]);
+    assert_eq!(
+        ids(library.tracks_without_artist(10, 0).unwrap()),
+        [bare, unknown]
+    );
+    assert_eq!(
+        library.track_ids(TrackList::NoAlbum).unwrap(),
+        [loose, bare]
+    );
+    assert_eq!(
+        library.track_ids(TrackList::NoArtist).unwrap(),
+        [bare, unknown]
+    );
 }
 
 #[test]

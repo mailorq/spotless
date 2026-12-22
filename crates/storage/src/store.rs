@@ -12,6 +12,7 @@ use rusqlite::{
 use spotless_core::{
     AlbumId, AlbumRef, AlbumSummary, AlbumUpdate, ArtistId, ArtistSummary, AudioContainer,
     AudioProperties, ContentHash, DomainError, NewAlbum, NewTrack, TagUpdate, Track, TrackId,
+    UngroupedTracks,
 };
 
 use crate::covers;
@@ -347,6 +348,18 @@ fn of_artist(artist: ArtistId) -> Listed {
     }
 }
 
+const WITHOUT_ALBUM: Listed = Listed {
+    condition: "t.album_id IS NULL",
+    value: None,
+    order: IN_ADDED_ORDER,
+};
+
+const WITHOUT_ARTIST: Listed = Listed {
+    condition: "NOT EXISTS (SELECT 1 FROM track_artists ta WHERE ta.track_id = t.id)",
+    value: None,
+    order: IN_ADDED_ORDER,
+};
+
 /// The cover is that of the track's own picture only.
 fn track_from_row(row: &Row<'_>) -> rusqlite::Result<Track> {
     let album = match parse_optional_column(row, 14)? {
@@ -631,6 +644,47 @@ pub(crate) fn artist_tracks(
     offset: u32,
 ) -> Result<Vec<Track>> {
     listed_tracks(connection, &of_artist(artist), limit, offset)
+}
+
+/// The tracks that belong to no album, in the order they were added.
+pub(crate) fn tracks_without_album(
+    connection: &Connection,
+    limit: u32,
+    offset: u32,
+) -> Result<Vec<Track>> {
+    listed_tracks(connection, &WITHOUT_ALBUM, limit, offset)
+}
+
+/// The tracks that name no artist, in the order they were added.
+pub(crate) fn tracks_without_artist(
+    connection: &Connection,
+    limit: u32,
+    offset: u32,
+) -> Result<Vec<Track>> {
+    listed_tracks(connection, &WITHOUT_ARTIST, limit, offset)
+}
+
+pub(crate) fn ids_without_album(connection: &Connection) -> Result<Vec<TrackId>> {
+    listed_ids(connection, &WITHOUT_ALBUM)
+}
+
+pub(crate) fn ids_without_artist(connection: &Connection) -> Result<Vec<TrackId>> {
+    listed_ids(connection, &WITHOUT_ARTIST)
+}
+
+pub(crate) fn count_ungrouped(connection: &Connection) -> Result<UngroupedTracks> {
+    let count = |list: &Listed| {
+        connection
+            .prepare_cached(&format!(
+                "SELECT count(*) FROM tracks t WHERE {}",
+                list.condition
+            ))?
+            .query_row([], |row| row.get(0))
+    };
+    Ok(UngroupedTracks {
+        no_album: count(&WITHOUT_ALBUM)?,
+        no_artist: count(&WITHOUT_ARTIST)?,
+    })
 }
 
 const ALBUM_SELECT: &str = "SELECT al.id, al.title, aa.name, al.year, count(t.id) FROM albums al \

@@ -238,6 +238,17 @@ pub enum TrackList {
     Artist(ArtistId),
     Playlist(PlaylistId),
     Search(SearchQuery),
+    /// The tracks that belong to no album.
+    NoAlbum,
+    /// The tracks that name no artist.
+    NoArtist,
+}
+
+/// How many tracks no album and no artist lists.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct UngroupedTracks {
+    pub no_album: u32,
+    pub no_artist: u32,
 }
 
 pub fn normalize_playlist_name(name: &str) -> Result<String, DomainError> {

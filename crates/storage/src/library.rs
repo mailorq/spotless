@@ -10,7 +10,7 @@ use spotless_core::{
     AddedTracks, AlbumId, AlbumSummary, ArtistId, ArtistSummary, AudioContainer, ContentHash,
     DomainError, Duplicates, Job, JobCounts, JobId, JobOutcome, NewJob, NewTrack, Playlist,
     PlaylistId, PlaylistItem, PlaylistItemId, PlaylistTrack, SearchQuery, TagUpdate, Track,
-    TrackId, TrackList, normalize_playlist_name,
+    TrackId, TrackList, UngroupedTracks, normalize_playlist_name,
 };
 
 use crate::covers::{self, CoverSize, Covers};
@@ -461,7 +461,25 @@ impl Library {
             TrackList::Artist(artist) => store.read(|db| store::artist_track_ids(db, artist)),
             TrackList::Playlist(playlist) => store.read(|db| playlists::track_ids(db, playlist)),
             TrackList::Search(query) => Ok(self.names.get(store)?.tracks(&query)),
+            TrackList::NoAlbum => store.read(store::ids_without_album),
+            TrackList::NoArtist => store.read(store::ids_without_artist),
         }
+    }
+
+    /// The tracks that belong to no album, in the order they were added.
+    pub fn tracks_without_album(&self, limit: u32, offset: u32) -> Result<Vec<Track>> {
+        self.store
+            .read(|connection| store::tracks_without_album(connection, limit, offset))
+    }
+
+    /// The tracks that name no artist, in the order they were added.
+    pub fn tracks_without_artist(&self, limit: u32, offset: u32) -> Result<Vec<Track>> {
+        self.store
+            .read(|connection| store::tracks_without_artist(connection, limit, offset))
+    }
+
+    pub fn ungrouped_tracks(&self) -> Result<UngroupedTracks> {
+        self.store.read(store::count_ungrouped)
     }
 
     /// Whether the cover made from the picture with this hash is stored.
