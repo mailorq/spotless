@@ -15,7 +15,7 @@ import {
   useBrowseStore,
   useTrackList,
 } from "./browse";
-import { inTurn } from "./changes";
+import { changesFollow, inTurn } from "./changes";
 import { usePlaylists } from "./library";
 import { useNoticeStore } from "./notices";
 import { moveRows, type Place } from "./reorder";
@@ -134,7 +134,11 @@ export function addToPlaylist(id: string, trackIds: string[], duplicates: OnDupl
     const outcome = await playlists.add(id, trackIds, duplicates);
     if (outcome.added > 0) {
       editCard(id, (card) => ({ ...card, trackCount: card.trackCount + outcome.added }));
-      if (isOpen(id)) useTrackList.getState().edit((rows) => rows, true);
+      if (isOpen(id)) {
+        // A row moved to the end meanwhile will be behind the added ones, not among the loaded rows.
+        if (changesFollow()) void useTrackList.getState().refresh();
+        else useTrackList.getState().edit((rows) => rows, true);
+      }
     }
     return outcome;
   });

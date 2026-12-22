@@ -18,6 +18,11 @@ export function inTurn<T>(change: () => Promise<T>): Promise<T> {
   return result;
 }
 
+/** Whether more changes were sent after the one that is being answered. */
+export function changesFollow(): boolean {
+  return waiting > 1;
+}
+
 /** Resolves once the changes sent so far are answered; null when there are none. */
 export function changesSettled(): Promise<void> | null {
   return waiting === 0 ? null : last;
