@@ -16,7 +16,10 @@ interface RowDragOptions {
   count: number;
   /** A press became a drag of the row with this index. */
   onStart: (index: number) => void;
-  /** Dropped inside the list at `slot`, the number of rows above that place. */
+  /**
+   * Dropped at `slot`, the number of rows above that place. A pointer above or below the list
+   * counts for the nearest row in sight; beside it nothing is dropped.
+   */
   onDrop: (slot: number) => void;
 }
 
@@ -81,9 +84,9 @@ export function useRowDrag({ scrollRef, rowHeight, count, onStart, onDrop }: Row
     let current: number | null = null;
 
     const follow = () => {
-      const { left, right } = scroller.getBoundingClientRect();
-      const top = scroller.firstElementChild?.getBoundingClientRect().top ?? 0;
-      const above = Math.round((pointer.y - top) / rowHeight);
+      const { left, right, top, bottom } = scroller.getBoundingClientRect();
+      const firstRow = scroller.firstElementChild?.getBoundingClientRect().top ?? 0;
+      const above = Math.round((Math.min(bottom, Math.max(top, pointer.y)) - firstRow) / rowHeight);
       current = pointer.x < left || pointer.x > right ? null : Math.min(rowCount.current, Math.max(0, above));
       setSlot(current);
       if (chipRef.current) chipRef.current.style.transform = `translate(${pointer.x}px, ${pointer.y}px)`;

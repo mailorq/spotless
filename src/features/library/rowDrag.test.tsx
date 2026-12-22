@@ -160,6 +160,17 @@ describe("dragging rows of a playlist", () => {
     expect(playlists.move).not.toHaveBeenCalled();
   });
 
+  it("takes a pointer above or below the list for the nearest row in sight", async () => {
+    await showPlaylist(entries(tracks(100)));
+    grab(0);
+    point(2000);
+    // 720 px of rows are in sight.
+    expect(line()).toHaveStyle({ transform: `translateY(${13 * ROW}px)` });
+    release();
+    await settle();
+    expect(playlists.move).toHaveBeenLastCalledWith("pl1", [1], 14);
+  });
+
   it("does not start with another button, a finger, a key held down or on a button of the row", async () => {
     await showPlaylist(letters("abcd"));
     for (const init of [{ button: 2 }, { pointerType: "touch" }, { ctrlKey: true }, { shiftKey: true }]) {
