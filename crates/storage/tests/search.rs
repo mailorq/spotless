@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use spotless_core::{
     AlbumUpdate, AudioContainer, AudioProperties, NewAlbum, NewTrack, SearchQuery, TagUpdate,
     TrackId, TrackList,
@@ -200,6 +202,50 @@ fn a_search_follows_changes_of_the_library() {
     library.delete_track(id).unwrap();
     assert_eq!(titles(&library, "aurora"), [""; 0]);
     assert_eq!(cards(&library, "lights")[0], [""; 0]);
+}
+
+#[test]
+fn a_search_finds_what_was_committed_before_it_while_others_read_the_names() {
+    let (_dir, library) = create();
+    let id = import(&library, "Take", &["Band"], None);
+    for number in 0..200 {
+        import(&library, &format!("Other {number}"), &["Band"], None);
+    }
+    let rename = |title: &str| {
+        let update = TagUpdate {
+            title: Some(title.into()),
+            artists: vec!["Band".into()],
+            album: None,
+            track_number: None,
+            disc_number: None,
+        };
+        library.update_tags(&[(id, update)], &|| false).unwrap();
+    };
+    let done = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        for _ in 0..2 {
+            scope.spawn(|| {
+                // Bounded, so that a panic of the test is not waited for without end.
+                for _ in 0..100_000 {
+                    if done.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    library.search(&SearchQuery::new("take"), 5).unwrap();
+                }
+            });
+        }
+        let missed: Vec<_> = (0..100)
+            .filter(|number| {
+                // The first change makes the others read the names, the second one comes meanwhile.
+                rename("Take");
+                let title = format!("Take {number}");
+                rename(&title);
+                titles(&library, &title) != [title]
+            })
+            .collect();
+        done.store(true, Ordering::Relaxed);
+        assert_eq!(missed, [0; 0]);
+    });
 }
 
 #[test]
