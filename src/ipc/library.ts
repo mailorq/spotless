@@ -3,9 +3,13 @@
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import { listenAll } from "./events";
 import { call } from "./invoke";
+import type { PlaylistCard } from "./playlists";
 
 /** Upper bound of `limit` in every list command. */
 export const MAX_PAGE = 500;
+
+/** The longest text to search for, in characters (`MAX_QUERY_CHARS` in crates/core). */
+export const MAX_QUERY = 200;
 
 export interface TrackSummary {
   id: string;
@@ -37,6 +41,21 @@ export interface ArtistItem {
   trackCount: number;
 }
 
+export interface Found<T> {
+  /** The best matches, at most as many as were asked for. */
+  items: T[];
+  /** How many there are. */
+  total: number;
+}
+
+export interface SearchResults {
+  /** How many tracks `searchTracks` has to give. */
+  trackCount: number;
+  albums: Found<AlbumItem>;
+  artists: Found<ArtistItem>;
+  playlists: Found<PlaylistCard>;
+}
+
 export type Fetch<T> = (limit: number, offset: number) => Promise<T[]>;
 
 export const library = {
@@ -52,6 +71,14 @@ export const library = {
   /** The tracks an artist is credited on, in the order they were added. */
   artistTracks: (artist: string, limit: number, offset: number) =>
     call<TrackSummary[]>("library_artist_tracks", { artist, limit, offset }),
+  /**
+   * The best `limit` albums, artists and playlists for what the user typed. Two searches may be
+   * answered in either order.
+   */
+  search: (query: string, limit: number) => call<SearchResults>("library_search", { query, limit }),
+  /** The tracks found, better titles first. */
+  searchTracks: (query: string, limit: number, offset: number) =>
+    call<TrackSummary[]>("library_search_tracks", { query, limit, offset }),
 };
 
 /** `library://changed` follows every import; it carries no payload. */
