@@ -1,5 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { type KeyboardEvent, type Ref, useImperativeHandle, useMemo, useRef, useState } from "react";
+import {
+  type FocusEvent,
+  type KeyboardEvent,
+  type Ref,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { SearchResults } from "../../ipc/library";
 import type { PlaylistCard } from "../../ipc/playlists";
 import type { View } from "../../state/browse";
@@ -60,6 +69,13 @@ interface FoundCardsProps {
   ref: Ref<FoundCardsHandle>;
 }
 
+/** A card, or the button next to the heading of its kind. */
+interface FocusedElement {
+  element: Element;
+  kind: CardKind | undefined;
+  index: number;
+}
+
 interface MenuState {
   playlist: PlaylistCard;
   place: CardPlace;
@@ -71,6 +87,7 @@ interface MenuState {
 export function FoundCards({ found, expanded, opened, onLeaveTop, onLeaveBottom, ref }: FoundCardsProps) {
   const { ref: measured, columns } = useColumns();
   const root = useRef<HTMLDivElement>(null);
+  const focused = useRef<FocusedElement | null>(null);
   const [menu, setMenu] = useState<MenuState | null>(null);
   const sections = useMemo(
     () =>
@@ -100,6 +117,22 @@ export function FoundCards({ found, expanded, opened, onLeaveTop, onLeaveBottom,
       }),
   }));
 
+  const onFocus = ({ target }: FocusEvent<HTMLElement>) => {
+    const section = [...(root.current?.children ?? [])].findIndex((element) => element.contains(target));
+    const card = target.closest<HTMLElement>("[data-index]");
+    const index = card === null ? Infinity : Number(card.dataset.index);
+    focused.current = { element: target, kind: sections[section]?.kind, index };
+  };
+
+  // Other results or another width of the window can take away what has the focus.
+  useEffect(() => {
+    const last = focused.current;
+    if (last === null || last.element.isConnected || document.activeElement !== document.body) return;
+    const section = sections.findIndex(({ kind }) => kind === last.kind);
+    const cards = sections[section]?.cards ?? [];
+    if (cards.length > 0) focusCard({ section, index: Math.min(last.index, cards.length - 1) });
+  });
+
   const onKeyDown = (event: KeyboardEvent<HTMLElement>, section: number) => {
     const card = (event.target as HTMLElement).closest<HTMLElement>("[data-index]");
     if (card === null || hasCommand(event) || event.shiftKey || event.altKey) return;
@@ -122,7 +155,7 @@ export function FoundCards({ found, expanded, opened, onLeaveTop, onLeaveBottom,
 
   if (sections.length === 0) return null;
   return (
-    <div ref={root} className="found">
+    <div ref={root} className="found" onFocus={onFocus}>
       {sections.map(({ kind, cards, total, all }, section) => (
         <FoundSection
           key={kind}

@@ -113,6 +113,7 @@ describe("searching the library", () => {
 
   afterEach(() => {
     act(() => clearSearch());
+    vi.unstubAllGlobals();
     vi.useRealTimers();
   });
 
@@ -176,6 +177,52 @@ describe("searching the library", () => {
     fireEvent.click(screen.getByRole("button", { name: "Show fewer Albums" }));
     expect(cardsOf("Albums")).toHaveLength(4);
     expect(library.search).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the focus among the cards when the window gets narrower or wider", async () => {
+    const observers = new Set<{ element: Element | null; run: () => void }>();
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        entry: { element: Element | null; run: () => void };
+        constructor(run: () => void) {
+          this.entry = { element: null, run };
+          observers.add(this.entry);
+        }
+        observe(element: Element) {
+          this.entry.element = element;
+        }
+        unobserve() {}
+        disconnect() {
+          observers.delete(this.entry);
+        }
+      },
+    );
+    const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get");
+    const resize = async (next: number) => {
+      width.mockReturnValue(next);
+      act(() => observers.forEach(({ element, run }) => element?.className === "found__cards" && run()));
+      await settle();
+    };
+    await search("blue");
+    act(() => cardsOf("Albums")[3]!.focus());
+    await resize(500);
+    expect(cardsOf("Albums")).toHaveLength(2);
+    expect(cardsOf("Albums")[1]).toHaveFocus();
+    act(() => screen.getByRole("button", { name: "Show all 6 Albums" }).focus());
+    await resize(2000);
+    expect(cardsOf("Albums")).toHaveLength(6);
+    expect(cardsOf("Albums")[5]).toHaveFocus();
+    width.mockRestore();
+  });
+
+  it("does not lose the focus that is on a row the results replace", async () => {
+    fireEvent.change(field(), { target: { value: "blue" } });
+    act(() => rows()[2]!.focus());
+    await later(PAUSE_MS);
+    await settle();
+    expect(heading()).toBe("Results for “blue”");
+    expect(document.getElementById("main")).toHaveFocus();
   });
 
   it("says so when there are more cards than it can show", async () => {
@@ -429,14 +476,23 @@ describe("searching the library", () => {
       expect(card).toHaveFocus();
     });
 
-    it("drops the card of a playlist that was deleted, and the focus stays in the window", async () => {
+    it("moves the focus to the page when the last card goes and no other takes its place", async () => {
+      vi.mocked(playlists.delete).mockResolvedValue(null);
+      await search("blue");
+      act(() => cardsOf("Playlists")[1]!.focus());
+      answer(tracks(40), { albums: 6, artists: 1 });
+      await change(() => deletePlaylist("pl1"));
+      expect(document.getElementById("main")).toHaveFocus();
+    });
+
+    it("drops the card of a playlist that was deleted, and the focus goes to the one next to it", async () => {
       vi.mocked(playlists.delete).mockResolvedValue(null);
       await search("blue");
       act(() => cardsOf("Playlists")[1]!.focus());
       answer(tracks(40), { albums: 6, artists: 1, playlists: 1 });
       await change(() => deletePlaylist("pl1"));
       expect(names(cardsOf("Playlists"))).toEqual(["Playlist pl0, Playlist"]);
-      expect(document.getElementById("main")).toHaveFocus();
+      expect(cardsOf("Playlists")[0]).toHaveFocus();
       expect(heading()).toBe("Results for “blue”");
     });
 

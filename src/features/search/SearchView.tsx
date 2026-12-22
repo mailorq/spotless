@@ -48,9 +48,12 @@ function useCounts(): (found: SearchResults) => string {
   };
 }
 
-/** The focus goes to the page when the element that had it is gone from the results. */
+/** The focus goes to the page when the element that had it is gone, from the results or with the view before them. */
 function useKeptFocus() {
   const focused = useRef<Element | null>(null);
+  useEffect(() => {
+    if (document.activeElement === document.body) document.getElementById("main")?.focus();
+  }, []);
   useEffect(() => {
     if (focused.current?.isConnected === false && document.activeElement === document.body) {
       document.getElementById("main")?.focus();
