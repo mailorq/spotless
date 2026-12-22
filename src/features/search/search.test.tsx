@@ -386,7 +386,7 @@ describe("searching the library", () => {
     it("opens a card with Enter and with Space", async () => {
       await search("blue");
       for (const [key, name] of [["Enter", "Album al1"], [" ", "Album al1"]] as const) {
-        cardsOf("Albums")[1]!.focus();
+        act(() => cardsOf("Albums")[1]!.focus());
         await press(key);
         expect(heading()).toBe(name);
         fireEvent.submit(screen.getByRole("search"));
@@ -412,7 +412,7 @@ describe("searching the library", () => {
     it("reads the results again in place, with the focus where it was", async () => {
       await search("blue");
       const card = cardsOf("Artists")[0]!;
-      card.focus();
+      act(() => card.focus());
       answer([track("t0"), track("added"), ...tracks(39, 1)], { albums: 6, artists: 2, playlists: 2 });
       await act(() => refreshLibrary());
       await settle();
@@ -426,7 +426,7 @@ describe("searching the library", () => {
     it("drops the card of a playlist that was deleted, and the focus stays in the window", async () => {
       vi.mocked(playlists.delete).mockResolvedValue(null);
       await search("blue");
-      cardsOf("Playlists")[1]!.focus();
+      act(() => cardsOf("Playlists")[1]!.focus());
       answer(tracks(40), { albums: 6, artists: 1, playlists: 1 });
       await act(() => deletePlaylist("pl1"));
       await settle();
@@ -450,7 +450,7 @@ describe("searching the library", () => {
 
   it("asks before it deletes a playlist from its card", async () => {
     await search("blue");
-    cardsOf("Playlists")[0]!.focus();
+    act(() => cardsOf("Playlists")[0]!.focus());
     await press("Delete");
     expect(usePlaylistDialogs.getState().dialog).toMatchObject({ kind: "delete", from: "view" });
   });
