@@ -14,6 +14,7 @@ Date verified: 2026-10-20 (crates.io index through `cargo info`, crates.io API, 
 
 - Media keys and the system media overlay work on Windows only. `src-tauri/src/media_keys.rs` wraps souvlaki 0.8.3, a Windows-only dependency of the Tauri adapter, behind `MediaKeys` so the backend can be replaced. The second `windows` version (0.44) is accepted; `cargo deny` reports duplicate versions as warnings.
 - Linux (MPRIS) and macOS (Now Playing) are not implemented. Candidates are souvlaki, mpris-server and playwire, to be chosen once the zbus 5 advisories, the libdbus build dependency and the macOS main-thread requirements are checked.
+- The overlay shows the cover of the current track (decision 0023). souvlaki neither clears the picture of the previous track nor writes the other fields when it cannot open a picture, so a track without a cover gets the icon of the application, and a failure is tried again without a picture.
 - If the media controls cannot be created (no window handle, SMTC unavailable), playback continues without them and the failure is logged.
 
 ## Sources

@@ -44,6 +44,7 @@
     "license": "GPL-3.0-or-later",
     "licenseFile": "../LICENSE",
     "resources": {
+      "icons/128x128@2x.png": "icon.png",
       "../LICENSE": "LICENSE",
       "../DISCLAIMER.md": "DISCLAIMER.md"
     },
