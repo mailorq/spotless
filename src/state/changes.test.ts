@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { deferred } from "../test-fixtures";
-import { changesSettled, inTurn } from "./changes";
+import { changesSettled, followLibrary, inTurn, libraryChanged, libraryVersion } from "./changes";
 
 describe("changes in turn", () => {
   it("sends a change only after the one before it is answered, also when that one failed", async () => {
@@ -32,5 +32,23 @@ describe("changes in turn", () => {
     await changes[1];
     await vi.waitFor(() => expect(settled).toHaveBeenCalledOnce());
     expect(changesSettled()).toBeNull();
+  });
+
+  it("tells its followers about every answered change, also a refused one, and about imports", async () => {
+    const versions: number[] = [];
+    const stop = followLibrary(() => versions.push(libraryVersion()));
+    const start = libraryVersion();
+    const answer = deferred<void>();
+    const change = inTurn(() => answer.promise);
+    expect(versions).toEqual([]);
+    answer.resolve();
+    await change;
+    await inTurn(() => Promise.reject(new Error("refused"))).catch(() => {});
+    await changesSettled();
+    libraryChanged();
+    expect(versions).toEqual([start + 1, start + 2, start + 3]);
+    stop();
+    libraryChanged();
+    expect(versions).toHaveLength(3);
   });
 });
