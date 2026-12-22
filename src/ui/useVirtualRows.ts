@@ -11,6 +11,10 @@ export interface VirtualRowsOptions {
   overscan?: number;
   /** Where the list was left: how far it was scrolled, in pixels, and the row with the tab stop. */
   start?: { offset: number; row: number };
+  /** Height of what is above the rows in the same scroller, in pixels; the offsets of the rows include it. */
+  margin?: number;
+  /** Height of what stays over the top of the scroller, in pixels, so that a row never hides under it. */
+  cover?: number;
   /**
    * Follows the keys that move the focus, for a list whose rows are selected. Ctrl (Cmd on
    * macOS) with these keys is left alone unless the list has this.
@@ -68,6 +72,8 @@ export function useVirtualRows({
   focusable = always,
   overscan = 6,
   start = TOP,
+  margin = 0,
+  cover = 0,
   onMove,
 }: VirtualRowsOptions) {
   "use no memo";
@@ -101,12 +107,14 @@ export function useVirtualRows({
     overscan,
     rangeExtractor,
     initialOffset: start.offset,
+    scrollMargin: margin,
+    scrollPaddingStart: cover,
     useFlushSync: false,
   });
 
   useLayoutEffect(() => {
     if (!focusPending.current) return;
-    const row = scrollRef.current?.querySelector<HTMLElement>(`[data-index="${active}"]`);
+    const row = scrollRef.current?.querySelector<HTMLElement>(`.virtual > [data-index="${active}"]`);
     if (row) {
       focusPending.current = false;
       row.focus({ preventScroll: true });
@@ -122,6 +130,12 @@ export function useVirtualRows({
     },
     [virtualizer],
   );
+
+  /** Focuses the row that takes the tab stop, wherever it is, without scrolling to it. */
+  const focusActive = useCallback(() => {
+    focusPending.current = true;
+    setWanted((current) => ({ ...current }));
+  }, []);
 
   /** Follows clicks and Tab, which move the focus without the keys below. */
   const setActive = useCallback((index: number) => {
@@ -144,7 +158,8 @@ export function useVirtualRows({
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (active < 0 || event.altKey || ((event.ctrlKey || event.metaKey) && !onMove)) return;
-    const visible = Math.max(1, Math.floor((scrollRef.current?.clientHeight ?? 0) / estimateSize(active)) - 1);
+    const height = (scrollRef.current?.clientHeight ?? 0) - cover;
+    const visible = Math.max(1, Math.floor(height / estimateSize(active)) - 1);
     let next: number;
     switch (event.key) {
       case "ArrowDown":
@@ -179,6 +194,7 @@ export function useVirtualRows({
     /** The row that takes the tab stop, or -1 for an empty list. */
     active,
     focusRow,
+    focusActive,
     setActive,
     resetActive,
     onKeyDown,

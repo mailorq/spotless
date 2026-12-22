@@ -511,6 +511,7 @@ input[type="checkbox"] {
 
 .panel__list,
 .tracks__scroller,
+.view__scroller,
 .queue,
 .files,
 .dialog {
@@ -883,6 +884,32 @@ input[type="checkbox"] {
   min-height: 0;
   overflow-y: auto;
   padding-block: var(--space-1) var(--space-4);
+}
+
+/* Rows that scroll together with what is above them; the column headings stay at the top. */
+
+.view__scroller {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  /* The list keeps its rows in place itself when what is above them changes its height. */
+  overflow-anchor: none;
+  padding-bottom: var(--space-4);
+  scrollbar-gutter: stable;
+}
+
+.tracks--flowing {
+  display: block;
+  padding-inline: var(--space-4);
+}
+
+.tracks--flowing .tracks__head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding-inline: 0;
+  background: var(--color-surface);
+  scrollbar-gutter: auto;
 }
 
 .tracks__row {

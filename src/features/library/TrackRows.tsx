@@ -14,6 +14,8 @@ interface TrackRowsProps extends Pick<TrackRowProps, "onPlay" | "onToggle" | "on
   items: readonly VirtualItem[];
   /** Of all the rows, in pixels. */
   height: number;
+  /** How far the offsets of the rows start above them, in pixels. */
+  margin: number;
   /** What the number column holds; null when the window is too narrow for it. */
   numbers: "tag" | "position" | null;
   /** The row that takes the tab stop. */
@@ -22,7 +24,7 @@ interface TrackRowsProps extends Pick<TrackRowProps, "onPlay" | "onToggle" | "on
 }
 
 /** The rendered part of a list, in a container as high as the whole of it. */
-export function TrackRows({ rows, items, height, numbers, active, children, ...handlers }: TrackRowsProps) {
+export function TrackRows({ rows, items, height, margin, numbers, active, children, ...handlers }: TrackRowsProps) {
   const { t } = useT();
   const currentId = usePlayerStore((store) => store.state?.current?.trackId ?? null);
   const playing = usePlayerStore((store) => store.state?.status === "playing");
@@ -37,6 +39,7 @@ export function TrackRows({ rows, items, height, numbers, active, children, ...h
       {items.map((item) => {
         const row = rows[item.index];
         if (!row) return null;
+        const start = item.start - margin;
         if (row.kind === "track") {
           return (
             <TrackRow
@@ -48,13 +51,13 @@ export function TrackRows({ rows, items, height, numbers, active, children, ...h
               current={row.entry.track.id === currentId}
               playing={playing}
               tabStop={item.index === active}
-              start={item.start}
+              start={start}
               size={item.size}
               {...handlers}
             />
           );
         }
-        const style = { transform: `translateY(${item.start}px)`, height: item.size };
+        const style = { transform: `translateY(${start}px)`, height: item.size };
         if (row.kind === "disc") {
           return (
             <div key={item.key} role="row" aria-rowindex={item.index + 2} className="tracks__disc" style={style}>
