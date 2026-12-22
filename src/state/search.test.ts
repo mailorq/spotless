@@ -429,6 +429,26 @@ describe("search", () => {
     });
   });
 
+  it("reads all the cards when they are asked for while fewer are on their way", async () => {
+    const albums = (count: number, limit: number) => ({
+      items: Array.from({ length: Math.min(count, limit) }, (_, index) => album(`al${index}`)),
+      total: count,
+    });
+    let total = 5;
+    vi.mocked(library.search).mockImplementation(async (_, limit) => found(1, { albums: albums(total, limit) }));
+    await search("blue");
+    total = 30;
+    const slow = deferred<SearchResults>();
+    vi.mocked(library.search).mockReturnValueOnce(slow.promise);
+    libraryChanged();
+    await flush();
+    expandCards("albums", true);
+    slow.resolve(found(1, { albums: albums(total, FIRST_CARDS) }));
+    await flush();
+    expect(store().results?.found?.albums.items).toHaveLength(30);
+    expect(library.search).toHaveBeenCalledTimes(3);
+  });
+
   it("asks for more cards only when a kind has more than were read, and folds them for other words", async () => {
     const albums = Array.from({ length: 30 }, (_, index) => album(`al${index}`));
     vi.mocked(library.search).mockImplementation(async (_, limit) =>

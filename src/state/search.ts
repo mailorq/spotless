@@ -125,6 +125,10 @@ async function run(query: string, focus: ResultsFocus | null): Promise<void> {
   }
 }
 
+function cardsWanted(results: Results | null): number {
+  return results !== null && results.expanded.size > 0 ? MAX_PAGE : FIRST_CARDS;
+}
+
 /**
  * Reads the cards of the open results again in place when they are older than the library or
  * fewer than wanted. The tracks are a list like any other and follow the library by themselves.
@@ -137,12 +141,16 @@ async function catchUp(): Promise<void> {
     await settled();
     if (call !== calls) return;
     const version = libraryVersion();
-    const cards = await readCards(results.query, results.expanded.size > 0 ? MAX_PAGE : FIRST_CARDS);
+    const limit = cardsWanted(useSearchStore.getState().results);
+    const cards = await readCards(results.query, limit);
     if (call !== calls) return;
-    cardsVersion = version;
+    // All of a kind may have been asked for in the meantime.
+    const tooFew = limit < cardsWanted(useSearchStore.getState().results);
+    cardsVersion = tooFew ? null : version;
     changeResults(() => ({ ...cards, error: null }));
     const { trackCount } = cards.found;
     useBrowseStore.setState(({ view }) => (view.kind === "search" ? { view: { ...view, trackCount } } : {}));
+    if (tooFew) void catchUp();
   } catch (reason) {
     if (call === calls) changeResults(() => ({ error: commandError(reason) }));
   }
