@@ -9,7 +9,7 @@ import { usePlaylistDialogs } from "../../state/playlistDialogs";
 import { Icon } from "../../ui/Icon";
 import { remToPx, useVirtualRows } from "../../ui/useVirtualRows";
 import { PlaylistMenu } from "../playlists/PlaylistMenu";
-import { PanelOption } from "./PanelOption";
+import { LibraryCard } from "./LibraryCard";
 import { isOption, isSelected, type ListName, type PanelRow, panelRows, rowKey } from "./panelRows";
 
 const OPTION_REM = 4;
@@ -173,8 +173,9 @@ export function LibraryPanel({ collapsed, onNavigate }: LibraryPanelProps) {
               );
             }
             return (
-              <PanelOption
+              <LibraryCard
                 key={item.key}
+                from="panel"
                 row={row}
                 index={item.index}
                 selected={isSelected(row, view)}
