@@ -377,6 +377,11 @@ pub(crate) fn file_state(path: &Path) -> Result<FileState> {
     }
 }
 
+pub(crate) fn is_plain_directory(path: &Path) -> bool {
+    fs::symlink_metadata(path)
+        .is_ok_and(|metadata| metadata.is_dir() && !is_reparse_point(&metadata))
+}
+
 pub(crate) fn ensure_plain_directory(path: &Path) -> Result<()> {
     match fs::symlink_metadata(path) {
         Ok(metadata) if metadata.is_dir() && !is_reparse_point(&metadata) => Ok(()),

@@ -484,9 +484,11 @@ impl Library {
         self.store.read(store::count_ungrouped)
     }
 
-    /// Whether the cover made from the picture with this hash is stored.
+    /// Whether both files of the cover made from the picture with this hash are there and whole.
     pub fn has_cover(&self, picture: &ContentHash) -> bool {
-        self.covers.holds(picture)
+        [CoverSize::Full, CoverSize::Small]
+            .iter()
+            .all(|size| self.cover_file(picture, *size).is_some())
     }
 
     /// Stores the two files of the cover made from `picture`. It stays without a reference
@@ -495,9 +497,14 @@ impl Library {
         self.covers.store(&self.pool, picture, full, small)
     }
 
-    /// Where the file of a cover is; there may be none.
-    pub fn cover_path(&self, picture: &ContentHash, size: CoverSize) -> PathBuf {
-        self.covers.path(picture, size)
+    /// Where the file of a cover is; `None` for one that is missing, damaged or a link.
+    pub fn cover_file(&self, picture: &ContentHash, size: CoverSize) -> Option<PathBuf> {
+        self.covers.whole_file(picture, size)
+    }
+
+    /// The JPEG file of a cover; `None` for the same files as in `cover_file`.
+    pub fn read_cover(&self, picture: &ContentHash, size: CoverSize) -> Option<Vec<u8>> {
+        self.covers.read(picture, size)
     }
 
     /// Keeps the files of a cover, stored already or about to be, until the returned value is

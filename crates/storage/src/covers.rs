@@ -3,6 +3,7 @@
 //! (decision 0023).
 use std::collections::HashMap;
 use std::fs::File;
+use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -12,6 +13,9 @@ use spotless_core::{AlbumId, ContentHash, Track};
 use crate::error::{Result, io_error};
 use crate::pool::{self, FileState, Pool};
 use crate::store::{self, IN_ALBUM_ORDER, parse_optional_column};
+
+/// More than a JPEG of 640 x 640 pixels takes.
+const MAX_FILE_BYTES: u64 = 4 << 20;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CoverSize {
@@ -43,11 +47,50 @@ impl Covers {
         Ok(covers)
     }
 
-    pub(crate) fn path(&self, picture: &ContentHash, size: CoverSize) -> PathBuf {
+    fn path(&self, picture: &ContentHash, size: CoverSize) -> PathBuf {
         self.dir
             .join(format!("{}{}.jpg", picture.to_hex(), size.suffix()))
     }
 
+    /// Opens the file of a cover if it looks whole. A library folder can come from anywhere, so
+    /// a link in it, which may lead to another machine, and a file too large for a cover are
+    /// not opened.
+    fn open_whole(&self, picture: &ContentHash, size: CoverSize) -> io::Result<Option<File>> {
+        let path = self.path(picture, size);
+        let plain = pool::is_plain_directory(&self.dir)
+            && matches!(
+                pool::file_state(&path),
+                Ok(FileState::File {
+                    size_bytes: 5..=MAX_FILE_BYTES
+                })
+            );
+        if !plain {
+            return Ok(None);
+        }
+        let mut file = File::open(&path)?;
+        let (mut start, mut end) = ([0; 3], [0; 2]);
+        file.read_exact(&mut start)?;
+        file.seek(SeekFrom::End(-2))?;
+        file.read_exact(&mut end)?;
+        file.rewind()?;
+        // The marks a JPEG file starts and ends with.
+        Ok((start == [0xFF, 0xD8, 0xFF] && end == [0xFF, 0xD9]).then_some(file))
+    }
+
+    pub(crate) fn read(&self, picture: &ContentHash, size: CoverSize) -> Option<Vec<u8>> {
+        let file = self.open_whole(picture, size).ok()??;
+        let mut image = Vec::new();
+        file.take(MAX_FILE_BYTES).read_to_end(&mut image).ok()?;
+        Some(image)
+    }
+
+    pub(crate) fn whole_file(&self, picture: &ContentHash, size: CoverSize) -> Option<PathBuf> {
+        self.open_whole(picture, size).ok()??;
+        Some(self.path(picture, size))
+    }
+
+    /// Whether both files are there. Cheaper than looking whether they are whole, for changes
+    /// that refer to many covers at once.
     pub(crate) fn holds(&self, picture: &ContentHash) -> bool {
         [CoverSize::Full, CoverSize::Small].iter().all(|size| {
             matches!(

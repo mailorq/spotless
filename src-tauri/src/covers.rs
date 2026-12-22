@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Serves covers to the webview and lets the user pick one for a playlist (decision 0023).
-use std::fs;
 use std::sync::Arc;
 
 use spotless_core::{ContentHash, PlaylistId};
@@ -35,7 +34,7 @@ fn answer(library: Option<&Library>, request: &Request<Vec<u8>>) -> Response<Vec
     let image = library
         .filter(|_| request.method() == Method::GET)
         .zip(requested(request.uri().path()))
-        .and_then(|(library, (cover, size))| fs::read(library.cover_path(&cover, size)).ok());
+        .and_then(|(library, (cover, size))| library.read_cover(&cover, size));
     let mut response = Response::new(Vec::new());
     let headers = response.headers_mut();
     headers.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
@@ -114,6 +113,8 @@ pub fn playlist_remove_cover(
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::*;
 
     #[test]
@@ -155,11 +156,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let library = Library::create(dir.path().join("library")).unwrap();
         let cover = ContentHash::from_bytes([7; 32]);
-        let [full, small] = ["full", "small"].map(|name| {
-            let path = dir.path().join(name);
-            fs::write(&path, name).unwrap();
-            path
-        });
+        let [full_image, small_image] =
+            [1, 2].map(|content| [0xFF, 0xD8, 0xFF, content, 0xFF, 0xD9]);
+        let [full, small] = ["full", "small"].map(|name| dir.path().join(name));
+        fs::write(&full, full_image).unwrap();
+        fs::write(&small, small_image).unwrap();
         library.add_cover(&cover, &full, &small).unwrap();
         let ask = |library, method: Method, address: String| {
             let request = Request::builder().method(method).uri(address);
@@ -167,18 +168,25 @@ mod tests {
         };
         let address = |suffix: &str| format!("cover://localhost/{}{suffix}", cover.to_hex());
 
-        for (suffix, body) in [("", "full"), ("-small", "small"), ("?v=1", "full")] {
+        for (suffix, image) in [
+            ("", full_image),
+            ("-small", small_image),
+            ("?v=1", full_image),
+        ] {
             let response = ask(Some(&library), Method::GET, address(suffix));
             assert_eq!(response.status(), StatusCode::OK, "{suffix}");
-            assert_eq!(response.body(), body.as_bytes());
+            assert_eq!(response.body(), &image);
             assert_eq!(response.headers()[CONTENT_TYPE], "image/jpeg");
             assert_eq!(response.headers()[X_CONTENT_TYPE_OPTIONS], "nosniff");
         }
         let missing = ContentHash::from_bytes([8; 32]).to_hex();
+        let damaged = library.cover_file(&cover, CoverSize::Small).unwrap();
+        fs::write(damaged, "").unwrap();
         for response in [
             ask(None, Method::GET, address("")),
             ask(Some(&library), Method::POST, address("")),
             ask(Some(&library), Method::GET, address(".jpg")),
+            ask(Some(&library), Method::GET, address("-small")),
             ask(
                 Some(&library),
                 Method::GET,

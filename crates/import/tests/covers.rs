@@ -10,7 +10,7 @@ use spotless_core::{ContentHash, PlaylistId, Track};
 use spotless_import::{CoverError, ImportReport, Stop, choose_playlist_cover, import};
 use spotless_ingest::{IngestError, Rejection, StorageMode};
 use spotless_sidecar::Cancel;
-use spotless_storage::{CoverSize, StorageError, content_hash};
+use spotless_storage::{StorageError, content_hash};
 
 fn ffmpeg(setup: &Setup, args: &[&str]) {
     let program = format!("ffmpeg{}", std::env::consts::EXE_SUFFIX);
@@ -72,14 +72,11 @@ fn stored(setup: &Setup) -> Vec<String> {
     names
 }
 
-fn files_of(setup: &Setup, covers: &[ContentHash]) -> Vec<String> {
+fn files_of(covers: &[ContentHash]) -> Vec<String> {
     let mut names: Vec<String> = covers
         .iter()
-        .flat_map(|cover| [CoverSize::Full, CoverSize::Small].map(|size| (cover, size)))
-        .map(|(cover, size)| {
-            let path = setup.library.cover_path(cover, size);
-            path.file_name().unwrap().to_str().unwrap().to_owned()
-        })
+        .map(ContentHash::to_hex)
+        .flat_map(|cover| [format!("{cover}.jpg"), format!("{cover}-small.jpg")])
         .collect();
     names.sort();
     names
@@ -106,7 +103,7 @@ fn the_picture_an_album_repeats_becomes_one_cover() {
             .all(|track| track.cover == Some(cover))
     );
     assert_eq!(setup.library.albums(10, 0).unwrap()[0].cover, Some(cover));
-    assert_eq!(stored(&setup), files_of(&setup, &[cover]));
+    assert_eq!(stored(&setup), files_of(&[cover]));
 }
 
 #[test]
@@ -128,12 +125,18 @@ fn importing_again_gives_covers_to_tracks_that_had_none() {
     // A file that lost its picture leaves the stored one.
     assert_eq!(import_with(None), (2, 0, vec![Some(red_cover)]));
     assert_eq!(import_with(Some(&blue)), (2, 2, vec![Some(blue_cover)]));
-    assert_eq!(stored(&setup), files_of(&setup, &[blue_cover]));
+    assert_eq!(stored(&setup), files_of(&[blue_cover]));
 
-    // Files that went missing come back with the next import.
-    fs::remove_dir_all(setup.library.root().join("covers")).unwrap();
+    // Files that went missing or were cut come back with the next import.
+    let covers = setup.library.root().join("covers");
+    fs::remove_dir_all(&covers).unwrap();
     assert_eq!(import_with(Some(&blue)), (2, 0, vec![Some(blue_cover)]));
-    assert_eq!(stored(&setup), files_of(&setup, &[blue_cover]));
+    assert_eq!(stored(&setup), files_of(&[blue_cover]));
+    let small = covers.join(format!("{}-small.jpg", blue_cover.to_hex()));
+    let whole = fs::read(&small).unwrap();
+    fs::write(&small, &whole[..100]).unwrap();
+    assert_eq!(import_with(Some(&blue)), (2, 0, vec![Some(blue_cover)]));
+    assert!(fs::read(&small).unwrap() == whole);
 }
 
 #[test]
@@ -146,7 +149,7 @@ fn copies_with_other_pictures_take_that_of_the_first_file() {
     assert_eq!((progress.imported, progress.duplicates), (1, 1));
     let cover = content_hash(&red).unwrap();
     assert_eq!(tracks(&setup)[0].cover, Some(cover));
-    assert_eq!(stored(&setup), files_of(&setup, &[cover]));
+    assert_eq!(stored(&setup), files_of(&[cover]));
 }
 
 #[test]
@@ -206,7 +209,7 @@ fn a_playlist_gets_the_picture_the_user_picked() {
     assert_eq!(fs::read(&red).unwrap(), original);
     let cover = content_hash(&blue).unwrap();
     assert_eq!(choose(playlist, &blue).unwrap().cover, Some(cover));
-    assert_eq!(stored(&setup), files_of(&setup, &[cover]));
+    assert_eq!(stored(&setup), files_of(&[cover]));
 
     let text = setup.dir.path().join("text.jpg");
     fs::write(&text, b"not a picture").unwrap();
@@ -221,7 +224,7 @@ fn a_playlist_gets_the_picture_the_user_picked() {
         Err(CoverError::Storage(StorageError::NotFound("playlist")))
     ));
     assert_eq!(library.playlists(10, 0).unwrap()[0].cover, Some(cover));
-    assert_eq!(stored(&setup), files_of(&setup, &[cover]));
+    assert_eq!(stored(&setup), files_of(&[cover]));
     assert!(setup.quarantine_is_empty());
 }
 
@@ -232,8 +235,8 @@ fn a_cover_that_is_stored_halfway_is_taken_back() {
     let hash = content_hash(&red).unwrap();
     let playlist = setup.library.create_playlist("Mix", &[]).unwrap().id;
     // A folder in the place of the second file stops the storing after the first.
-    let blocked = setup.library.cover_path(&hash, CoverSize::Full);
-    fs::create_dir(&blocked).unwrap();
+    let blocked = format!("{}.jpg", hash.to_hex());
+    fs::create_dir(setup.library.root().join("covers").join(&blocked)).unwrap();
 
     let chosen = choose_playlist_cover(
         playlist,
@@ -243,10 +246,7 @@ fn a_cover_that_is_stored_halfway_is_taken_back() {
         &Cancel::new(),
     );
     assert!(matches!(chosen, Err(CoverError::Storage(_))), "{chosen:?}");
-    assert_eq!(
-        stored(&setup),
-        [blocked.file_name().unwrap().to_str().unwrap()]
-    );
+    assert_eq!(stored(&setup), [blocked]);
     assert!(setup.quarantine_is_empty());
 }
 
@@ -280,5 +280,5 @@ fn a_cover_an_import_uses_outlives_the_playlist_that_had_it() {
             .iter()
             .all(|track| track.cover == Some(cover))
     );
-    assert_eq!(stored(&setup), files_of(&setup, &[cover]));
+    assert_eq!(stored(&setup), files_of(&[cover]));
 }

@@ -210,7 +210,7 @@ mod platform {
                     .as_ref()
                     .and_then(|track| track.cover)
                     .zip(library)
-                    .map(|(cover, library)| library.cover_path(&cover, CoverSize::Full));
+                    .and_then(|(cover, library)| library.cover_file(&cover, CoverSize::Full));
                 // The overlay keeps the picture of the previous track until it gets another,
                 // and takes nothing new at all with one it cannot open.
                 let pictures: Vec<String> = [cover.as_deref(), self.no_cover.as_deref()]

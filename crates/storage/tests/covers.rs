@@ -18,10 +18,15 @@ fn picture(number: u8) -> ContentHash {
     ContentHash::from_bytes([number; 32])
 }
 
+/// The marks a JPEG file starts and ends with around `content`.
+fn jpeg(content: &[u8]) -> Vec<u8> {
+    [&[0xFF, 0xD8, 0xFF], content, &[0xFF, 0xD9]].concat()
+}
+
 fn add_cover(dir: &Path, library: &Library, number: u8) -> ContentHash {
     let (full, small) = (dir.join("full"), dir.join("small"));
-    fs::write(&full, [number, 0]).unwrap();
-    fs::write(&small, [number, 1]).unwrap();
+    fs::write(&full, jpeg(&[number, 0])).unwrap();
+    fs::write(&small, jpeg(&[number, 1])).unwrap();
     library.add_cover(&picture(number), &full, &small).unwrap();
     picture(number)
 }
@@ -64,11 +69,20 @@ fn cover_files(library: &Library) -> Vec<PathBuf> {
     files
 }
 
+fn cover_path(library: &Library, cover: &ContentHash, size: CoverSize) -> PathBuf {
+    let suffix = match size {
+        CoverSize::Full => "",
+        CoverSize::Small => "-small",
+    };
+    let name = format!("{}{suffix}.jpg", cover.to_hex());
+    library.root().join("covers").join(name)
+}
+
 fn files_of(library: &Library, covers: &[ContentHash]) -> Vec<PathBuf> {
     let mut files: Vec<PathBuf> = covers
         .iter()
         .flat_map(|cover| {
-            [CoverSize::Full, CoverSize::Small].map(|size| library.cover_path(cover, size))
+            [CoverSize::Full, CoverSize::Small].map(|size| cover_path(library, cover, size))
         })
         .collect();
     files.sort();
@@ -96,14 +110,16 @@ fn a_cover_is_stored_in_two_sizes_and_nothing_stays_in_staging() {
     // A second import of the same picture finds the files there.
     add_cover(dir.path(), &library, 1);
     assert!(library.has_cover(&cover));
-    let read = |size| fs::read(library.cover_path(&cover, size)).unwrap();
-    assert_eq!(read(CoverSize::Full), [1, 0]);
-    assert_eq!(read(CoverSize::Small), [1, 1]);
+    for (size, number) in [(CoverSize::Full, 0), (CoverSize::Small, 1)] {
+        let path = cover_path(&library, &cover, size);
+        assert_eq!(library.cover_file(&cover, size), Some(path));
+        assert_eq!(library.read_cover(&cover, size), Some(jpeg(&[1, number])));
+    }
     assert_eq!(cover_files(&library), files_of(&library, &[cover]));
     let staging = library.root().join("staging");
     assert_eq!(fs::read_dir(staging).unwrap().count(), 0);
 
-    fs::remove_file(library.cover_path(&cover, CoverSize::Small)).unwrap();
+    fs::remove_file(cover_path(&library, &cover, CoverSize::Small)).unwrap();
     assert!(!library.has_cover(&cover), "one of two files is no cover");
 }
 
@@ -433,4 +449,67 @@ fn a_held_cover_stays_until_the_last_holder_lets_go() {
     drop(second);
     library.discard_unused_covers([cover]);
     assert!(cover_files(&library).is_empty());
+}
+
+#[test]
+fn a_cover_file_that_is_not_whole_is_not_used_and_can_be_stored_again() {
+    let (dir, library) = create();
+    let cover = add_cover(dir.path(), &library, 1);
+    let path = cover_path(&library, &cover, CoverSize::Small);
+    let whole = fs::read(&path).unwrap();
+    for (what, content) in [
+        ("empty", Vec::new()),
+        ("cut", whole[..whole.len() - 1].to_vec()),
+        ("cut to its start", whole[..3].to_vec()),
+        ("zeros", vec![0; whole.len()]),
+        ("too large", jpeg(&vec![0; 4 << 20])),
+    ] {
+        fs::write(&path, content).unwrap();
+        assert!(!library.has_cover(&cover), "{what}");
+        assert_eq!(library.read_cover(&cover, CoverSize::Small), None, "{what}");
+        assert_eq!(library.cover_file(&cover, CoverSize::Small), None, "{what}");
+        assert!(library.read_cover(&cover, CoverSize::Full).is_some());
+    }
+    add_cover(dir.path(), &library, 1);
+    assert!(library.has_cover(&cover));
+    assert_eq!(library.read_cover(&cover, CoverSize::Small), Some(whole));
+}
+
+fn link_directory(link: &Path, target: &Path) {
+    #[cfg(windows)]
+    {
+        let mut command = std::process::Command::new("cmd");
+        command.args(["/C", "mklink", "/J"]).arg(link).arg(target);
+        assert!(command.output().unwrap().status.success());
+    }
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link).unwrap();
+}
+
+#[test]
+fn a_link_in_place_of_the_covers_or_of_a_cover_is_not_followed() {
+    let (dir, library) = create();
+    let cover = add_cover(dir.path(), &library, 1);
+    let (covers, outside) = (library.root().join("covers"), dir.path().join("outside"));
+    fs::rename(&covers, &outside).unwrap();
+    link_directory(&covers, &outside);
+    let path = cover_path(&library, &cover, CoverSize::Full);
+    let unused = || {
+        assert!(!library.has_cover(&cover));
+        assert_eq!(library.read_cover(&cover, CoverSize::Full), None);
+        assert_eq!(library.cover_file(&cover, CoverSize::Full), None);
+    };
+    assert!(path.exists());
+    unused();
+
+    #[cfg(unix)]
+    {
+        fs::remove_file(&covers).unwrap();
+        fs::rename(&outside, &covers).unwrap();
+        assert!(library.has_cover(&cover));
+        let target = dir.path().join("target.jpg");
+        fs::rename(&path, &target).unwrap();
+        std::os::unix::fs::symlink(&target, &path).unwrap();
+        unused();
+    }
 }
