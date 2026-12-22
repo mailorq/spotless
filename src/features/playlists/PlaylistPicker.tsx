@@ -31,7 +31,7 @@ export function PlaylistPicker({ busy, onPick, onNew }: PlaylistPickerProps) {
     const wanted = query.trim().toLocaleLowerCase(locale);
     return wanted === "" ? all : all.filter((playlist) => playlist.name.toLocaleLowerCase(locale).includes(wanted));
   }, [all, query, locale]);
-  const { scrollRef, virtualizer, active, focusRow, setActive, onKeyDown } = useVirtualRows({
+  const { scrollRef, virtualizer, active, focusRow, setActive, resetActive, onKeyDown } = useVirtualRows({
     count: shown.length,
     estimateSize: useCallback(() => ROW_REM * rem, [rem]),
     getItemKey: useCallback((index: number) => shown[index]?.id ?? index, [shown]),
@@ -60,7 +60,7 @@ export function PlaylistPicker({ busy, onPick, onNew }: PlaylistPickerProps) {
             value={query}
             onChange={(event) => {
               setQuery(event.target.value);
-              setActive(0);
+              resetActive();
               virtualizer.scrollToOffset(0);
             }}
             onKeyDown={(event) => {

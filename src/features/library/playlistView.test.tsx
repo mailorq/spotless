@@ -198,6 +198,37 @@ describe("removing from a playlist", () => {
   });
 });
 
+describe("a refused change", () => {
+  const focused = () => title(document.activeElement);
+
+  it("leaves the keys on the row that has the focus when a removed one comes back above it", async () => {
+    await showPlaylist(letters("abcd"));
+    act(() => rowAt(0).focus());
+    vi.mocked(playlists.remove).mockRejectedValueOnce("storageFailed");
+    press("Delete");
+    await settle();
+    expect(onScreen()).toBe("abcd");
+    expect(focused()).toBe("b");
+    expect(rowAt(1)).toHaveAttribute("tabindex", "0");
+    press("Delete");
+    await settle();
+    expect(shown()).toBe("acd");
+  });
+
+  it("leaves the keys on the row that has the focus when its move is taken back", async () => {
+    await showPlaylist(letters("abcd"));
+    act(() => rowAt(1).focus());
+    vi.mocked(playlists.move).mockRejectedValueOnce("storageFailed");
+    press("ArrowDown", { altKey: true });
+    await settle();
+    expect(onScreen()).toBe("abcd");
+    expect(focused()).toBe("b");
+    press("Delete");
+    await settle();
+    expect(shown()).toBe("acd");
+  });
+});
+
 describe("the menu while every row is being selected", () => {
   it("acts on the rows that are selected so far and ends the wait for the rest", async () => {
     await showPlaylist(entries(tracks(620)));

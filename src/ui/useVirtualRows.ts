@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { defaultRangeExtractor, type Range, useVirtualizer } from "@tanstack/react-virtual";
-import { type KeyboardEvent, useCallback, useLayoutEffect, useReducer, useRef, useState } from "react";
+import { type KeyboardEvent, useCallback, useLayoutEffect, useRef, useState } from "react";
 
 export interface VirtualRowsOptions {
   count: number;
@@ -16,6 +16,13 @@ export interface VirtualRowsOptions {
   onMove?: (from: number, to: number, event: KeyboardEvent<HTMLElement>) => void;
 }
 
+/** The row that takes the tab stop. */
+interface Wanted {
+  index: number;
+  /** Follows the row when others come or go above it; null until a render has found it at `index`. */
+  key: string | number | null;
+}
+
 const always = () => true;
 
 /**
@@ -25,6 +32,15 @@ const always = () => true;
 export function remToPx(rem: number): number {
   const root = Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
   return rem * (Number.isFinite(root) && root > 0 ? root : 16);
+}
+
+/** Where the wanted row is now; the row that took its place when it is gone. */
+function locate({ index, key }: Wanted, count: number, keyOf: (index: number) => string | number): number {
+  if (key === null || (index < count && keyOf(index) === key)) return index;
+  for (let other = 0; other < count; other += 1) {
+    if (keyOf(other) === key) return other;
+  }
+  return index;
 }
 
 function nearest(index: number, count: number, focusable: (index: number) => boolean): number {
@@ -52,11 +68,14 @@ export function useVirtualRows({
 }: VirtualRowsOptions) {
   "use no memo";
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  const [wanted, setWanted] = useState(0);
-  const [, render] = useReducer((renders: number) => renders + 1, 0);
+  const [wanted, setWanted] = useState<Wanted>({ index: 0, key: null });
   // Set by a key press and cleared once the row has the focus; a re-render alone never moves it.
   const focusPending = useRef(false);
-  const active = nearest(Math.min(wanted, count - 1), count, focusable);
+  const active = nearest(Math.min(locate(wanted, count, getItemKey), count - 1), count, focusable);
+  const activeKey = active < 0 ? null : getItemKey(active);
+  if (activeKey !== null && (wanted.index !== active || wanted.key !== activeKey)) {
+    setWanted({ index: active, key: activeKey });
+  }
 
   const rangeExtractor = useCallback(
     (range: Range) => {
@@ -92,13 +111,19 @@ export function useVirtualRows({
   const focusRow = useCallback(
     (index: number) => {
       focusPending.current = true;
-      setWanted(index);
-      // The same index can be another row by now, and only a render moves the focus to it.
-      render();
+      // The caller may have changed the rows a moment ago, so the key is that of the next render.
+      setWanted({ index, key: null });
       virtualizer.scrollToIndex(index, { align: "auto" });
     },
     [virtualizer],
   );
+
+  /** Follows clicks and Tab, which move the focus without the keys below. */
+  const setActive = useCallback((index: number) => {
+    setWanted((current) => (current.index === index ? current : { index, key: null }));
+  }, []);
+  /** Gives the tab stop to the first row of a list whose rows are about to be other ones. */
+  const resetActive = useCallback(() => setWanted({ index: 0, key: null }), []);
 
   const step = (from: number, delta: number): number => {
     const target = Math.min(count - 1, Math.max(0, from + delta));
@@ -149,8 +174,8 @@ export function useVirtualRows({
     /** The row that takes the tab stop, or -1 for an empty list. */
     active,
     focusRow,
-    /** Follows clicks and Tab, which move the focus without the keys above. */
-    setActive: setWanted,
+    setActive,
+    resetActive,
     onKeyDown,
   };
 }
