@@ -39,6 +39,9 @@ export function ViewHeader({ view, count, onPlay }: ViewHeaderProps) {
       kind = t("view.artist");
       title = view.artist.name;
       break;
+    case "search":
+      title = t("search.title", { query: view.query });
+      break;
   }
   if (count !== null) meta.push(tn("tracks.count", count));
 

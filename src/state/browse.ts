@@ -3,9 +3,9 @@ import { create } from "zustand";
 import { type ArtistItem, type Fetch, library, listenToLibrary, type TrackSummary } from "../ipc/library";
 import type { ListSource } from "../ipc/player";
 import { type PlaylistCard, playlists } from "../ipc/playlists";
-import { changesSettled } from "./changes";
+import { changesSettled, libraryChanged } from "./changes";
 import { useAlbums, useArtists, useLibraryStore, usePlaylists } from "./library";
-import { createPagedList } from "./paged";
+import { createPagedList, type LoadedRows } from "./paged";
 
 /** An album to show; details are null when it was opened from a track rather than from the list. */
 export interface AlbumRef {
@@ -20,7 +20,8 @@ export type View =
   | { kind: "all" }
   | { kind: "playlist"; playlist: PlaylistCard }
   | { kind: "album"; album: AlbumRef }
-  | { kind: "artist"; artist: ArtistItem };
+  | { kind: "artist"; artist: ArtistItem }
+  | { kind: "search"; query: string; trackCount: number };
 
 /** A row of the open view. */
 export interface ListedTrack {
@@ -41,12 +42,15 @@ export function viewSource(view: View): ListSource {
       return { kind: "album", id: view.album.id };
     case "artist":
       return { kind: "artist", id: view.artist.id };
+    case "search":
+      return { kind: "search", query: view.query };
   }
 }
 
 export function viewKey(view: View): string {
   const source = viewSource(view);
-  return source.kind === "all" ? "all" : `${source.kind}:${source.id}`;
+  if (source.kind === "all") return "all";
+  return `${source.kind}:${source.kind === "search" ? source.query : source.id}`;
 }
 
 /** The tracks of the open view. */
@@ -59,7 +63,7 @@ function listed(tracks: Fetch<TrackSummary>): Fetch<ListedTrack> {
   return async (limit, offset) => (await tracks(limit, offset)).map((track) => ({ id: track.id, track, item: null }));
 }
 
-function rowsOf(source: ListSource): Fetch<ListedTrack> {
+export function rowsOf(source: ListSource): Fetch<ListedTrack> {
   switch (source.kind) {
     case "all":
       return listed(library.tracks);
@@ -70,19 +74,33 @@ function rowsOf(source: ListSource): Fetch<ListedTrack> {
       return listed((limit, offset) => library.albumTracks(source.id, limit, offset));
     case "artist":
       return listed((limit, offset) => library.artistTracks(source.id, limit, offset));
+    case "search":
+      return listed((limit, offset) => library.searchTracks(source.query, limit, offset));
   }
 }
 
+/** Where the user is in a list: how far it is scrolled, in pixels, and the row with the tab stop. */
+export interface ListPlace {
+  offset: number;
+  row: number;
+}
+
+export const TOP: ListPlace = { offset: 0, row: 0 };
+
 interface BrowseStore {
   view: View;
-  open: (view: View) => void;
+  /** Where the list of the view starts. */
+  start: ListPlace;
+  /** Rows of the view that were read before are shown at once, the others are loaded. */
+  open: (view: View, rows?: LoadedRows<ListedTrack>, start?: ListPlace) => void;
 }
 
 export const useBrowseStore = create<BrowseStore>((set) => ({
   view: { kind: "all" },
-  open: (view) => {
-    set({ view });
-    void useTrackList.getState().open(rowsOf(viewSource(view)));
+  start: TOP,
+  open: (view, rows, start = TOP) => {
+    set({ view, start });
+    void useTrackList.getState().open(rowsOf(viewSource(view)), rows);
   },
 }));
 
@@ -116,6 +134,7 @@ usePlaylists.subscribe((list, before) => {
 
 /** Loads every list again after an import, in place, so what is on screen keeps its focus. */
 export async function refreshLibrary(): Promise<void> {
+  libraryChanged();
   await Promise.all([
     useTrackList.getState().refresh(),
     usePlaylists.getState().refresh(),

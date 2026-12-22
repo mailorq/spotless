@@ -50,6 +50,7 @@ const en = {
     "The arrow keys select a track and Enter plays it. Shift with the arrow keys selects several, Ctrl+Space adds or drops one, Ctrl+A selects all. Shift+F10 or the context menu key opens more actions.",
   "library.playlistHint":
     "Alt with the up or down arrow key moves the selected tracks, Delete takes them out of the playlist.",
+  "search.title": "Results for “{query}”",
   "selection.loading": "Selecting all tracks…",
   "view.playlist": "Playlist",
   "view.album": "Album",
