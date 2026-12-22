@@ -19,14 +19,13 @@ impl FoldedText {
         // Checked on both sides of the decomposition: an acute accent on its own becomes a space
         // with a mark, and some letters come apart into an apostrophe and a letter.
         let visible = text.chars().filter(|c| !is_ignored(*c)).nfkd();
-        for c in visible.filter(|c| !is_accent(*c) && !is_ignored(*c)) {
-            // On its own the mark would let a query with the plain letter match the voiced one.
-            // Korean syllables stay apart, so that one that is still being typed matches too.
-            if matches!(c, '\u{3099}' | '\u{309A}')
-                && let Some(voiced) = folded.chars().last().and_then(|letter| compose(letter, c))
-            {
+        for c in visible.filter(|c| !is_ignored(*c)) {
+            if let Some(letter) = folded.chars().last().and_then(|last| other_letter(last, c)) {
                 folded.pop();
-                folded.push(voiced);
+                folded.push(letter);
+                continue;
+            }
+            if is_accent(c) {
                 continue;
             }
             for c in c.to_lowercase() {
@@ -47,6 +46,15 @@ impl FoldedText {
 
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+}
+
+/// The letter that `mark` makes of the one before it. Left apart, the plain letter would be found
+/// in it. Korean syllables do stay apart, so that one that is still being typed is found too.
+fn other_letter(letter: char, mark: char) -> Option<char> {
+    match (letter, mark) {
+        ('и', '\u{0306}') | (_, '\u{3099}' | '\u{309A}') => compose(letter, mark),
+        _ => None,
     }
 }
 
@@ -257,6 +265,8 @@ mod tests {
     #[test]
     fn marks_that_make_another_letter_are_kept() {
         for (query, name) in [
+            ("рай", "Украина"),
+            ("мои", "Мо\u{439}"),
             ("\u{304b}", "\u{304c}"),
             ("\u{30cf}", "\u{30d0}"),
             ("\u{30cf}", "\u{30d1}"),
@@ -272,6 +282,7 @@ mod tests {
             assert_eq!(find(query, name, ""), None, "{query} in {name}");
         }
         for (query, name) in [
+            ("мо\u{439}", "МОИ\u{301}\u{306}"),
             ("\u{30ac}", "\u{ff76}\u{ff9e}"),
             ("\u{ac00}", "\u{ac01}"),
             ("\u{915}", "\u{915}\u{940}"),
