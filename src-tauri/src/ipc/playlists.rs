@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Playlists and lists to play as the webview names them.
+use std::path::Path;
+
 use serde::{Deserialize, Serialize};
 use spotless_core::{
     AddedTracks, Duplicates, Playlist, PlaylistItemId, PlaylistTrack, TrackId, TrackList,
 };
+use spotless_import::CoverError;
+use spotless_ingest::IngestError;
 use spotless_storage::{MAX_PLAYLIST_ITEMS, StorageError};
 
+use super::library::cover_name;
 use super::{CommandError, TrackSummary, search_query, track_summary};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -14,6 +19,9 @@ pub struct PlaylistCard {
     pub id: String,
     pub name: String,
     pub track_count: u32,
+    pub cover: Option<String>,
+    /// The user chose the cover, so it can be taken away.
+    pub own_cover: bool,
 }
 
 pub fn playlist_card(playlist: &Playlist) -> PlaylistCard {
@@ -21,6 +29,8 @@ pub fn playlist_card(playlist: &Playlist) -> PlaylistCard {
         id: playlist.id.to_string(),
         name: playlist.name.clone(),
         track_count: playlist.item_count,
+        cover: cover_name(playlist.cover),
+        own_cover: playlist.own_cover,
     }
 }
 
@@ -108,6 +118,8 @@ pub enum ListSource {
     Artist { id: String },
     Playlist { id: String },
     Search { query: String },
+    NoAlbum,
+    NoArtist,
 }
 
 pub fn track_list(source: &ListSource) -> Result<TrackList, CommandError> {
@@ -120,6 +132,8 @@ pub fn track_list(source: &ListSource) -> Result<TrackList, CommandError> {
         ListSource::Artist { id } => TrackList::Artist(parse(id)?),
         ListSource::Playlist { id } => TrackList::Playlist(parse(id)?),
         ListSource::Search { query } => TrackList::Search(search_query(query)?),
+        ListSource::NoAlbum => TrackList::NoAlbum,
+        ListSource::NoArtist => TrackList::NoArtist,
     })
 }
 
@@ -160,10 +174,27 @@ pub fn playlist_error(error: &StorageError) -> CommandError {
     }
 }
 
+/// `source` is the picture file the user picked.
+pub fn cover_error(error: &CoverError, source: &Path) -> CommandError {
+    match error {
+        CoverError::Storage(error) => playlist_error(error),
+        CoverError::Ingest(IngestError::Rejected(_)) => CommandError::PictureRefused,
+        CoverError::Ingest(IngestError::Io { path, .. }) if path == source => {
+            CommandError::PictureRefused
+        }
+        CoverError::Ingest(IngestError::Tool(_)) => CommandError::ImportUnavailable,
+        CoverError::Ingest(IngestError::NoSpace) => CommandError::NoSpace,
+        CoverError::Ingest(IngestError::Cancelled | IngestError::Io { .. }) => {
+            CommandError::StorageFailed
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
-    use spotless_core::PlaylistId;
+    use spotless_core::{ContentHash, PlaylistId};
+    use spotless_ingest::Rejection;
 
     use super::*;
 
@@ -176,8 +207,13 @@ mod tests {
             created_at_ms: 1,
             updated_at_ms: 2,
             item_count: 3,
+            cover: Some(ContentHash::from_bytes([0xab; 32])),
+            own_cover: true,
         };
-        let card = json!({ "id": id.to_string(), "name": "Mix", "trackCount": 3 });
+        let card = json!({
+            "id": id.to_string(), "name": "Mix", "trackCount": 3,
+            "cover": "ab".repeat(32), "ownCover": true,
+        });
         assert_eq!(
             serde_json::to_value(playlist_card(&playlist)).unwrap(),
             card
@@ -215,6 +251,7 @@ mod tests {
             (CommandError::ListChanged, "listChanged"),
             (CommandError::PlaylistFull, "playlistFull"),
             (CommandError::PlaylistName, "playlistName"),
+            (CommandError::PictureRefused, "pictureRefused"),
         ] {
             assert_eq!(serde_json::to_value(error).unwrap(), code);
         }
@@ -230,6 +267,14 @@ mod tests {
             parse(json!({ "kind": "playlist", "id": id.to_string() })).unwrap(),
             Ok(TrackList::Playlist(id))
         );
+        assert_eq!(
+            parse(json!({ "kind": "noAlbum" })).unwrap(),
+            Ok(TrackList::NoAlbum)
+        );
+        assert_eq!(
+            parse(json!({ "kind": "noArtist" })).unwrap(),
+            Ok(TrackList::NoArtist)
+        );
         for kind in ["album", "artist", "playlist"] {
             assert_eq!(
                 parse(json!({ "kind": kind, "id": "../x" })).unwrap(),
@@ -241,6 +286,33 @@ mod tests {
         let start: ListStart =
             serde_json::from_value(json!({ "position": 4, "trackId": "t" })).unwrap();
         assert_eq!((start.position, start.track_id.as_str()), (4, "t"));
+    }
+
+    #[test]
+    fn a_picture_that_cannot_be_used_is_told_from_a_failure_of_the_library() {
+        let source = Path::new("picture.png");
+        let io = |path: &Path| IngestError::Io {
+            path: path.to_path_buf(),
+            source: std::io::ErrorKind::PermissionDenied.into(),
+        };
+        for (error, expected) in [
+            (
+                IngestError::Rejected(Rejection::Unreadable).into(),
+                CommandError::PictureRefused,
+            ),
+            (io(source).into(), CommandError::PictureRefused),
+            (
+                io(Path::new("quarantine")).into(),
+                CommandError::StorageFailed,
+            ),
+            (IngestError::NoSpace.into(), CommandError::NoSpace),
+            (
+                StorageError::NotFound("playlist").into(),
+                CommandError::PlaylistMissing,
+            ),
+        ] {
+            assert_eq!(cover_error(&error, source), expected, "{error}");
+        }
     }
 
     #[test]

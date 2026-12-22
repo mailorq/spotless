@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 mod commands;
+mod covers;
 mod dialogs;
 mod import;
 mod ipc;
@@ -181,6 +182,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 pub fn run() {
     let app = tauri::Builder::default()
         .plugin(navigation_guard())
+        .register_asynchronous_uri_scheme_protocol(covers::SCHEME, covers::serve)
         .setup(setup)
         .invoke_handler(tauri::generate_handler![
             commands::player_snapshot,
@@ -206,6 +208,9 @@ pub fn run() {
             commands::library_artists,
             commands::library_album_tracks,
             commands::library_artist_tracks,
+            commands::library_groups,
+            commands::library_group_tracks,
+            commands::library_track_details,
             search::library_search,
             search::library_search_tracks,
             playlists::playlist_list,
@@ -216,6 +221,8 @@ pub fn run() {
             playlists::playlist_add,
             playlists::playlist_remove,
             playlists::playlist_move,
+            covers::playlist_choose_cover,
+            covers::playlist_remove_cover,
             location::library_location,
             location::library_suggest,
             location::library_choose_folder,
@@ -270,6 +277,8 @@ mod tests {
             assert!(!allowed("tauri://localhost:81/", dev));
             assert!(!allowed("http://user:pass@tauri.localhost/", dev));
             assert!(!allowed("http://127.0.0.1:8765@tauri.localhost/", dev));
+            assert!(!allowed("http://cover.localhost/x", dev));
+            assert!(!allowed("cover://localhost/x", dev));
             assert!(!allowed("about:blank", dev));
             assert!(!allowed("about:srcdoc", dev));
             assert!(!allowed("file:///C:/Windows/win.ini", dev));

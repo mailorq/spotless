@@ -133,11 +133,14 @@ impl Imports {
 
     /// Without ffmpeg and ffprobe nothing can be imported, so a folder is not even picked.
     fn ensure_available(&self) -> Result<(), CommandError> {
-        if self.ingest.get().is_some() {
-            Ok(())
-        } else {
-            Err(CommandError::ImportUnavailable)
-        }
+        self.ingest().map(drop)
+    }
+
+    pub(crate) fn ingest(&self) -> Result<Arc<Ingest>, CommandError> {
+        self.ingest
+            .get()
+            .cloned()
+            .ok_or(CommandError::ImportUnavailable)
     }
 
     /// Cancels what runs and waits up to `timeout` for it to end, which also stops its ffmpeg
@@ -219,11 +222,7 @@ pub fn import_start(
 ) -> Result<(), CommandError> {
     let library = Arc::clone(state.library.get()?);
     let imports = &state.imports;
-    let ingest = imports
-        .ingest
-        .get()
-        .cloned()
-        .ok_or(CommandError::ImportUnavailable)?;
+    let ingest = imports.ingest()?;
     let (name, scanned) = imports
         .folders
         .lock()

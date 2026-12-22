@@ -14,11 +14,14 @@ use spotless_import::{Failure, ImportReport, Progress, Scan, Stop};
 use spotless_ingest::{Rejection, SourceFormat, StorageMode};
 use spotless_sidecar::Build;
 
-pub use library::{AlbumItem, ArtistItem, TrackSummary, album_item, artist_item, track_summary};
+pub use library::{
+    AlbumItem, ArtistItem, Group, Groups, TrackDetails, TrackSummary, album_item, artist_item,
+    track_details, track_summary,
+};
 pub use playlists::{
     AddOutcome, FolderPlaylist, ListSource, ListStart, OnDuplicates, PlaylistCard, PlaylistEntry,
-    add_outcome, folder_playlist, playlist_card, playlist_entry, playlist_error, playlist_items,
-    track_list, tracks_to_add,
+    add_outcome, cover_error, folder_playlist, playlist_card, playlist_entry, playlist_error,
+    playlist_items, track_list, tracks_to_add,
 };
 pub use search::{SearchResults, search_query, search_results};
 
@@ -69,6 +72,8 @@ pub enum CommandError {
     PlaylistFull,
     /// The name is empty, too long or has characters that cannot be shown.
     PlaylistName,
+    /// The picked file is no picture a cover can be made from.
+    PictureRefused,
 }
 
 /// Where the library is, or why none is open.
