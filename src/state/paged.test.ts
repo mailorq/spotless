@@ -42,6 +42,26 @@ describe("paged list", () => {
     expect(list.getState().items.map((item) => item.id)).toEqual(["new"]);
   });
 
+  it("starts with rows that were read before and goes on where they end", async () => {
+    const late = deferred<ReturnType<typeof tracks>>();
+    const rows = tracks(PAGE_SIZE + 2);
+    const source = pagesOf(rows);
+    const onPage = vi.fn();
+    const list = createPagedList<ReturnType<typeof track>>(onPage);
+    const first = list.getState().open(() => late.promise);
+    const items = rows.slice(0, PAGE_SIZE);
+    await list.getState().open(source, { items, offset: PAGE_SIZE, complete: false });
+    expect(source).not.toHaveBeenCalled();
+    expect(onPage).toHaveBeenCalledWith(items);
+    late.resolve([track("late")]);
+    await first;
+    expect(list.getState().items).toBe(items);
+    await list.getState().loadMore();
+    expect(source).toHaveBeenCalledExactlyOnceWith(PAGE_SIZE, PAGE_SIZE);
+    expect(ids(list)).toEqual(rows.map((row) => row.id));
+    expect(list.getState().complete).toBe(true);
+  });
+
   it("keeps a row once when an insertion shifts it into the next page", async () => {
     const rows = tracks(PAGE_SIZE + 1);
     const source = vi.fn(async (limit: number, offset: number) =>

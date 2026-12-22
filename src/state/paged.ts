@@ -5,18 +5,22 @@ import { type Fetch, MAX_PAGE } from "../ipc/library";
 
 export const PAGE_SIZE = MAX_PAGE;
 
-export interface PagedList<T extends { id: string }> {
+/** The part of a list that is loaded. */
+export interface LoadedRows<T extends { id: string }> {
   items: T[];
   /** Rows the backend has returned so far; the next page starts here. */
   offset: number;
   complete: boolean;
+}
+
+export interface PagedList<T extends { id: string }> extends LoadedRows<T> {
   loading: boolean;
   error: CommandError | null;
   /** Changes whenever the rows on their way are outdated, so their answer is dropped. */
   generation: number;
   source: Fetch<T> | null;
-  /** Replaces the source and loads its first page. */
-  open: (source: Fetch<T>) => Promise<void>;
+  /** Replaces the source and loads its first page, or takes the rows of it that were read before. */
+  open: (source: Fetch<T>, loaded?: LoadedRows<T>) => Promise<void>;
   /**
    * Loads the next page unless one is on its way or the list is complete. After a refresh that
    * failed it repeats the refresh, since the rows shown may be wrong.
@@ -113,18 +117,21 @@ export function createPagedList<T extends { id: string }>(
       error: null,
       generation: 0,
       source: null,
-      open: (source) => {
+      open: (source, loaded) => {
+        const { items, offset, complete } = loaded ?? { items: [], offset: 0, complete: false };
         refreshFailed = false;
         set((state) => ({
           source,
-          items: [],
-          offset: 0,
-          complete: false,
+          items,
+          offset,
+          complete,
           loading: false,
           error: null,
           generation: state.generation + 1,
         }));
-        return get().loadMore();
+        if (loaded === undefined) return get().loadMore();
+        onPage?.(items);
+        return Promise.resolve();
       },
       loadMore: () => {
         const { loading, complete, offset } = get();
