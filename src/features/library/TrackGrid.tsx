@@ -4,7 +4,8 @@ import { useLayout } from "../../app/layout";
 import { useT } from "../../i18n";
 import type { TrackSummary } from "../../ipc/library";
 import { player } from "../../ipc/player";
-import { type ListedTrack, useTrackList, type View } from "../../state/browse";
+import { type ListedTrack, useBrowseStore, useTrackList, type View } from "../../state/browse";
+import { keepPlace } from "../../state/leftView";
 import { playView } from "../../state/playing";
 import { selectOnly, settleSelection, useSelectionStore } from "../../state/selection";
 import { remToPx, useVirtualRows } from "../../ui/useVirtualRows";
@@ -52,6 +53,7 @@ export function TrackGrid({ view, total }: TrackGridProps) {
   const error = useTrackList((store) => store.error);
   const loadMore = useTrackList((store) => store.loadMore);
   const [rem] = useState(() => remToPx(1));
+  const [start] = useState(() => useBrowseStore.getState().start);
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [details, setDetails] = useState<TrackSummary | null>(null);
   const showNumber = layout === "wide";
@@ -81,10 +83,15 @@ export function TrackGrid({ view, total }: TrackGridProps) {
     getItemKey,
     focusable: (index) => rows[index]?.kind === "track",
     overscan: 10,
+    start,
     onMove: (from, to, event) => {
       const [start, end] = [entryAt(from), entryAt(to)];
       if (start && end) selectByMove(start, end, event);
     },
+  });
+  // Scrolling renders when other rows come in sight and when it ends.
+  useEffect(() => {
+    keepPlace(view, { offset: virtualizer.scrollOffset ?? 0, row: active });
   });
   const editing = usePlaylistEditing(playlist ?? "", focusRow);
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {

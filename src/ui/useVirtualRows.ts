@@ -9,6 +9,8 @@ export interface VirtualRowsOptions {
   /** Rows that take the keyboard focus; headings and placeholders are skipped. */
   focusable?: (index: number) => boolean;
   overscan?: number;
+  /** Where the list was left: how far it was scrolled, in pixels, and the row with the tab stop. */
+  start?: { offset: number; row: number };
   /**
    * Follows the keys that move the focus, for a list whose rows are selected. Ctrl (Cmd on
    * macOS) with these keys is left alone unless the list has this.
@@ -24,6 +26,7 @@ interface Wanted {
 }
 
 const always = () => true;
+const TOP = { offset: 0, row: 0 };
 
 /**
  * Row heights are set in rem so they follow the text size; the virtualizer needs pixels.
@@ -64,11 +67,12 @@ export function useVirtualRows({
   getItemKey,
   focusable = always,
   overscan = 6,
+  start = TOP,
   onMove,
 }: VirtualRowsOptions) {
   "use no memo";
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  const [wanted, setWanted] = useState<Wanted>({ index: 0, key: null });
+  const [wanted, setWanted] = useState<Wanted>({ index: start.row, key: null });
   // Set by a key press and cleared once the row has the focus; a re-render alone never moves it.
   const focusPending = useRef(false);
   const active = nearest(Math.min(locate(wanted, count, getItemKey), count - 1), count, focusable);
@@ -96,6 +100,7 @@ export function useVirtualRows({
     getItemKey,
     overscan,
     rangeExtractor,
+    initialOffset: start.offset,
     useFlushSync: false,
   });
 
