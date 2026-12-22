@@ -376,3 +376,87 @@ describe("playlist changes", () => {
     expect(notice()).toBeNull();
   });
 });
+
+describe("the cover of a playlist", () => {
+  /** Chosen for `pl1`; the backend answers with that of the first track while there is none. */
+  let chosen: string | null;
+  const covers = () => usePlaylists.getState().items.map((card) => card.cover);
+  const openCover = () => {
+    const now = view();
+    return now.kind === "playlist" ? now.playlist.cover : undefined;
+  };
+  const withCover = (id: string) => track(id, { cover: `cover-${id}` });
+
+  beforeEach(async () => {
+    vi.resetAllMocks();
+    useNoticeStore.setState({ notice: null });
+    chosen = null;
+    vi.mocked(library.tracks).mockImplementation(pagesOf(tracks(2)));
+    vi.mocked(playlists.list).mockImplementation(async (limit, offset) => {
+      const cover = chosen ?? stored[0]?.track.cover ?? null;
+      cards = cards.map((card) => (card.id === "pl1" ? { ...card, cover, ownCover: chosen !== null } : card));
+      return cards.slice(offset, offset + limit);
+    });
+    vi.mocked(playlists.tracks).mockImplementation(async (_, limit, offset) => stored.slice(offset, offset + limit));
+    vi.mocked(playlists.move).mockImplementation(async (_, items, before) => {
+      storedMove(items, before);
+      return null;
+    });
+    vi.mocked(playlists.remove).mockImplementation(async (_, items) => {
+      stored = stored.filter((entry) => !items.includes(entry.item));
+      return null;
+    });
+    await openWith(entries(["a", "b", "c"].map(withCover)));
+  });
+
+  it("follows the first track at once when rows are moved or removed", async () => {
+    expect(openCover()).toBe("cover-a");
+    const [a, b] = rows();
+    void moveInPlaylist("pl1", [b!], { before: a! });
+    expect(openCover()).toBe("cover-b");
+    expect(covers()[0]).toBe("cover-b");
+    void removeFromPlaylist("pl1", rows().slice(0, 2));
+    expect(openCover()).toBe("cover-c");
+    void removeFromPlaylist("pl1", rows());
+    expect(openCover()).toBeNull();
+    expect(covers()[0]).toBeNull();
+    await idle();
+    expect(covers()[0]).toBeNull();
+  });
+
+  it("comes back with the rows when they could not be removed", async () => {
+    vi.mocked(playlists.remove).mockRejectedValueOnce("storageFailed");
+    void removeFromPlaylist("pl1", [rows()[0]!]);
+    expect(openCover()).toBe("cover-b");
+    await idle();
+    expect(openCover()).toBe("cover-a");
+    expect(covers()[0]).toBe("cover-a");
+  });
+
+  it("waits for the rows that follow when every loaded one is removed", async () => {
+    await openWith(entries(tracks(501).map(({ id }) => withCover(id))));
+    void removeFromPlaylist("pl1", rows());
+    expect(openCover()).toBe("cover-t0");
+    await idle();
+    expect(openCover()).toBe("cover-t500");
+    expect(covers()[0]).toBe("cover-t500");
+  });
+
+  it("appears with the first tracks of an empty playlist, open or not", async () => {
+    await openWith([]);
+    expect(openCover()).toBeNull();
+    vi.mocked(playlists.add).mockImplementation(async (_, ids) => {
+      stored = entries(ids.map(withCover));
+      return { added: ids.length, skipped: 0 } as never;
+    });
+    await addToPlaylist("pl1", ["b"], "ask");
+    await idle();
+    expect(openCover()).toBe("cover-b");
+
+    await openWith([]);
+    useBrowseStore.getState().open({ kind: "all" });
+    await addToPlaylist("pl1", ["c"], "ask");
+    await idle();
+    expect(covers()[0]).toBe("cover-c");
+  });
+});

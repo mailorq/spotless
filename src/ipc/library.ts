@@ -25,6 +25,8 @@ export interface TrackSummary {
   bitrateKbps: number | null;
   sampleRateHz: number | null;
   lossless: boolean;
+  /** The picture of the file, otherwise the cover of its album. */
+  cover: string | null;
 }
 
 export interface AlbumItem {
@@ -33,6 +35,8 @@ export interface AlbumItem {
   artist: string | null;
   year: number | null;
   trackCount: number;
+  /** That of its first track with a picture. */
+  cover: string | null;
 }
 
 export interface ArtistItem {

@@ -14,6 +14,8 @@ export interface AlbumRef {
   artist: string | null;
   year: number | null;
   trackCount: number | null;
+  /** That of the track it was opened from can differ; the first track of the album has the right one. */
+  cover: string | null;
 }
 
 export type View =
@@ -110,7 +112,8 @@ export function albumOf(track: TrackSummary): AlbumRef | null {
     return null;
   }
   const known = useAlbums.getState().items.find((album) => album.id === track.albumId);
-  return known ?? { id: track.albumId, title: track.album ?? "", artist: null, year: null, trackCount: null };
+  if (known) return known;
+  return { id: track.albumId, title: track.album ?? "", artist: null, year: null, trackCount: null, cover: track.cover };
 }
 
 /** The playlist whose tracks are on the screen. */
@@ -119,17 +122,21 @@ export function openPlaylist(): PlaylistCard | null {
   return view.kind === "playlist" ? view.playlist : null;
 }
 
-/** Shows the new name or count of a playlist in its open view, without loading its tracks again. */
+/** Shows a changed playlist in its open view, without loading its tracks again. */
 export function updateOpenPlaylist(playlist: PlaylistCard) {
   if (openPlaylist()?.id === playlist.id) useBrowseStore.setState({ view: { kind: "playlist", playlist } });
 }
 
-/** The open playlist shows the name and the count the list has, however they changed there. */
+function sameCard(a: PlaylistCard, b: PlaylistCard): boolean {
+  return a.name === b.name && a.trackCount === b.trackCount && a.cover === b.cover && a.ownCover === b.ownCover;
+}
+
+/** The open playlist follows its card in the list, however that changed. */
 usePlaylists.subscribe((list, before) => {
   const open = openPlaylist();
   if (open === null || list.items === before.items) return;
   const card = list.items.find(({ id }) => id === open.id);
-  if (card && (card.name !== open.name || card.trackCount !== open.trackCount)) updateOpenPlaylist(card);
+  if (card && !sameCard(card, open)) updateOpenPlaylist(card);
 });
 
 /** Loads every list again after an import, in place, so what is on screen keeps its focus. */

@@ -30,7 +30,7 @@ describe("library refresh after an import", () => {
     act(() =>
       useBrowseStore.getState().open({
         kind: "album",
-        album: { id: "a1", title: "A", artist: null, year: null, trackCount: 3 },
+        album: { id: "a1", title: "A", artist: null, year: null, trackCount: 3, cover: null },
       }),
     );
     render(<TrackList />);

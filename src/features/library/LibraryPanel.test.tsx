@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { mockConvertFileSrc } from "@tauri-apps/api/mocks";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { useLocaleStore } from "../../i18n";
 import { library } from "../../ipc/library";
@@ -135,6 +136,22 @@ describe("LibraryPanel", () => {
     expect(dialog()).toEqual({ kind: "rename", playlist: road });
     fireEvent.keyDown(card, { key: "Delete" });
     expect(dialog()).toEqual({ kind: "delete", playlist: road, from: "panel" });
+  });
+
+  it("shows the covers of playlists and albums, and artists by their initial", async () => {
+    mockConvertFileSrc("windows");
+    await withLists([album("al1", { cover: "c2" }), album("al2")], [artist("ar1")], [playlist("pl1", { cover: "c1" })]);
+    render(<LibraryPanel collapsed={false} />);
+    const pictures = () => options().map((option) => option.querySelector("img")?.getAttribute("src") ?? null);
+    expect(pictures()).toEqual([
+      null,
+      "http://cover.localhost/c1-small",
+      "http://cover.localhost/c2-small",
+      null,
+      null,
+    ]);
+    act(() => usePlaylists.getState().edit((cards) => cards.map((card) => ({ ...card, cover: "c3" }))));
+    expect(pictures()[1]).toBe("http://cover.localhost/c3-small");
   });
 
   it("leaves these keys and the menu alone on albums", async () => {

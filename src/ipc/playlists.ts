@@ -14,6 +14,10 @@ export interface PlaylistCard {
   id: string;
   name: string;
   trackCount: number;
+  /** The one the user chose, otherwise that of its first track. */
+  cover: string | null;
+  /** The user chose the cover, so it can be taken away. */
+  ownCover: boolean;
 }
 
 export interface PlaylistEntry {

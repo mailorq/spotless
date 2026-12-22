@@ -593,9 +593,10 @@ input[type="checkbox"] {
   width: 100%;
 }
 
-/* Placeholder covers. */
+/* Covers: a placeholder, and the picture over it. */
 
 .cover {
+  position: relative;
   display: inline-grid;
   flex: none;
   place-items: center;
@@ -660,6 +661,21 @@ input[type="checkbox"] {
 .cover__letter {
   font-weight: var(--weight-strong);
   line-height: 1;
+}
+
+.cover__picture {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+/* The tone of a placeholder is gone there, and its edge with it. */
+@media (forced-colors: active) {
+  .cover {
+    outline: 1px solid CanvasText;
+    outline-offset: -1px;
+  }
 }
 
 .cover--accent {

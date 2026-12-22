@@ -106,8 +106,10 @@ export function LibraryCard({
       }}
     >
       {row.kind === "all" && <Cover seed="all" size="card" glyph="note" accent />}
-      {row.kind === "playlist" && <Cover seed={row.playlist.id} size="card" glyph="playlist" />}
-      {row.kind === "album" && <Cover seed={row.album.id} size="card" />}
+      {row.kind === "playlist" && (
+        <Cover seed={row.playlist.id} size="card" cover={row.playlist.cover} glyph="playlist" />
+      )}
+      {row.kind === "album" && <Cover seed={row.album.id} size="card" cover={row.album.cover} />}
       {row.kind === "artist" && (
         <Cover seed={row.artist.id} size="card" round letter={initialOf(row.artist.name, locale)} />
       )}

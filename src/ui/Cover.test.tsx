@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { render } from "@testing-library/react";
+import { mockConvertFileSrc } from "@tauri-apps/api/mocks";
+import { fireEvent, render } from "@testing-library/react";
 import { Cover, COVER_TONES, initialOf, toneOf } from "./Cover";
 
 describe("Cover", () => {
@@ -28,5 +29,44 @@ describe("Cover", () => {
     const { container: round } = render(<Cover seed="ar-1" size="card" round letter="A" />);
     expect(round.firstElementChild).toHaveClass("cover--round");
     expect(round.textContent).toBe("A");
+  });
+
+  describe("with a picture", () => {
+    beforeEach(() => mockConvertFileSrc("windows"));
+
+    const pictureIn = (container: HTMLElement) => container.querySelector("img");
+
+    it("lies over the placeholder, is loaded when it is needed and cannot be dragged by itself", () => {
+      const { container } = render(<Cover seed="al-1" size="card" cover="c1" glyph="playlist" />);
+      const picture = pictureIn(container);
+      expect(picture).toHaveAttribute("alt", "");
+      expect(picture).toHaveAttribute("loading", "lazy");
+      expect(picture).toHaveAttribute("decoding", "async");
+      expect(picture).toHaveAttribute("draggable", "false");
+      expect(container.firstElementChild).toHaveClass("cover--card", `cover--tone-${toneOf("al-1")}`);
+      expect(container.querySelector("svg")).toBeInTheDocument();
+    });
+
+    it("is the small one in rows and cards and the large one in a header", () => {
+      const { container, rerender } = render(<Cover seed="al-1" size="row" cover="c1" />);
+      expect(pictureIn(container)).toHaveAttribute("src", "http://cover.localhost/c1-small");
+      rerender(<Cover seed="al-1" size="card" cover="c1" />);
+      expect(pictureIn(container)).toHaveAttribute("src", "http://cover.localhost/c1-small");
+      rerender(<Cover seed="al-1" size="view" cover="c1" />);
+      expect(pictureIn(container)).toHaveAttribute("src", "http://cover.localhost/c1");
+    });
+
+    it("gives way to the placeholder when it cannot be read, until another one takes its place", () => {
+      const { container, rerender } = render(<Cover seed="al-1" size="row" cover="gone" />);
+      fireEvent.error(pictureIn(container)!);
+      expect(pictureIn(container)).toBeNull();
+      expect(container.querySelector("svg")).toBeInTheDocument();
+      rerender(<Cover seed="al-1" size="row" cover="gone" />);
+      expect(pictureIn(container)).toBeNull();
+      rerender(<Cover seed="al-2" size="row" cover="c2" />);
+      expect(pictureIn(container)).toHaveAttribute("src", "http://cover.localhost/c2-small");
+      rerender(<Cover seed="al-3" size="row" cover={null} />);
+      expect(pictureIn(container)).toBeNull();
+    });
   });
 });

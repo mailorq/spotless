@@ -40,7 +40,9 @@ export function PlayerBar({ queueOpen, onToggleQueue, compact = false }: PlayerB
   return (
     <section className="player" aria-label={t("player.label")}>
       <div className="player__now">
-        {state?.current && <Cover seed={track?.albumId ?? state.current.trackId} size="card" />}
+        {state?.current && (
+          <Cover seed={track?.albumId ?? state.current.trackId} size="card" cover={track?.cover} />
+        )}
         <div className="player__track">
           {hasTrack ? (
             <>

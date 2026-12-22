@@ -49,6 +49,23 @@ function editCard(id: string, change: (card: PlaylistCard) => PlaylistCard) {
   list.edit((cards) => cards.map((card) => (card.id === id ? change(card) : card)));
 }
 
+/** A playlist without a chosen cover shows that of its first track, so the open one follows its rows. */
+function followFirstTrack() {
+  const open = openPlaylist();
+  if (open === null || open.ownCover) return;
+  const { items, complete } = useTrackList.getState();
+  const [first] = items;
+  // The row that comes first is still on its way.
+  if (first === undefined && !complete) return;
+  const cover = first?.track.cover ?? null;
+  if (cover !== open.cover) editCard(open.id, (card) => ({ ...card, cover }));
+}
+
+useTrackList.subscribe((list, before) => {
+  // Rows that come together with their view can be older than the card, and are read again then.
+  if (list.source === before.source && list.items !== before.items) followFirstTrack();
+});
+
 /** Takes a playlist that is gone off the screen. */
 function forget(id: string) {
   usePlaylists.getState().edit((cards) => cards.filter((card) => card.id !== id));
@@ -133,12 +150,15 @@ export function addToPlaylist(id: string, trackIds: string[], duplicates: OnDupl
     fits(trackIds);
     const outcome = await playlists.add(id, trackIds, duplicates);
     if (outcome.added > 0) {
+      const wasEmpty = usePlaylists.getState().items.some((card) => card.id === id && card.trackCount === 0);
       editCard(id, (card) => ({ ...card, trackCount: card.trackCount + outcome.added }));
       if (isOpen(id)) {
         // A row moved to the end meanwhile will be behind the added ones, not among the loaded rows.
         if (changesFollow()) void useTrackList.getState().refresh();
         else useTrackList.getState().edit((rows) => rows, true);
       }
+      // It has a first track now, and with it a cover.
+      if (wasEmpty) void usePlaylists.getState().refresh();
     }
     return outcome;
   });

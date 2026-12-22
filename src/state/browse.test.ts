@@ -58,7 +58,7 @@ describe("browsing", () => {
     await refreshLibrary();
     expect(useBrowseStore.getState().view).toEqual({
       kind: "playlist",
-      playlist: { id: "pl1", name: "Renamed", trackCount: 8 },
+      playlist: playlist("pl1", { name: "Renamed", trackCount: 8 }),
     });
   });
 
@@ -126,12 +126,13 @@ describe("browsing", () => {
   it("opens the album of a track with the details of the album list when known", async () => {
     await useAlbums.getState().open(pagesOf([album("al1", { title: "Known", year: 1999 })]));
     expect(albumOf(track("a", { albumId: "al1", album: "Tag title" }))?.year).toBe(1999);
-    expect(albumOf(track("b", { albumId: "al9", album: "Elsewhere" }))).toEqual({
+    expect(albumOf(track("b", { albumId: "al9", album: "Elsewhere", cover: "c9" }))).toEqual({
       id: "al9",
       title: "Elsewhere",
       artist: null,
       year: null,
       trackCount: null,
+      cover: "c9",
     });
     expect(albumOf(track("c"))).toBeNull();
   });
