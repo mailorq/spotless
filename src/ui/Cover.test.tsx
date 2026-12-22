@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { mockConvertFileSrc } from "@tauri-apps/api/mocks";
-import { fireEvent, render } from "@testing-library/react";
+import { act, fireEvent, render } from "@testing-library/react";
+import { libraryChanged } from "../state/changes";
 import { Cover, COVER_TONES, initialOf, toneOf } from "./Cover";
 
 describe("Cover", () => {
@@ -66,6 +67,19 @@ describe("Cover", () => {
       rerender(<Cover seed="al-2" size="row" cover="c2" />);
       expect(pictureIn(container)).toHaveAttribute("src", "http://cover.localhost/c2-small");
       rerender(<Cover seed="al-3" size="row" cover={null} />);
+      expect(pictureIn(container)).toBeNull();
+    });
+
+    it("is tried again after a change of the library when it failed, and else left alone", () => {
+      const { container } = render(<Cover seed="al-1" size="row" cover="c1" />);
+      const first = pictureIn(container)!;
+      act(libraryChanged);
+      expect(pictureIn(container)).toBe(first);
+      fireEvent.error(first);
+      expect(pictureIn(container)).toBeNull();
+      act(libraryChanged);
+      expect(pictureIn(container)).toHaveAttribute("src", "http://cover.localhost/c1-small");
+      fireEvent.error(pictureIn(container)!);
       expect(pictureIn(container)).toBeNull();
     });
   });

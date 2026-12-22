@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { coverAddress } from "../ipc/covers";
+import { followLibrary, libraryVersion } from "../state/changes";
 import { Icon, type IconName } from "./Icon";
 
 /** Number of placeholder tones defined in the stylesheet (`.cover--tone-N`). */
@@ -41,10 +42,15 @@ interface CoverProps {
   accent?: boolean;
 }
 
-/** Lies over the placeholder, which stays in sight until the picture is there and when it cannot be read. */
+/**
+ * Lies over the placeholder, which stays in sight until the picture is there and when it cannot be
+ * read. An import can make a missing file again under the same address, so each change of the
+ * library gives a picture that failed another try.
+ */
 function Picture({ address }: { address: string }) {
-  const [failed, setFailed] = useState(false);
-  if (failed) return null;
+  const version = useSyncExternalStore(followLibrary, libraryVersion);
+  const [failedAt, setFailedAt] = useState<number | null>(null);
+  if (failedAt === version) return null;
   return (
     <img
       className="cover__picture"
@@ -53,7 +59,7 @@ function Picture({ address }: { address: string }) {
       src={address}
       alt=""
       draggable={false}
-      onError={() => setFailed(true)}
+      onError={() => setFailedAt(version)}
     />
   );
 }
