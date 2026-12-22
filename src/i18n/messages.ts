@@ -50,7 +50,20 @@ const en = {
     "The arrow keys select a track and Enter plays it. Shift with the arrow keys selects several, Ctrl+Space adds or drops one, Ctrl+A selects all. Shift+F10 or the context menu key opens more actions.",
   "library.playlistHint":
     "Alt with the up or down arrow key moves the selected tracks, Delete takes them out of the playlist.",
+  "search.label": "Search your library",
+  "search.clear": "Clear the search",
   "search.title": "Results for “{query}”",
+  "search.back": "Back to the results",
+  "search.found": "Found: {list}",
+  "search.nothing": "Nothing found for “{query}”",
+  "search.nothingHint": "Check the spelling, or use fewer words.",
+  "search.loading": "Searching…",
+  "search.failed": "The search did not work.",
+  "search.outdated": "The library has changed, and the new results could not be loaded.",
+  "search.showAll": "Show all {count}",
+  "search.showSome": "Show {shown} of {total}",
+  "search.showFewer": "Show fewer",
+  "search.limited": "These are the best {shown} of {total}. Add a word to find the others.",
   "selection.loading": "Selecting all tracks…",
   "view.playlist": "Playlist",
   "view.album": "Album",
@@ -318,6 +331,9 @@ export interface PluralMessages {
   "queue.more": Plural;
   "player.volumeValue": Plural;
   "tracks.count": Plural;
+  "albums.count": Plural;
+  "artists.count": Plural;
+  "playlists.count": Plural;
   "selection.count": Plural;
   "menu.labelMany": Plural;
   "playlist.newWith": Plural;
@@ -336,6 +352,9 @@ const enPlurals: PluralMessages = {
   "queue.more": { one: "and {count} more track", other: "and {count} more tracks" },
   "player.volumeValue": { one: "{count} percent", other: "{count} percent" },
   "tracks.count": { one: "{count} track", other: "{count} tracks" },
+  "albums.count": { one: "{count} album", other: "{count} albums" },
+  "artists.count": { one: "{count} artist", other: "{count} artists" },
+  "playlists.count": { one: "{count} playlist", other: "{count} playlists" },
   "selection.count": { one: "{count} track selected", other: "{count} tracks selected" },
   "menu.labelMany": { one: "Actions for {count} track", other: "Actions for {count} tracks" },
   "playlist.newWith": { one: "{count} track goes into it.", other: "{count} tracks go into it." },
