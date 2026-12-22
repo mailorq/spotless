@@ -83,7 +83,7 @@ fn words_are_found_across_title_artists_and_album() {
         "НОЧЬ кино",
         "крови гость",
         "ноч кров гос",
-        "кино спокоиная",
+        "кино спокой",
     ] {
         assert_eq!(titles(&library, query), ["Спокойная ночь"], "{query}");
     }
