@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use spotless_core::{ContentHash, Playlist, PlaylistId};
 use spotless_ingest::{Ingest, IngestError};
 use spotless_sidecar::Cancel;
-use spotless_storage::{Library, StorageError, content_hash};
+use spotless_storage::{HeldCover, Library, StorageError, content_hash};
 
 use crate::session::Stop;
 
@@ -29,11 +29,11 @@ pub fn choose_playlist_cover(
 ) -> Result<Playlist, CoverError> {
     let picture = ingest.picture(source, cancel)?;
     let cover = content_hash(picture.path())?;
+    let held = library.hold_cover(&cover);
     let changed = store(&cover, picture.path(), ingest, library, cancel)
         .and_then(|()| Ok(library.set_playlist_cover(playlist, Some(&cover))?));
-    if changed.is_err() {
-        library.discard_unused_covers([cover]);
-    }
+    drop(held);
+    library.discard_unused_covers([cover]);
     changed
 }
 
@@ -56,12 +56,13 @@ fn store(
 type Kept = Arc<OnceLock<Result<bool, Stop>>>;
 
 /// The covers of one import. Every file of an album repeats its picture: one worker makes the
-/// cover, and the others wait for it.
+/// cover, and the others wait for it. All are held to the end, because the tags of files that
+/// are in the library already are changed last.
 pub(crate) struct Covers<'a> {
     ingest: &'a Ingest,
     library: &'a Library,
     cancel: &'a Cancel,
-    pictures: Mutex<HashMap<ContentHash, Kept>>,
+    pictures: Mutex<HashMap<ContentHash, (Kept, HeldCover<'a>)>>,
 }
 
 impl<'a> Covers<'a> {
@@ -80,11 +81,13 @@ impl<'a> Covers<'a> {
             return Ok(None);
         };
         let kept = Arc::clone(
-            self.pictures
+            &self
+                .pictures
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .entry(hash)
-                .or_default(),
+                .or_insert_with(|| (Kept::default(), self.library.hold_cover(&hash)))
+                .0,
         );
         let stored = *kept.get_or_init(|| {
             match store(&hash, picture, self.ingest, self.library, self.cancel) {
@@ -107,7 +110,8 @@ impl<'a> Covers<'a> {
             .into_inner()
             .unwrap_or_else(PoisonError::into_inner);
         if !pictures.is_empty() {
-            self.library.discard_unused_covers(pictures.into_keys());
+            let covers: Vec<ContentHash> = pictures.into_keys().collect();
+            self.library.discard_unused_covers(covers);
         }
     }
 }

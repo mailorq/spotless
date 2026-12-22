@@ -249,3 +249,36 @@ fn a_cover_that_is_stored_halfway_is_taken_back() {
     );
     assert!(setup.quarantine_is_empty());
 }
+
+#[test]
+fn a_cover_an_import_uses_outlives_the_playlist_that_had_it() {
+    let Some(setup) = setup() else { return };
+    let library = &setup.library;
+    let red = picture(&setup, "red.png", "red");
+    song(&setup, "one.mp3", 440, None);
+    song(&setup, "two.mp3", 550, None);
+    run(&setup);
+    let playlist = library.create_playlist("Mix", &[]).unwrap().id;
+    choose_playlist_cover(playlist, &red, &setup.ingest, library, &Cancel::new()).unwrap();
+    song(&setup, "one.mp3", 440, Some(&red));
+    song(&setup, "two.mp3", 550, Some(&red));
+    let report = import(
+        &setup.scan().candidates,
+        &setup.ingest,
+        library,
+        StorageMode::Original,
+        1,
+        &Cancel::new(),
+        &|_| {
+            library.set_playlist_cover(playlist, None).unwrap();
+        },
+    );
+    assert_eq!(report.progress.updated, 2);
+    let cover = content_hash(&red).unwrap();
+    assert!(
+        tracks(&setup)
+            .iter()
+            .all(|track| track.cover == Some(cover))
+    );
+    assert_eq!(stored(&setup), files_of(&setup, &[cover]));
+}

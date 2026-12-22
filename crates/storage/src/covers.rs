@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::fs::File;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use rusqlite::{Connection, OptionalExtension};
 use spotless_core::{AlbumId, ContentHash, Track};
@@ -78,6 +79,47 @@ impl Covers {
         pool::ensure_plain_directory(&self.dir)?;
         let small = pool::remove_if_present(&self.path(picture, CoverSize::Small));
         pool::remove_if_present(&self.path(picture, CoverSize::Full)).and(small)
+    }
+}
+
+/// The covers whose files stay although nothing may refer to them, and by how many each is held.
+#[derive(Default)]
+pub(crate) struct HeldCovers(Mutex<HashMap<ContentHash, usize>>);
+
+impl HeldCovers {
+    fn counts(&self) -> MutexGuard<'_, HashMap<ContentHash, usize>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(crate) fn hold(&self, picture: &ContentHash) -> HeldCover<'_> {
+        *self.counts().entry(*picture).or_default() += 1;
+        HeldCover {
+            held: self,
+            picture: *picture,
+        }
+    }
+
+    pub(crate) fn contains(&self, picture: &ContentHash) -> bool {
+        self.counts().contains_key(picture)
+    }
+}
+
+/// Keeps the files of a cover until it is dropped.
+#[must_use]
+pub struct HeldCover<'a> {
+    held: &'a HeldCovers,
+    picture: ContentHash,
+}
+
+impl Drop for HeldCover<'_> {
+    fn drop(&mut self) {
+        let mut counts = self.held.counts();
+        if let Some(count) = counts.get_mut(&self.picture) {
+            *count -= 1;
+            if *count == 0 {
+                counts.remove(&self.picture);
+            }
+        }
     }
 }
 

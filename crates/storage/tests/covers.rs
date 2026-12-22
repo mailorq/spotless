@@ -417,3 +417,20 @@ fn unused_covers_are_removed_and_used_ones_kept() {
     library.discard_unused_covers([used, unused, picture(3)]);
     assert_eq!(cover_files(&library), files_of(&library, &[used]));
 }
+
+#[test]
+fn a_held_cover_stays_until_the_last_holder_lets_go() {
+    let (dir, library) = create();
+    let cover = picture(1);
+    let [first, second] = [(); 2].map(|()| library.hold_cover(&cover));
+    add_cover(dir.path(), &library, 1);
+    let playlist = library.create_playlist("Mix", &[]).unwrap().id;
+    library.set_playlist_cover(playlist, Some(&cover)).unwrap();
+    library.set_playlist_cover(playlist, None).unwrap();
+    drop(first);
+    library.discard_unused_covers([cover]);
+    assert_eq!(cover_files(&library), files_of(&library, &[cover]));
+    drop(second);
+    library.discard_unused_covers([cover]);
+    assert!(cover_files(&library).is_empty());
+}

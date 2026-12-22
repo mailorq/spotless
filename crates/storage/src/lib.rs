@@ -10,7 +10,7 @@ mod pool;
 mod search;
 mod store;
 
-pub use covers::CoverSize;
+pub use covers::{CoverSize, HeldCover};
 pub use error::StorageError;
 pub use jobs::{Enqueued, RecoveredJobs};
 pub use library::{

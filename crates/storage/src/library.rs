@@ -13,7 +13,7 @@ use spotless_core::{
     TrackId, TrackList, UngroupedTracks, normalize_playlist_name,
 };
 
-use crate::covers::{self, CoverSize, Covers};
+use crate::covers::{self, CoverSize, Covers, HeldCover, HeldCovers};
 use crate::db;
 use crate::error::{Result, StorageError, io_error};
 use crate::jobs::{self, Enqueued, RecoveredJobs};
@@ -102,6 +102,7 @@ pub struct Library {
     /// Imports take it shared from recording a pending file until its row is committed, and so
     /// does what refers to a cover; deletions and garbage collection take it exclusively.
     maintenance: RwLock<()>,
+    held_covers: HeldCovers,
     report: OpenReport,
     _lock: LibraryLock,
 }
@@ -239,6 +240,7 @@ impl Library {
             pool,
             covers,
             maintenance: RwLock::new(()),
+            held_covers: HeldCovers::default(),
             report: OpenReport {
                 migration_backup,
                 ..OpenReport::default()
@@ -498,7 +500,19 @@ impl Library {
         self.covers.path(picture, size)
     }
 
-    /// Removes those of `covers` that no track and no playlist got.
+    /// Keeps the files of a cover, stored already or about to be, until the returned value is
+    /// dropped: for a change that will refer to it later. Whoever held it then calls
+    /// `discard_unused_covers`.
+    pub fn hold_cover(&self, picture: &ContentHash) -> HeldCover<'_> {
+        // A removal that found the cover free ends first.
+        let _shared = self
+            .maintenance
+            .read()
+            .unwrap_or_else(PoisonError::into_inner);
+        self.held_covers.hold(picture)
+    }
+
+    /// Removes those of `covers` that no track and no playlist got and nobody holds.
     pub fn discard_unused_covers(&self, covers: impl IntoIterator<Item = ContentHash>) {
         let _exclusive = self
             .maintenance
@@ -511,6 +525,9 @@ impl Library {
     /// `maintenance` exclusively. A file that cannot be removed stays without a reference.
     fn discard_covers(&self, covers: impl IntoIterator<Item = ContentHash>) {
         for cover in covers {
+            if self.held_covers.contains(&cover) {
+                continue;
+            }
             let in_use = self
                 .store
                 .read(|connection| covers::in_use(connection, &cover));
