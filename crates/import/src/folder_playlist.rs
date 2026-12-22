@@ -16,10 +16,17 @@ enum Part {
 }
 
 /// Orders paths as a person numbers files: folder by folder, "2" before "10", in any case.
+/// The extension only decides between equal names: the digit in "mp3" is no number of a file.
 pub(crate) fn listening_order(path: &Path) -> impl Ord + use<> {
-    path.components()
+    let extension = path
+        .extension()
+        .map(|extension| extension.to_string_lossy().to_lowercase());
+    let names: Vec<Vec<Part>> = path
+        .with_extension("")
+        .components()
         .map(|component| parts(&component.as_os_str().to_string_lossy()))
-        .collect::<Vec<_>>()
+        .collect();
+    (names, extension)
 }
 
 fn parts(name: &str) -> Vec<Part> {
@@ -71,6 +78,12 @@ mod tests {
             "100000000000000000000000000000000000000001.mp3",
             "CD 2/1.mp3",
             "cd 10/1.mp3",
+            "Song.mp3",
+            "Song 2.mp3",
+            "Song 10.mp3",
+            "Track.flac",
+            "track.mp3",
+            "Track2.mp3",
             "Песня 2.mp3",
             "песня 11.mp3",
         ];
