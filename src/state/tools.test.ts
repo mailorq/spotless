@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { installer, listenToTools, type ToolsOffer, type ToolsStatus } from "../ipc/tools";
 import { useImportStore } from "./import";
-import { connectTools, openImport, useToolsStore } from "./tools";
+import { connectTools, offerTools, openImport, useToolsStore } from "./tools";
 
 vi.mock("../ipc/tools", () => ({
   installer: { status: vi.fn(), download: vi.fn(), pickArchive: vi.fn(), cancel: vi.fn() },
@@ -113,6 +113,26 @@ describe("ffmpeg state", () => {
       openImport();
       expect(state().visible).toBe(false);
       expect(useImportStore.getState().visible).toBe(true);
+    }
+  });
+
+  it("offers the tools after a command missed them, also when they went away since the last look", async () => {
+    localStorage.setItem("spotless.toolsOffer", "dismissed");
+    await expect(offerTools()).resolves.toBe(true);
+    expect(installer.status).not.toHaveBeenCalled();
+    expect(state().visible).toBe(true);
+
+    useToolsStore.setState({ state: "ready", visible: false, phase: { step: "done" } });
+    await expect(offerTools()).resolves.toBe(true);
+    expect(state()).toMatchObject({ state: "missing", visible: true, phase: { step: "offer" } });
+  });
+
+  it("offers nothing where no tools can be installed, or when they are there after all", async () => {
+    for (const status of [{ state: "ready", offer }, { state: "unsupported", offer: null }] as const) {
+      useToolsStore.setState({ state: "unknown", offer: null, visible: false });
+      vi.mocked(installer.status).mockResolvedValue(status);
+      await expect(offerTools()).resolves.toBe(false);
+      expect(state().visible).toBe(false);
     }
   });
 

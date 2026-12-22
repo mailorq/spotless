@@ -51,4 +51,7 @@ export const playlists = {
   /** Puts the entries, in their order, right before the entry `before`; null means the end. */
   move: (playlist: string, items: number[], before: number | null) =>
     call<null>("playlist_move", { playlist, items, before }),
+  /** Opens the system file dialog and makes the cover from the picture; null when the user closed it. */
+  chooseCover: (playlist: string) => call<PlaylistCard | null>("playlist_choose_cover", { playlist }),
+  removeCover: (playlist: string) => call<PlaylistCard>("playlist_remove_cover", { playlist }),
 };

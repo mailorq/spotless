@@ -3,6 +3,7 @@ import { mockConvertFileSrc } from "@tauri-apps/api/mocks";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { useLocaleStore } from "../../i18n";
 import { library } from "../../ipc/library";
+import { playlists } from "../../ipc/playlists";
 import { useBrowseStore } from "../../state/browse";
 import { useAlbums, useArtists, useGroups, usePlaylists } from "../../state/library";
 import { usePlaylistDialogs } from "../../state/playlistDialogs";
@@ -13,7 +14,9 @@ vi.mock("../../ipc/library", () => ({
   MAX_PAGE: 500,
   library: { tracks: vi.fn(), albumTracks: vi.fn(), artistTracks: vi.fn(), groupTracks: vi.fn() },
 }));
-vi.mock("../../ipc/playlists", () => ({ playlists: { tracks: vi.fn(() => Promise.resolve([])) } }));
+vi.mock("../../ipc/playlists", () => ({
+  playlists: { tracks: vi.fn(() => Promise.resolve([])), chooseCover: vi.fn(), removeCover: vi.fn() },
+}));
 
 const flush = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
 
@@ -122,7 +125,11 @@ describe("LibraryPanel", () => {
 
     fireEvent.contextMenu(card);
     const menu = screen.getByRole("menu", { name: "Actions for Road" });
-    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Rename…", "Delete…"]);
+    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
+      "Rename…",
+      "Choose cover…",
+      "Delete…",
+    ]);
     fireEvent.click(within(menu).getByRole("menuitem", { name: "Rename…" }));
     expect(dialog()).toEqual({ kind: "rename", playlist: road });
     expect(document.activeElement).toBe(card);
@@ -154,6 +161,26 @@ describe("LibraryPanel", () => {
     ]);
     act(() => usePlaylists.getState().edit((cards) => cards.map((card) => ({ ...card, cover: "c3" }))));
     expect(pictures()[1]).toBe("http://cover.localhost/c3-small");
+  });
+
+  it("changes the cover of a playlist from its menu and returns to its card", async () => {
+    mockConvertFileSrc("windows");
+    vi.mocked(playlists.chooseCover).mockResolvedValue(playlist("pl1", { cover: "picked", ownCover: true }));
+    await withLists([], [], [playlist("pl1", { name: "Road" })]);
+    render(<LibraryPanel collapsed />);
+    const card = screen.getByRole("option", { name: "Road, Playlist" });
+    fireEvent.keyDown(card, { key: "ContextMenu" });
+    await act(async () => fireEvent.click(screen.getByRole("menuitem", { name: "Choose cover…" })));
+    expect(playlists.chooseCover).toHaveBeenCalledExactlyOnceWith("pl1");
+    expect(card.querySelector("img")).toHaveAttribute("src", "http://cover.localhost/picked-small");
+    expect(document.activeElement).toBe(card);
+    fireEvent.keyDown(card, { key: "ContextMenu" });
+    expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
+      "Rename…",
+      "Change cover…",
+      "Remove cover",
+      "Delete…",
+    ]);
   });
 
   it("ends the albums and the artists with the tracks that have none", async () => {

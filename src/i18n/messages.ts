@@ -80,6 +80,9 @@ const en = {
   "menu.addToPlaylist": "Add to playlist…",
   "menu.removeFromPlaylist": "Remove from this playlist",
   "menu.rename": "Rename…",
+  "menu.chooseCover": "Choose cover…",
+  "menu.changeCover": "Change cover…",
+  "menu.removeCover": "Remove cover",
   "menu.delete": "Delete…",
   "playlist.new": "New playlist",
   "playlist.name": "Name",
@@ -92,6 +95,8 @@ const en = {
   "playlist.deleteText": "Only the playlist goes. Its tracks stay in your library.",
   "playlist.deleteConfirm": "Delete playlist",
   "playlist.deleted": "Playlist “{name}” is deleted",
+  "playlist.coverChosen": "Playlist “{name}” has a new cover",
+  "playlist.coverRemoved": "The cover of playlist “{name}” is removed",
   "playlist.add": "Add to playlist",
   "playlist.find": "Find a playlist",
   "playlist.noMatch": "No playlist has this in its name.",
@@ -323,6 +328,8 @@ const en = {
   "error.listChanged": "The list has changed and was loaded again. Try once more.",
   "error.playlistFull": "A playlist holds up to 100,000 tracks, and there is not enough room for these.",
   "error.playlistName": "This name cannot be used. Give the playlist a name of up to 200 characters.",
+  "error.pictureRefused":
+    "This picture cannot be used. Choose a still PNG, JPEG or WebP picture of up to 32 MB and 25 megapixels.",
 } as const;
 
 export type MessageKey = keyof typeof en;
