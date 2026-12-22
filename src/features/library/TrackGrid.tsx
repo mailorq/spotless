@@ -101,7 +101,7 @@ export function TrackGrid({ view, total, lead, onLeaveTop, ref }: TrackGridProps
     const row = rows[index];
     return row?.kind === "track" ? row.entry : undefined;
   };
-  const { leadRef, height: leadHeight } = useLead();
+  const { leadRef, height: leadHeight } = useLead(lead);
   const headHeight = lead === undefined ? 0 : HEAD_REM * rem;
   const margin = leadHeight + headHeight;
   const { scrollRef, virtualizer, active, setActive, focusRow, focusActive, ...virtualRows } = useVirtualRows({
