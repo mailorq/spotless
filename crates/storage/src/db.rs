@@ -12,6 +12,7 @@ use crate::error::{Result, StorageError, io_error};
 pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0001_initial.sql"),
     include_str!("migrations/0002_jobs.sql"),
+    include_str!("migrations/0003_covers.sql"),
 ];
 
 /// Written to the database header (`PRAGMA application_id`) so a library database can be told

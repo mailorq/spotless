@@ -360,6 +360,7 @@ mod tests {
             track_number: None,
             disc_number: None,
             duration_ms: None,
+            cover: None,
             audio: AudioProperties {
                 container: AudioContainer::Flac,
                 codec: "flac".into(),

@@ -38,6 +38,8 @@ pub struct TagUpdate {
     pub album: Option<AlbumUpdate>,
     pub track_number: Option<u32>,
     pub disc_number: Option<u32>,
+    /// The stored cover of the picture in the file.
+    pub cover: Option<ContentHash>,
 }
 
 impl TagUpdate {
@@ -54,6 +56,7 @@ impl TagUpdate {
             album: normalized_album_update(self.album.as_ref())?,
             track_number: self.track_number,
             disc_number: self.disc_number,
+            cover: self.cover,
         })
     }
 }
@@ -86,6 +89,8 @@ pub struct NewTrack {
     pub track_number: Option<u32>,
     pub disc_number: Option<u32>,
     pub duration_ms: Option<u64>,
+    /// The stored cover of the picture in the file.
+    pub cover: Option<ContentHash>,
     pub audio: AudioProperties,
 }
 
@@ -126,6 +131,7 @@ impl NewTrack {
             track_number: self.track_number,
             disc_number: self.disc_number,
             duration_ms: self.duration_ms,
+            cover: self.cover,
             audio: AudioProperties {
                 codec: codec.to_owned(),
                 ..self.audio.clone()
@@ -151,6 +157,8 @@ pub struct Track {
     pub track_number: Option<u32>,
     pub disc_number: Option<u32>,
     pub duration_ms: Option<u64>,
+    /// The cover of its own picture, or else of its album.
+    pub cover: Option<ContentHash>,
     pub audio: AudioProperties,
     pub content_hash: ContentHash,
     pub size_bytes: u64,
@@ -165,6 +173,8 @@ pub struct AlbumSummary {
     pub artist: Option<String>,
     pub year: Option<i32>,
     pub track_count: u32,
+    /// The cover of its first track that has a picture.
+    pub cover: Option<ContentHash>,
 }
 
 /// An artist of at least one track, with the number of those tracks.
@@ -182,6 +192,10 @@ pub struct Playlist {
     pub created_at_ms: i64,
     pub updated_at_ms: i64,
     pub item_count: u32,
+    /// The cover the user chose, or else that of its first track.
+    pub cover: Option<ContentHash>,
+    /// Whether the user chose the cover.
+    pub own_cover: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -409,6 +423,7 @@ mod tests {
             track_number: Some(1),
             disc_number: None,
             duration_ms: Some(1000),
+            cover: None,
             audio: AudioProperties {
                 container: AudioContainer::Flac,
                 codec: " flac ".into(),

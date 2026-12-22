@@ -27,6 +27,7 @@ fn track(title: &str, audio: &spotless_core::AudioProperties) -> NewTrack {
         track_number: None,
         disc_number: None,
         duration_ms: None,
+        cover: None,
         audio: audio.clone(),
     }
 }

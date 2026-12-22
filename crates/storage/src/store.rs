@@ -6,12 +6,15 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Condvar, Mutex, PoisonError};
 
 use rusqlite::types::{Type, ValueRef};
-use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
+use rusqlite::{
+    Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params, params_from_iter,
+};
 use spotless_core::{
     AlbumId, AlbumRef, AlbumSummary, AlbumUpdate, ArtistId, ArtistSummary, AudioContainer,
     AudioProperties, ContentHash, DomainError, NewAlbum, NewTrack, TagUpdate, Track, TrackId,
 };
 
+use crate::covers;
 use crate::db;
 use crate::error::{Result, StorageError};
 use crate::playlists;
@@ -312,26 +315,26 @@ fn to_sql_integer(value: u64, field: &'static str) -> Result<i64> {
 
 const TRACK_SELECT: &str = "SELECT t.id, t.title, t.track_number, t.disc_number, t.duration_ms, \
      t.content_hash, t.container, t.codec, t.bitrate_kbps, t.sample_rate_hz, t.channels, \
-     t.lossless, t.size_bytes, t.added_at_ms, al.id, al.title, al.year, aa.name \
+     t.lossless, t.size_bytes, t.added_at_ms, al.id, al.title, al.year, aa.name, t.cover_hash \
      FROM tracks t \
      LEFT JOIN albums al ON al.id = t.album_id \
      LEFT JOIN artists aa ON aa.id = al.album_artist_id";
 const IN_ADDED_ORDER: &str = "t.added_at_ms, t.id";
 /// Tracks without a number come last.
-const IN_ALBUM_ORDER: &str =
+pub(crate) const IN_ALBUM_ORDER: &str =
     "ifnull(t.disc_number, 1), t.track_number IS NULL, t.track_number, t.added_at_ms, t.id";
 
-/// The tracks of a list: a condition on `t`, with `value` as its `?1`.
+/// The tracks of a list: a condition on `t`, with `value` as its `?1` if it has one.
 struct Listed {
     condition: &'static str,
-    value: String,
+    value: Option<String>,
     order: &'static str,
 }
 
 fn of_album(album: AlbumId) -> Listed {
     Listed {
         condition: "t.album_id = ?1",
-        value: album.to_string(),
+        value: Some(album.to_string()),
         order: IN_ALBUM_ORDER,
     }
 }
@@ -339,11 +342,12 @@ fn of_album(album: AlbumId) -> Listed {
 fn of_artist(artist: ArtistId) -> Listed {
     Listed {
         condition: "t.id IN (SELECT track_id FROM track_artists WHERE artist_id = ?1)",
-        value: artist.to_string(),
+        value: Some(artist.to_string()),
         order: IN_ADDED_ORDER,
     }
 }
 
+/// The cover is that of the track's own picture only.
 fn track_from_row(row: &Row<'_>) -> rusqlite::Result<Track> {
     let album = match parse_optional_column(row, 14)? {
         Some(id) => Some(AlbumRef {
@@ -362,6 +366,7 @@ fn track_from_row(row: &Row<'_>) -> rusqlite::Result<Track> {
         track_number: row.get(2)?,
         disc_number: row.get(3)?,
         duration_ms: unsigned_column(row, 4)?,
+        cover: parse_optional_column(row, 18)?,
         content_hash: parse_column(row, 5)?,
         audio: AudioProperties {
             container: container_column(row, 6)?,
@@ -415,8 +420,8 @@ pub(crate) fn insert_track(
     transaction.execute(
         "INSERT INTO tracks (id, title, album_id, track_number, disc_number, duration_ms, \
          content_hash, container, codec, bitrate_kbps, sample_rate_hz, channels, lossless, \
-         size_bytes, added_at_ms) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+         size_bytes, added_at_ms, cover_hash) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
         params![
             id.to_string(),
             track.title,
@@ -436,6 +441,7 @@ pub(crate) fn insert_track(
             track.audio.lossless,
             to_sql_integer(file.size_bytes, "size")?,
             db::now_ms(),
+            track.cover.map(|cover| cover.to_hex()),
         ],
     )?;
     for (position, name) in track.artists.iter().enumerate() {
@@ -502,6 +508,13 @@ fn find_or_create_album(transaction: &Transaction<'_>, album: &NewAlbum) -> Resu
 }
 
 pub(crate) fn get_track(connection: &Connection, id: TrackId) -> Result<Option<Track>> {
+    let mut track = stored_track(connection, id)?;
+    covers::fill_from_albums(connection, track.as_mut_slice())?;
+    Ok(track)
+}
+
+/// The track with the cover of its own picture only.
+fn stored_track(connection: &Connection, id: TrackId) -> Result<Option<Track>> {
     let track = connection
         .prepare_cached(&format!("{TRACK_SELECT} WHERE t.id = ?1"))?
         .query_row([id.to_string()], track_from_row)
@@ -545,6 +558,7 @@ pub(crate) fn list_tracks(connection: &Connection, limit: u32, offset: u32) -> R
     for track in &mut tracks {
         track.artists = artists.remove(&track.id.to_string()).unwrap_or_default();
     }
+    covers::fill_from_albums(connection, &mut tracks)?;
     Ok(tracks)
 }
 
@@ -565,6 +579,7 @@ fn listed_tracks(
     for track in &mut tracks {
         track.artists = artists_of(connection, track.id)?;
     }
+    covers::fill_from_albums(connection, &mut tracks)?;
     Ok(tracks)
 }
 
@@ -575,7 +590,7 @@ fn listed_ids(connection: &Connection, list: &Listed) -> Result<Vec<TrackId>> {
         list.condition, list.order
     ))?;
     let ids = statement
-        .query_map([&list.value], |row| parse_column(row, 0))?
+        .query_map(params_from_iter(&list.value), |row| parse_column(row, 0))?
         .collect::<rusqlite::Result<_>>()?;
     Ok(ids)
 }
@@ -629,15 +644,22 @@ fn album_from_row(row: &Row<'_>) -> rusqlite::Result<AlbumSummary> {
         artist: row.get(2)?,
         year: row.get(3)?,
         track_count: row.get(4)?,
+        cover: None,
     })
 }
 
 /// `None` for an album without tracks, which no list shows.
 pub(crate) fn get_album(connection: &Connection, id: AlbumId) -> Result<Option<AlbumSummary>> {
-    Ok(connection
+    let album = connection
         .prepare_cached(&format!("{ALBUM_SELECT} WHERE al.id = ?1 GROUP BY al.id"))?
         .query_row([id.to_string()], album_from_row)
-        .optional()?)
+        .optional()?;
+    album.map(|album| with_cover(connection, album)).transpose()
+}
+
+fn with_cover(connection: &Connection, album: AlbumSummary) -> Result<AlbumSummary> {
+    let cover = covers::of_album(connection, album.id)?;
+    Ok(AlbumSummary { cover, ..album })
 }
 
 /// Albums with at least one track, in the order their first track was added.
@@ -649,10 +671,13 @@ pub(crate) fn list_albums(
     let mut statement = connection.prepare_cached(&format!(
         "{ALBUM_SELECT} GROUP BY al.id ORDER BY min(t.added_at_ms), al.id LIMIT ?1 OFFSET ?2"
     ))?;
-    let albums = statement
+    let albums: Vec<AlbumSummary> = statement
         .query_map(params![limit, offset], album_from_row)?
         .collect::<rusqlite::Result<_>>()?;
-    Ok(albums)
+    albums
+        .into_iter()
+        .map(|album| with_cover(connection, album))
+        .collect()
 }
 
 const ARTIST_SELECT: &str = "SELECT ar.id, ar.name, count(t.id) FROM artists ar \
@@ -775,6 +800,11 @@ pub(crate) fn pending_files(connection: &Connection) -> Result<Vec<(ContentHash,
     Ok(rows)
 }
 
+pub(crate) struct DeletedTrack {
+    pub(crate) file: DeletedFile,
+    pub(crate) cover: Option<ContentHash>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DeletedFile {
     /// Recorded as pending; the caller removes it.
@@ -820,14 +850,22 @@ fn resolve_album(track: &Track, update: &TagUpdate, album: &AlbumUpdate) -> NewA
     }
 }
 
-/// Writes the fields `update` states over those of the track; returns whether any changed.
-/// Albums and artists left without tracks stay, as after a deletion.
+/// What an update did to a track.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct TagChange {
+    pub(crate) changed: bool,
+    /// The cover the track had before it got another one.
+    pub(crate) replaced_cover: Option<ContentHash>,
+}
+
+/// Writes the fields `update` states over those of the track. Albums and artists left without
+/// tracks stay, as after a deletion.
 pub(crate) fn update_tags(
     transaction: &Transaction<'_>,
     id: TrackId,
     update: &TagUpdate,
-) -> Result<bool> {
-    let track = get_track(transaction, id)?.ok_or(StorageError::NotFound("track"))?;
+) -> Result<TagChange> {
+    let track = stored_track(transaction, id)?.ok_or(StorageError::NotFound("track"))?;
     let old_album = track.album.as_ref().map(|album| album.id.to_string());
     let album = match &update.album {
         Some(album) => {
@@ -839,20 +877,29 @@ pub(crate) fn update_tags(
     let title = update.title.clone().unwrap_or_else(|| track.title.clone());
     let track_number = update.track_number.or(track.track_number);
     let disc_number = update.disc_number.or(track.disc_number);
+    let cover = update.cover.or(track.cover);
     let artists_changed = !update.artists.is_empty() && update.artists != track.artists;
     if title == track.title
         && album == old_album
         && track_number == track.track_number
         && disc_number == track.disc_number
+        && cover == track.cover
         && !artists_changed
     {
-        return Ok(false);
+        return Ok(TagChange::default());
     }
     let key = id.to_string();
     transaction.execute(
-        "UPDATE tracks SET title = ?2, album_id = ?3, track_number = ?4, disc_number = ?5 \
-         WHERE id = ?1",
-        params![key, title, album, track_number, disc_number],
+        "UPDATE tracks SET title = ?2, album_id = ?3, track_number = ?4, disc_number = ?5, \
+         cover_hash = ?6 WHERE id = ?1",
+        params![
+            key,
+            title,
+            album,
+            track_number,
+            disc_number,
+            cover.map(|cover| cover.to_hex())
+        ],
     )?;
     if artists_changed {
         transaction.execute("DELETE FROM track_artists WHERE track_id = ?1", [&key])?;
@@ -864,7 +911,10 @@ pub(crate) fn update_tags(
             )?;
         }
     }
-    Ok(true)
+    Ok(TagChange {
+        changed: true,
+        replaced_cover: track.cover.filter(|_| cover != track.cover),
+    })
 }
 
 /// Deletes the database row and records its file as pending. The caller removes the file
@@ -873,17 +923,15 @@ pub(crate) fn update_tags(
 pub(crate) fn delete_track(
     transaction: &Transaction<'_>,
     id: TrackId,
-) -> Result<Option<DeletedFile>> {
-    let file: Option<(ContentHash, AudioContainer)> = transaction
-        .query_row(
-            "SELECT content_hash, container FROM tracks WHERE id = ?1",
-            [id.to_string()],
-            |row| Ok((parse_column(row, 0)?, container_column(row, 1)?)),
-        )
-        .optional()?;
-    let Some(file) = file else {
+) -> Result<Option<DeletedTrack>> {
+    let Some(file) = find_track_file(transaction, id)? else {
         return Ok(None);
     };
+    let cover = transaction.query_row(
+        "SELECT cover_hash FROM tracks WHERE id = ?1",
+        [id.to_string()],
+        |row| parse_optional_column(row, 0),
+    )?;
     let mut statement = transaction
         .prepare("SELECT DISTINCT playlist_id FROM playlist_items WHERE track_id = ?1")?;
     let playlists: Vec<String> = statement
@@ -905,10 +953,13 @@ pub(crate) fn delete_track(
     for playlist in playlists {
         playlists::close_gaps(transaction, &playlist, now)?;
     }
-    Ok(Some(if file_in_use {
-        DeletedFile::InUse
-    } else {
-        DeletedFile::Unused
+    Ok(Some(DeletedTrack {
+        file: if file_in_use {
+            DeletedFile::InUse
+        } else {
+            DeletedFile::Unused
+        },
+        cover,
     }))
 }
 

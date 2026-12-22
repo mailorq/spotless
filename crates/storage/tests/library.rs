@@ -24,6 +24,7 @@ fn new_track(title: &str, artists: &[&str]) -> NewTrack {
         track_number: Some(1),
         disc_number: Some(1),
         duration_ms: Some(180_000),
+        cover: None,
         audio: AudioProperties {
             container: AudioContainer::Mp3,
             codec: "mp3".into(),
@@ -879,6 +880,7 @@ fn updating_tags_changes_only_what_is_stated() {
         }),
         track_number: Some(3),
         disc_number: None,
+        cover: None,
     };
     assert!(update_one(&library, id, &update).unwrap());
     let after = library.track(id).unwrap().unwrap();

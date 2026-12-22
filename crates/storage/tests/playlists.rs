@@ -25,6 +25,7 @@ fn new_track(title: &str, artists: &[&str], album: Option<(&str, u32)>) -> NewTr
         track_number: album.map(|(_, number)| number),
         disc_number: None,
         duration_ms: Some(1_000),
+        cover: None,
         audio: AudioProperties {
             container: AudioContainer::Flac,
             codec: "flac".into(),

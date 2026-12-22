@@ -712,7 +712,9 @@ fn a_library_from_before_jobs_is_migrated_after_a_backup() {
     drop(Library::create(root_in(&dir)).unwrap());
     raw(&root_in(&dir))
         .execute_batch(
-            "DROP INDEX jobs_active_key; DROP INDEX jobs_roots; DROP INDEX jobs_parent; \
+            "DROP INDEX tracks_album_cover; ALTER TABLE tracks DROP COLUMN cover_hash; \
+             ALTER TABLE playlists DROP COLUMN cover_hash; \
+             DROP INDEX jobs_active_key; DROP INDEX jobs_roots; DROP INDEX jobs_parent; \
              DROP INDEX jobs_waiting_changed; DROP INDEX jobs_due; DROP TABLE jobs; \
              PRAGMA user_version = 1;",
         )
