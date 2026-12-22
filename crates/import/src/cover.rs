@@ -29,12 +29,12 @@ pub fn choose_playlist_cover(
 ) -> Result<Playlist, CoverError> {
     let picture = ingest.picture(source, cancel)?;
     let cover = content_hash(picture.path())?;
-    store(&cover, picture.path(), ingest, library, cancel)?;
-    let changed = library.set_playlist_cover(playlist, Some(&cover));
+    let changed = store(&cover, picture.path(), ingest, library, cancel)
+        .and_then(|()| Ok(library.set_playlist_cover(playlist, Some(&cover))?));
     if changed.is_err() {
         library.discard_unused_covers([cover]);
     }
-    Ok(changed?)
+    changed
 }
 
 /// Makes the cover of `picture`, whose hash is `hash`, unless the library has it.

@@ -224,3 +224,28 @@ fn a_playlist_gets_the_picture_the_user_picked() {
     assert_eq!(stored(&setup), files_of(&setup, &[cover]));
     assert!(setup.quarantine_is_empty());
 }
+
+#[test]
+fn a_cover_that_is_stored_halfway_is_taken_back() {
+    let Some(setup) = setup() else { return };
+    let red = picture(&setup, "red.png", "red");
+    let hash = content_hash(&red).unwrap();
+    let playlist = setup.library.create_playlist("Mix", &[]).unwrap().id;
+    // A folder in the place of the second file stops the storing after the first.
+    let blocked = setup.library.cover_path(&hash, CoverSize::Full);
+    fs::create_dir(&blocked).unwrap();
+
+    let chosen = choose_playlist_cover(
+        playlist,
+        &red,
+        &setup.ingest,
+        &setup.library,
+        &Cancel::new(),
+    );
+    assert!(matches!(chosen, Err(CoverError::Storage(_))), "{chosen:?}");
+    assert_eq!(
+        stored(&setup),
+        [blocked.file_name().unwrap().to_str().unwrap()]
+    );
+    assert!(setup.quarantine_is_empty());
+}

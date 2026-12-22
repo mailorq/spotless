@@ -76,8 +76,8 @@ impl Covers {
 
     pub(crate) fn remove(&self, picture: &ContentHash) -> Result<()> {
         pool::ensure_plain_directory(&self.dir)?;
-        pool::remove_if_present(&self.path(picture, CoverSize::Full))?;
-        pool::remove_if_present(&self.path(picture, CoverSize::Small))
+        let small = pool::remove_if_present(&self.path(picture, CoverSize::Small));
+        pool::remove_if_present(&self.path(picture, CoverSize::Full)).and(small)
     }
 }
 
