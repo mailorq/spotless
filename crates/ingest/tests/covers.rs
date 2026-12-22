@@ -433,3 +433,23 @@ fn every_kind_of_pixel_and_the_orientation_of_a_photo_come_out_right() {
     assert_colour(top, RED, "top");
     assert_colour(bottom, BLUE, "bottom");
 }
+
+#[test]
+fn a_picture_has_at_most_25_megapixels_whatever_its_shape() {
+    let Some(setup) = setup() else { return };
+    for (size, fits) in [
+        ([5000, 5000], true),
+        ([6250, 4000], true),
+        ([4000, 6250], true),
+        ([500, 50_000], true),
+        ([5000, 5001], false),
+        ([4992, 5009], false),
+    ] {
+        let picture = plain(&setup, "large.png", size);
+        match cover(&setup, &picture) {
+            Ok(_) => assert!(fits, "{size:?}"),
+            Err(IngestError::Rejected(Rejection::Unreadable)) => assert!(!fits, "{size:?}"),
+            Err(error) => panic!("{size:?}: {error}"),
+        }
+    }
+}

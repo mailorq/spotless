@@ -16,6 +16,9 @@ const DECODERS: &str = "png,mjpeg,webp";
 /// The sides of the two squares.
 const FULL_SIDE: u32 = 640;
 const SMALL_SIDE: u32 = 128;
+/// Before ffmpeg compares a picture with `-max_pixels` it rounds the width up to a multiple of 64.
+/// That adds at most this much to the pixels of a picture as high as a JPEG can be.
+const ROUNDED_PIXELS: u64 = 64 * 65_535;
 /// More than both files take on the disk.
 const MAX_COVER_BYTES: u64 = 4 << 20;
 
@@ -149,7 +152,7 @@ fn cover_args(
     [full, small]: [&Path; 2],
 ) -> Vec<OsString> {
     let demuxer = format.demuxer();
-    let max_pixels = max_pixels.to_string();
+    let max_rounded = (max_pixels + ROUNDED_PIXELS).to_string();
     let mut args: Vec<OsString> = [
         "-nostdin",
         "-hide_banner",
@@ -159,7 +162,7 @@ fn cover_args(
         "-max_alloc",
         MAX_ALLOC,
         "-max_pixels",
-        &max_pixels,
+        &max_rounded,
         "-protocol_whitelist",
         "file",
         "-format_whitelist",
@@ -175,9 +178,10 @@ fn cover_args(
     .collect();
     args.push(file_url(picture));
     // The square is cut before the scaling, which cannot give a very long picture a side of
-    // zero that way. The copy filled with white lies under the picture where it is transparent.
+    // zero that way; a picture above the limit gets a square of zero, which is refused. The
+    // copy filled with white lies under the picture where it is transparent.
     let graph = format!(
-        "[0:v:0]crop=w='min(iw,ih)':h='min(iw,ih)',\
+        "[0:v:0]crop=w='min(iw,ih)*lte(iw*ih,{max_pixels})':h='min(iw,ih)',\
          scale=w='min({FULL_SIDE},iw)':h=-1:flags=lanczos,format=rgba,split[top][below];\
          [below]drawbox=t=fill:c=white:replace=1[white];\
          [white][top]overlay=format=gbrp,split[full][large];\

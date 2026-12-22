@@ -4,7 +4,7 @@ Date verified: 2026-12-22 (BtbN lgpl shared build `n9.1-7-gb19b76de55-20261130` 
 
 ## Finding
 
-- The pinned ffmpeg build decodes PNG, JPEG and still WebP and writes JPEG with its own `mjpeg` encoder. A run with the demuxers `png_pipe`, `jpeg_pipe` and `webp_pipe` forced turned every kind of picture tried into upright RGB: 16-bit, palette and grey PNG, CMYK JPEG, JPEG with an EXIF orientation. An animated WebP is not read by `webp_pipe`, and a PNG of 30000 x 30000 pixels is refused by `-max_pixels` before it is decoded. A JPEG cut in the middle comes out with its missing part grey and exit code 0.
+- The pinned ffmpeg build decodes PNG, JPEG and still WebP and writes JPEG with its own `mjpeg` encoder. A run with the demuxers `png_pipe`, `jpeg_pipe` and `webp_pipe` forced turned every kind of picture tried into upright RGB: 16-bit, palette and grey PNG, CMYK JPEG, JPEG with an EXIF orientation. An animated WebP is not read by `webp_pipe`, and a PNG of 30000 x 30000 pixels is refused by `-max_pixels` before it is decoded. ffmpeg compares that limit with the height times the width rounded up to a multiple of 64 (`STRIDE_ALIGN`), so a picture of 5000 x 5000 is above a limit of 25 million. A JPEG cut in the middle comes out with its missing part grey and exit code 0.
 - The same picture and arguments give the same bytes. One run takes about 0.5 s, 0.1 s of which is the start of the process.
 - `-map 0:<picture> -c copy -f rawvideo` as a second output of the run that writes the audio gives back the embedded picture byte for byte, and the audio result does not change by a byte.
 - ffmpeg names the kind of an ID3 or FLAC picture in the stream tag `comment`, `Cover (front)` for the front cover. MP4 has no kinds.
@@ -28,4 +28,5 @@ Date verified: 2026-12-22 (BtbN lgpl shared build `n9.1-7-gb19b76de55-20261130` 
 ## Sources
 
 - Runs of the build named above and the tests of `crates/ingest`
+- FFmpeg n9.0.2 and n9.1 sources: `libavcodec/decode.c`, `libavcodec/internal.h`
 - tauri 2.12.4 sources: `src/app.rs`; souvlaki 0.8.3 sources: `src/platform/windows/mod.rs`
