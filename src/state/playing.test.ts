@@ -53,6 +53,20 @@ describe("playing a list", () => {
     expect(player.playList).toHaveBeenCalledOnce();
   });
 
+  it("does not play a list that waited after something else was chosen", async () => {
+    const answer = deferred<null>();
+    vi.mocked(playlists.move).mockReturnValue(answer.promise);
+    vi.mocked(player.playTracks).mockResolvedValue(undefined);
+    const rows = useTrackList.getState().items;
+    void moveInPlaylist("pl1", [rows[1]!], { before: rows[0]! });
+    const first = playView(view, null);
+    void playRows(rows.slice(1));
+    answer.resolve(null);
+    await first;
+    expect(player.playTracks).toHaveBeenCalledOnce();
+    expect(player.playList).not.toHaveBeenCalled();
+  });
+
   it("loads the list again when the track is gone from it, and says so", async () => {
     vi.mocked(player.playList).mockRejectedValueOnce("listChanged");
     vi.mocked(playlists.tracks).mockResolvedValue(entries(tracks(2)));
