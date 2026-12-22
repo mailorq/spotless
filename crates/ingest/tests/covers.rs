@@ -396,3 +396,40 @@ fn a_cancelled_cover_leaves_nothing_behind() {
     drop(picture);
     assert!(setup.leftovers().is_empty());
 }
+
+#[test]
+fn every_kind_of_pixel_and_the_orientation_of_a_photo_come_out_right() {
+    let Some(setup) = setup() else { return };
+    let source = halves(&setup, "source.png", [200, 100], ["red", "blue"]);
+    let grey = halves(&setup, "light.png", [200, 100], ["white", "black"]);
+    let halves_of = |picture: &Path, places: [[u32; 2]; 2]| {
+        let cover = cover(&setup, picture).unwrap();
+        assert_eq!(side(&setup, cover.full()), [100, 100]);
+        places.map(|place| colour(&setup, cover.full(), place))
+    };
+    for (format, picture, expected) in [
+        ("rgb48be", &source, [RED, BLUE]),
+        ("pal8", &source, [RED, BLUE]),
+        ("gray", &grey, [WHITE, [0; 3]]),
+        ("gray16be", &grey, [WHITE, [0; 3]]),
+    ] {
+        let path = setup.path(&format!("{format}.png"));
+        let [from, to] = [picture, &path].map(|path| path.to_str().unwrap());
+        setup.ffmpeg(&["-i", from, "-pix_fmt", format, to]);
+        let halves = halves_of(&path, [[1, 2], [3, 2]]);
+        for (actual, expected) in halves.into_iter().zip(expected) {
+            assert_colour(actual, expected, format);
+        }
+    }
+
+    // A photo taken with the camera on its side: what is stored on the left belongs on top.
+    let photo = halves(&setup, "photo.jpg", [200, 100], ["red", "blue"]);
+    let mut exif = b"\xFF\xE1\0\x22Exif\0\0II*\0\x08\0\0\0\x01\0".to_vec();
+    exif.extend(b"\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0");
+    let mut bytes = fs::read(&photo).unwrap();
+    bytes.splice(2..2, exif);
+    fs::write(&photo, bytes).unwrap();
+    let [top, bottom] = halves_of(&photo, [[2, 1], [2, 3]]);
+    assert_colour(top, RED, "top");
+    assert_colour(bottom, BLUE, "bottom");
+}
