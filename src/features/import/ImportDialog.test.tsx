@@ -314,6 +314,16 @@ describe("import dialog", () => {
     expect(document.activeElement).toHaveAttribute("id", "main");
   });
 
+  it("does not offer to open a playlist that was deleted since", () => {
+    renderImport();
+    finish({ playlist: { state: "created", playlist: playlist("p1", { name: "Records" }) } });
+    expect(screen.getByRole("button", { name: "Open playlist" })).toBeInTheDocument();
+    act(() => usePlaylists.setState({ items: [playlist("p2")], complete: true }));
+    expect(screen.queryByRole("button", { name: "Open playlist" })).not.toBeInTheDocument();
+    expect(screen.getByRole("dialog")).not.toHaveTextContent("Made the playlist");
+    act(() => usePlaylists.setState({ items: [], complete: false }));
+  });
+
   it("says why there is no playlist", () => {
     renderImport();
     finish({ stopped: "cancelled", playlist: { state: "skipped" } });

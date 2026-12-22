@@ -312,6 +312,16 @@ describe("playlist changes", () => {
     expect(notice()).toMatchObject({ error: "playlistMissing" });
   });
 
+  it("closes a playlist whose tracks are asked for after it is gone", async () => {
+    vi.mocked(playlists.tracks).mockRejectedValue("playlistMissing");
+    cards = cards.slice(1);
+    useBrowseStore.getState().open({ kind: "playlist", playlist: playlist("pl1") });
+    await idle();
+    expect(view()).toEqual({ kind: "all" });
+    expect(names()).toEqual(["Playlist pl2 3"]);
+    expect(notice()).toMatchObject({ error: "playlistMissing" });
+  });
+
   it("loads the lists again when the backend says they changed", async () => {
     stored = entries(["a", "c"].map((id) => track(id)));
     vi.mocked(playlists.add).mockRejectedValueOnce("listChanged");

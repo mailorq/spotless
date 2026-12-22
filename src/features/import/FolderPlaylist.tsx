@@ -37,8 +37,11 @@ export function PlaylistChoice({ folder, disabled }: { folder: string; disabled:
 function Made({ playlist }: { playlist: PlaylistCard }) {
   const { t, tn } = useT();
   const hide = useImportStore((store) => store.hide);
-  // It can have another name or other tracks by the time the report is read.
-  const current = usePlaylists((store) => store.items.find((item) => item.id === playlist.id)) ?? playlist;
+  // It can have another name or other tracks, or be deleted, by the time the report is read.
+  const listed = usePlaylists((store) => store.items.find((item) => item.id === playlist.id));
+  const deleted = usePlaylists((store) => store.complete && !store.loading) && listed === undefined;
+  if (deleted) return null;
+  const current = listed ?? playlist;
   return (
     <div className="notice notice--info">
       <Icon name="playlist" />

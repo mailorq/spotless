@@ -64,6 +64,13 @@ export function followRefusal(id: string | null, code: CommandError) {
   }
 }
 
+useTrackList.subscribe((list, before) => {
+  const open = openPlaylist();
+  if (open === null || list.error !== "playlistMissing" || before.error === list.error) return;
+  useNoticeStore.getState().fail(list.error);
+  followRefusal(open.id, list.error);
+});
+
 /**
  * Sends a change after the ones before it. `change` also puts its result on the screen, so that
  * no list is read between the answer and that. What the screen shows before the answer is edited
