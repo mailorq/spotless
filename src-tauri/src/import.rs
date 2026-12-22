@@ -3,14 +3,16 @@
 //! webview refers to it by an id, so it can never point the import at a path of its own.
 use std::collections::HashMap;
 use std::panic::{self, AssertUnwindSafe};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::thread;
 use std::time::Duration;
 
 use spotless_audio::DecodeCheck;
-use spotless_import::{ImportReport, Progress, Scan, ScanError, ScanLimits, import, scan};
+use spotless_import::{
+    ImportReport, Progress, Scan, ScanError, ScanLimits, folder_playlist, import, scan,
+};
 use spotless_ingest::{Ingest, Limits, Quarantine};
 use spotless_sidecar::Toolset;
 use spotless_storage::Library;
@@ -27,6 +29,13 @@ const MAX_WORKERS: usize = 4;
 struct Folder {
     path: PathBuf,
     scan: Option<Arc<Scan>>,
+}
+
+/// The name the interface shows for a folder; a drive has none, so its path stands in.
+fn folder_name(path: &Path) -> String {
+    path.file_name()
+        .map_or_else(|| path.to_string_lossy(), |name| name.to_string_lossy())
+        .into_owned()
 }
 
 pub struct Imports {
@@ -155,10 +164,7 @@ pub async fn import_choose_folder(
     let Some(path) = picked else {
         return Ok(None);
     };
-    let name = path
-        .file_name()
-        .map_or_else(|| path.to_string_lossy(), |name| name.to_string_lossy())
-        .into_owned();
+    let name = folder_name(&path);
     let id = state.imports.remember(path);
     Ok(Some(ipc::FolderChoice { id, name }))
 }
@@ -199,7 +205,8 @@ pub async fn import_scan(
     Ok(preview)
 }
 
-/// Starts importing what the last scan of `folder` found. Progress arrives as
+/// Starts importing what the last scan of `folder` found, and with `playlist` makes a playlist
+/// of it afterwards. Progress arrives as
 /// `import://progress` events, the report as `import://finished`, and `library://changed`
 /// follows.
 #[tauri::command]
@@ -208,6 +215,7 @@ pub fn import_start(
     state: State<'_, AppState>,
     folder: u64,
     storage: ipc::Storage,
+    playlist: bool,
 ) -> Result<(), CommandError> {
     let library = Arc::clone(state.library.get()?);
     let imports = &state.imports;
@@ -216,12 +224,12 @@ pub fn import_start(
         .get()
         .cloned()
         .ok_or(CommandError::ImportUnavailable)?;
-    let scanned = imports
+    let (name, scanned) = imports
         .folders
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .get(&folder)
-        .and_then(|folder| folder.scan.clone())
+        .and_then(|folder| Some((folder_name(&folder.path), folder.scan.clone()?)))
         .ok_or(CommandError::InvalidInput)?;
     let running = imports.begin()?;
     let workers = imports.workers;
@@ -229,7 +237,7 @@ pub fn import_start(
         let last = Mutex::new(Progress::default());
         // The interface leaves the import only on its report, so even a panic sends one.
         let report = panic::catch_unwind(AssertUnwindSafe(|| {
-            import(
+            let report = import(
                 &scanned.candidates,
                 &ingest,
                 &library,
@@ -240,11 +248,14 @@ pub fn import_start(
                     *last.lock().unwrap_or_else(PoisonError::into_inner) = progress;
                     let _ = app.emit("import://progress", ipc::ImportProgress::from(progress));
                 },
-            )
+            );
+            let made =
+                playlist.then(|| ipc::folder_playlist(folder_playlist(&library, &name, &report)));
+            (report, made)
         }));
         drop(running);
         let last = *last.lock().unwrap_or_else(PoisonError::into_inner);
-        let _ = app.emit("import://finished", finished(report, last));
+        let _ = app.emit("import://finished", finished(report, last, playlist));
         let _ = app.emit("library://changed", ());
     });
     Ok(())
@@ -252,10 +263,14 @@ pub fn import_start(
 
 /// The report the interface gets, also when the import panicked: the counts reported last
 /// and the internal error as the reason it stopped.
-fn finished(report: thread::Result<ImportReport>, last: Progress) -> ipc::ImportFinished {
+fn finished(
+    report: thread::Result<(ImportReport, Option<ipc::FolderPlaylist>)>,
+    last: Progress,
+    playlist: bool,
+) -> ipc::ImportFinished {
     match report {
-        Ok(report) => ipc::import_finished(&report),
-        Err(_) => ipc::import_failed(last),
+        Ok((report, made)) => ipc::import_finished(&report, made),
+        Err(_) => ipc::import_failed(last, playlist.then_some(ipc::FolderPlaylist::Skipped)),
     }
 }
 
@@ -279,11 +294,12 @@ mod tests {
             imported: 2,
             ..Progress::default()
         };
-        let report = finished(Err(Box::new("the import failed")), last);
+        let report = finished(Err(Box::new("the import failed")), last, true);
+        assert_eq!(report.playlist, Some(ipc::FolderPlaylist::Skipped));
         assert_eq!(report.stopped, Some(ipc::StopCode::Failed));
         assert_eq!(report.progress, ipc::ImportProgress::from(last));
-        let report = finished(Ok(ImportReport::default()), last);
-        assert_eq!(report.stopped, None);
+        let report = finished(Ok((ImportReport::default(), None)), last, false);
+        assert_eq!((report.stopped, report.playlist), (None, None));
     }
 
     #[test]

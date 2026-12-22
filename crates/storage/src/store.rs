@@ -1,20 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::str::FromStr;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Condvar, Mutex, PoisonError};
 
 use rusqlite::types::Type;
-use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
+use rusqlite::{
+    Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params, params_from_iter,
+};
 use spotless_core::{
     AlbumId, AlbumRef, AlbumSummary, AlbumUpdate, ArtistId, ArtistSummary, AudioContainer,
-    AudioProperties, ContentHash, DomainError, NewAlbum, NewTrack, Playlist, PlaylistId,
-    PlaylistItem, PlaylistItemId, TagUpdate, Track, TrackId,
+    AudioProperties, ContentHash, DomainError, NewAlbum, NewTrack, TagUpdate, Track, TrackId,
 };
 
 use crate::db;
 use crate::error::{Result, StorageError};
+use crate::playlists;
 
 /// The pool file a new track row refers to.
 pub(crate) struct PooledFile {
@@ -32,7 +34,6 @@ pub(crate) struct InsertedTrack {
     pub(crate) container: AudioContainer,
 }
 
-pub(crate) const MAX_PLAYLIST_ITEMS: usize = 100_000;
 const MAX_IDLE_READERS: usize = 4;
 /// Commits between two looks at the size of the write-ahead log.
 const WAL_CHECK_INTERVAL: u32 = 64;
@@ -283,7 +284,7 @@ fn unsigned_column(row: &Row<'_>, index: usize) -> rusqlite::Result<Option<u64>>
         .transpose()
 }
 
-fn sql_index(value: usize) -> Result<i64> {
+pub(crate) fn sql_index(value: usize) -> Result<i64> {
     i64::try_from(value).map_err(|_| StorageError::CorruptValue("index"))
 }
 
@@ -302,6 +303,12 @@ const TRACK_SELECT: &str = "SELECT t.id, t.title, t.track_number, t.disc_number,
      FROM tracks t \
      LEFT JOIN albums al ON al.id = t.album_id \
      LEFT JOIN artists aa ON aa.id = al.album_artist_id";
+const IN_ADDED_ORDER: &str = "t.added_at_ms, t.id";
+const OF_ALBUM: &str = "t.album_id = ?1";
+/// Tracks without a number come last.
+const IN_ALBUM_ORDER: &str =
+    "ifnull(t.disc_number, 1), t.track_number IS NULL, t.track_number, t.added_at_ms, t.id";
+const OF_ARTIST: &str = "t.id IN (SELECT track_id FROM track_artists WHERE artist_id = ?1)";
 
 fn track_from_row(row: &Row<'_>) -> rusqlite::Result<Track> {
     let album = match row.get::<_, Option<String>>(14)? {
@@ -462,28 +469,30 @@ fn find_or_create_album(transaction: &Transaction<'_>, album: &NewAlbum) -> Resu
 
 pub(crate) fn get_track(connection: &Connection, id: TrackId) -> Result<Option<Track>> {
     let track = connection
-        .query_row(
-            &format!("{TRACK_SELECT} WHERE t.id = ?1"),
-            [id.to_string()],
-            track_from_row,
-        )
+        .prepare_cached(&format!("{TRACK_SELECT} WHERE t.id = ?1"))?
+        .query_row([id.to_string()], track_from_row)
         .optional()?;
     let Some(mut track) = track else {
         return Ok(None);
     };
+    track.artists = artists_of(connection, id)?;
+    Ok(Some(track))
+}
+
+fn artists_of(connection: &Connection, track: TrackId) -> Result<Vec<String>> {
     let mut statement = connection.prepare_cached(
         "SELECT ar.name FROM track_artists ta JOIN artists ar ON ar.id = ta.artist_id \
          WHERE ta.track_id = ?1 ORDER BY ta.position",
     )?;
-    track.artists = statement
-        .query_map([id.to_string()], |row| row.get(0))?
+    let artists = statement
+        .query_map([track.to_string()], |row| row.get(0))?
         .collect::<rusqlite::Result<_>>()?;
-    Ok(Some(track))
+    Ok(artists)
 }
 
 pub(crate) fn list_tracks(connection: &Connection, limit: u32, offset: u32) -> Result<Vec<Track>> {
     let mut statement = connection.prepare_cached(&format!(
-        "{TRACK_SELECT} ORDER BY t.added_at_ms, t.id LIMIT ?1 OFFSET ?2"
+        "{TRACK_SELECT} ORDER BY {IN_ADDED_ORDER} LIMIT ?1 OFFSET ?2"
     ))?;
     let mut tracks: Vec<Track> = statement
         .query_map(params![limit, offset], track_from_row)?
@@ -521,19 +530,53 @@ fn filtered_tracks(
     let mut tracks: Vec<Track> = statement
         .query_map(params![value, limit, offset], track_from_row)?
         .collect::<rusqlite::Result<_>>()?;
-    let mut statement = connection.prepare_cached(
-        "SELECT ar.name FROM track_artists ta JOIN artists ar ON ar.id = ta.artist_id \
-         WHERE ta.track_id = ?1 ORDER BY ta.position",
-    )?;
     for track in &mut tracks {
-        track.artists = statement
-            .query_map([track.id.to_string()], |row| row.get(0))?
-            .collect::<rusqlite::Result<_>>()?;
+        track.artists = artists_of(connection, track.id)?;
     }
     Ok(tracks)
 }
 
-/// The tracks of an album in disc and track order; tracks without a number come last.
+/// The ids of a whole list other than a playlist, in the order its pages come in.
+fn track_ids(
+    connection: &Connection,
+    filter: Option<(&str, String)>,
+    order: &str,
+) -> Result<Vec<TrackId>> {
+    let (condition, value) = filter.unzip();
+    let sql = match condition {
+        Some(condition) => {
+            format!("SELECT t.id FROM tracks t WHERE {condition} ORDER BY {order}")
+        }
+        None => format!("SELECT t.id FROM tracks t ORDER BY {order}"),
+    };
+    let mut statement = connection.prepare_cached(&sql)?;
+    let ids = statement
+        .query_map(params_from_iter(value), |row| parse_column(row, 0))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(ids)
+}
+
+pub(crate) fn all_track_ids(connection: &Connection) -> Result<Vec<TrackId>> {
+    track_ids(connection, None, IN_ADDED_ORDER)
+}
+
+pub(crate) fn album_track_ids(connection: &Connection, album: AlbumId) -> Result<Vec<TrackId>> {
+    track_ids(
+        connection,
+        Some((OF_ALBUM, album.to_string())),
+        IN_ALBUM_ORDER,
+    )
+}
+
+pub(crate) fn artist_track_ids(connection: &Connection, artist: ArtistId) -> Result<Vec<TrackId>> {
+    track_ids(
+        connection,
+        Some((OF_ARTIST, artist.to_string())),
+        IN_ADDED_ORDER,
+    )
+}
+
+/// The tracks of an album in disc and track order.
 pub(crate) fn album_tracks(
     connection: &Connection,
     album: AlbumId,
@@ -542,9 +585,9 @@ pub(crate) fn album_tracks(
 ) -> Result<Vec<Track>> {
     filtered_tracks(
         connection,
-        "t.album_id = ?1",
+        OF_ALBUM,
         &album.to_string(),
-        "ifnull(t.disc_number, 1), t.track_number IS NULL, t.track_number, t.added_at_ms, t.id",
+        IN_ALBUM_ORDER,
         limit,
         offset,
     )
@@ -559,9 +602,9 @@ pub(crate) fn artist_tracks(
 ) -> Result<Vec<Track>> {
     filtered_tracks(
         connection,
-        "t.id IN (SELECT track_id FROM track_artists WHERE artist_id = ?1)",
+        OF_ARTIST,
         &artist.to_string(),
-        "t.added_at_ms, t.id",
+        IN_ADDED_ORDER,
         limit,
         offset,
     )
@@ -830,247 +873,13 @@ pub(crate) fn delete_track(
     }
     let now = db::now_ms();
     for playlist in playlists {
-        let order = ordered_item_ids(transaction, &playlist)?;
-        write_positions(transaction, &order)?;
-        touch_playlist(transaction, &playlist, now)?;
+        playlists::close_gaps(transaction, &playlist, now)?;
     }
     Ok(Some(if file_in_use {
         DeletedFile::InUse
     } else {
         DeletedFile::Unused
     }))
-}
-
-const PLAYLIST_SELECT: &str = "SELECT p.id, p.name, p.created_at_ms, p.updated_at_ms, \
-     (SELECT count(*) FROM playlist_items i WHERE i.playlist_id = p.id) FROM playlists p";
-
-fn playlist_from_row(row: &Row<'_>) -> rusqlite::Result<Playlist> {
-    Ok(Playlist {
-        id: parse_column(row, 0)?,
-        name: row.get(1)?,
-        created_at_ms: row.get(2)?,
-        updated_at_ms: row.get(3)?,
-        item_count: row.get(4)?,
-    })
-}
-
-pub(crate) fn create_playlist(transaction: &Transaction<'_>, name: &str) -> Result<Playlist> {
-    let id = PlaylistId::generate();
-    let now = db::now_ms();
-    transaction.execute(
-        "INSERT INTO playlists (id, name, created_at_ms, updated_at_ms) VALUES (?1, ?2, ?3, ?3)",
-        params![id.to_string(), name, now],
-    )?;
-    Ok(Playlist {
-        id,
-        name: name.to_owned(),
-        created_at_ms: now,
-        updated_at_ms: now,
-        item_count: 0,
-    })
-}
-
-pub(crate) fn rename_playlist(
-    transaction: &Transaction<'_>,
-    id: PlaylistId,
-    name: &str,
-) -> Result<()> {
-    let changed = transaction.execute(
-        "UPDATE playlists SET name = ?2, updated_at_ms = ?3 WHERE id = ?1",
-        params![id.to_string(), name, db::now_ms()],
-    )?;
-    if changed == 0 {
-        return Err(StorageError::NotFound("playlist"));
-    }
-    Ok(())
-}
-
-pub(crate) fn delete_playlist(transaction: &Transaction<'_>, id: PlaylistId) -> Result<()> {
-    let changed = transaction.execute("DELETE FROM playlists WHERE id = ?1", [id.to_string()])?;
-    if changed == 0 {
-        return Err(StorageError::NotFound("playlist"));
-    }
-    Ok(())
-}
-
-pub(crate) fn get_playlist(connection: &Connection, id: PlaylistId) -> Result<Option<Playlist>> {
-    Ok(connection
-        .query_row(
-            &format!("{PLAYLIST_SELECT} WHERE p.id = ?1"),
-            [id.to_string()],
-            playlist_from_row,
-        )
-        .optional()?)
-}
-
-pub(crate) fn list_playlists(connection: &Connection) -> Result<Vec<Playlist>> {
-    let mut statement =
-        connection.prepare_cached(&format!("{PLAYLIST_SELECT} ORDER BY p.created_at_ms, p.id"))?;
-    let playlists = statement
-        .query_map([], playlist_from_row)?
-        .collect::<rusqlite::Result<_>>()?;
-    Ok(playlists)
-}
-
-fn ensure_playlist(connection: &Connection, id: &str) -> Result<()> {
-    let exists: Option<i64> = connection
-        .query_row("SELECT 1 FROM playlists WHERE id = ?1", [id], |row| {
-            row.get(0)
-        })
-        .optional()?;
-    exists.map(|_| ()).ok_or(StorageError::NotFound("playlist"))
-}
-
-pub(crate) fn playlist_items(connection: &Connection, id: PlaylistId) -> Result<Vec<PlaylistItem>> {
-    let key = id.to_string();
-    ensure_playlist(connection, &key)?;
-    let mut statement = connection.prepare_cached(
-        "SELECT id, track_id, position, added_at_ms FROM playlist_items \
-         WHERE playlist_id = ?1 ORDER BY position, id",
-    )?;
-    let items = statement
-        .query_map([key], |row| {
-            Ok(PlaylistItem {
-                id: PlaylistItemId(row.get(0)?),
-                track_id: parse_column(row, 1)?,
-                position: row.get(2)?,
-                added_at_ms: row.get(3)?,
-            })
-        })?
-        .collect::<rusqlite::Result<_>>()?;
-    Ok(items)
-}
-
-pub(crate) fn add_to_playlist(
-    transaction: &Transaction<'_>,
-    playlist: PlaylistId,
-    tracks: &[TrackId],
-    at: Option<usize>,
-) -> Result<Vec<PlaylistItemId>> {
-    let key = playlist.to_string();
-    ensure_playlist(transaction, &key)?;
-    let mut order = ordered_item_ids(transaction, &key)?;
-    let position = at.unwrap_or(order.len());
-    if tracks.is_empty() && position <= order.len() {
-        return Ok(Vec::new());
-    }
-    if position > order.len() {
-        return Err(StorageError::PositionOutOfRange {
-            position,
-            len: order.len(),
-        });
-    }
-    if order.len().saturating_add(tracks.len()) > MAX_PLAYLIST_ITEMS {
-        return Err(StorageError::PlaylistTooLarge(MAX_PLAYLIST_ITEMS));
-    }
-
-    let now = db::now_ms();
-    let mut added = Vec::with_capacity(tracks.len());
-    let mut track_exists = transaction.prepare_cached("SELECT 1 FROM tracks WHERE id = ?1")?;
-    let mut insert = transaction.prepare_cached(
-        "INSERT INTO playlist_items (playlist_id, track_id, position, added_at_ms) \
-         VALUES (?1, ?2, ?3, ?4)",
-    )?;
-    for (offset, track) in tracks.iter().enumerate() {
-        if !track_exists.exists([track.to_string()])? {
-            return Err(StorageError::NotFound("track"));
-        }
-        insert.execute(params![
-            key,
-            track.to_string(),
-            sql_index(order.len() + offset)?,
-            now
-        ])?;
-        added.push(transaction.last_insert_rowid());
-    }
-    order.splice(position..position, added.iter().copied());
-    write_positions(transaction, &order)?;
-    touch_playlist(transaction, &key, now)?;
-    Ok(added.into_iter().map(PlaylistItemId).collect())
-}
-
-pub(crate) fn remove_from_playlist(
-    transaction: &Transaction<'_>,
-    playlist: PlaylistId,
-    items: &[PlaylistItemId],
-) -> Result<()> {
-    let key = playlist.to_string();
-    ensure_playlist(transaction, &key)?;
-    let order = ordered_item_ids(transaction, &key)?;
-    let present: HashSet<i64> = order.iter().copied().collect();
-    let requested: HashSet<i64> = items.iter().map(|item| item.0).collect();
-    if !requested.is_subset(&present) {
-        return Err(StorageError::NotFound("playlist item"));
-    }
-    if requested.is_empty() {
-        return Ok(());
-    }
-    let mut delete = transaction.prepare_cached("DELETE FROM playlist_items WHERE id = ?1")?;
-    for item in &requested {
-        delete.execute([item])?;
-    }
-    let remaining: Vec<i64> = order
-        .into_iter()
-        .filter(|item| !requested.contains(item))
-        .collect();
-    write_positions(transaction, &remaining)?;
-    touch_playlist(transaction, &key, db::now_ms())
-}
-
-pub(crate) fn move_in_playlist(
-    transaction: &Transaction<'_>,
-    playlist: PlaylistId,
-    item: PlaylistItemId,
-    to: usize,
-) -> Result<()> {
-    let key = playlist.to_string();
-    ensure_playlist(transaction, &key)?;
-    let mut order = ordered_item_ids(transaction, &key)?;
-    let from = order
-        .iter()
-        .position(|candidate| *candidate == item.0)
-        .ok_or(StorageError::NotFound("playlist item"))?;
-    if to >= order.len() {
-        return Err(StorageError::PositionOutOfRange {
-            position: to,
-            len: order.len(),
-        });
-    }
-    if from == to {
-        return Ok(());
-    }
-    let moved = order.remove(from);
-    order.insert(to, moved);
-    write_positions(transaction, &order)?;
-    touch_playlist(transaction, &key, db::now_ms())
-}
-
-fn ordered_item_ids(connection: &Connection, playlist: &str) -> Result<Vec<i64>> {
-    let mut statement = connection.prepare_cached(
-        "SELECT id FROM playlist_items WHERE playlist_id = ?1 ORDER BY position, id",
-    )?;
-    let ids = statement
-        .query_map([playlist], |row| row.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
-    Ok(ids)
-}
-
-fn write_positions(transaction: &Transaction<'_>, order: &[i64]) -> Result<()> {
-    let mut update = transaction.prepare_cached(
-        "UPDATE playlist_items SET position = ?1 WHERE id = ?2 AND position <> ?1",
-    )?;
-    for (position, id) in order.iter().enumerate() {
-        update.execute(params![sql_index(position)?, id])?;
-    }
-    Ok(())
-}
-
-fn touch_playlist(transaction: &Transaction<'_>, playlist: &str, now: i64) -> Result<()> {
-    transaction.execute(
-        "UPDATE playlists SET updated_at_ms = ?2 WHERE id = ?1",
-        params![playlist, now],
-    )?;
-    Ok(())
 }
 
 #[cfg(test)]

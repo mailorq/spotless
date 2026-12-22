@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { create } from "zustand";
-import { type ArtistItem, library, listenToLibrary, type TrackSummary } from "../ipc/library";
-import { useAlbums, useArtists, useLibraryStore } from "./library";
+import { type ArtistItem, type Fetch, library, listenToLibrary, type TrackSummary } from "../ipc/library";
+import type { ListSource } from "../ipc/player";
+import { type PlaylistCard, playlists } from "../ipc/playlists";
+import { changesSettled } from "./changes";
+import { useAlbums, useArtists, useLibraryStore, usePlaylists } from "./library";
 import { createPagedList } from "./paged";
 
 /** An album to show; details are null when it was opened from a track rather than from the list. */
@@ -13,34 +16,60 @@ export interface AlbumRef {
   trackCount: number | null;
 }
 
-export type View = { kind: "all" } | { kind: "album"; album: AlbumRef } | { kind: "artist"; artist: ArtistItem };
+export type View =
+  | { kind: "all" }
+  | { kind: "playlist"; playlist: PlaylistCard }
+  | { kind: "album"; album: AlbumRef }
+  | { kind: "artist"; artist: ArtistItem };
 
-export function viewKey(view: View): string {
+/** A row of the open view. */
+export interface ListedTrack {
+  /** The track id, or the entry of a playlist, which can hold one track many times. */
+  id: string;
+  track: TrackSummary;
+  /** The entry of the playlist; null in every other view. */
+  item: number | null;
+}
+
+export function viewSource(view: View): ListSource {
   switch (view.kind) {
     case "all":
-      return "all";
+      return { kind: "all" };
+    case "playlist":
+      return { kind: "playlist", id: view.playlist.id };
     case "album":
-      return `album:${view.album.id}`;
+      return { kind: "album", id: view.album.id };
     case "artist":
-      return `artist:${view.artist.id}`;
+      return { kind: "artist", id: view.artist.id };
   }
 }
 
-/** The tracks of the open view. */
-export const useTrackList = createPagedList<TrackSummary>((page) => useLibraryStore.getState().remember(page));
+export function viewKey(view: View): string {
+  const source = viewSource(view);
+  return source.kind === "all" ? "all" : `${source.kind}:${source.id}`;
+}
 
-function sourceOf(view: View) {
-  switch (view.kind) {
+/** The tracks of the open view. */
+export const useTrackList = createPagedList<ListedTrack>(
+  (page) => useLibraryStore.getState().remember(page.map((row) => row.track)),
+  changesSettled,
+);
+
+function listed(tracks: Fetch<TrackSummary>): Fetch<ListedTrack> {
+  return async (limit, offset) => (await tracks(limit, offset)).map((track) => ({ id: track.id, track, item: null }));
+}
+
+function rowsOf(source: ListSource): Fetch<ListedTrack> {
+  switch (source.kind) {
     case "all":
-      return library.tracks;
-    case "album": {
-      const { id } = view.album;
-      return (limit: number, offset: number) => library.albumTracks(id, limit, offset);
-    }
-    case "artist": {
-      const { id } = view.artist;
-      return (limit: number, offset: number) => library.artistTracks(id, limit, offset);
-    }
+      return listed(library.tracks);
+    case "playlist":
+      return async (limit, offset) =>
+        (await playlists.tracks(source.id, limit, offset)).map(({ item, track }) => ({ id: String(item), track, item }));
+    case "album":
+      return listed((limit, offset) => library.albumTracks(source.id, limit, offset));
+    case "artist":
+      return listed((limit, offset) => library.artistTracks(source.id, limit, offset));
   }
 }
 
@@ -53,7 +82,7 @@ export const useBrowseStore = create<BrowseStore>((set) => ({
   view: { kind: "all" },
   open: (view) => {
     set({ view });
-    void useTrackList.getState().open(sourceOf(view));
+    void useTrackList.getState().open(rowsOf(viewSource(view)));
   },
 }));
 
@@ -66,10 +95,30 @@ export function albumOf(track: TrackSummary): AlbumRef | null {
   return known ?? { id: track.albumId, title: track.album ?? "", artist: null, year: null, trackCount: null };
 }
 
+/** The playlist whose tracks are on the screen. */
+export function openPlaylist(): PlaylistCard | null {
+  const { view } = useBrowseStore.getState();
+  return view.kind === "playlist" ? view.playlist : null;
+}
+
+/** Shows the new name or count of a playlist in its open view, without loading its tracks again. */
+export function updateOpenPlaylist(playlist: PlaylistCard) {
+  if (openPlaylist()?.id === playlist.id) useBrowseStore.setState({ view: { kind: "playlist", playlist } });
+}
+
+/** The open playlist shows the name and the count the list has, however they changed there. */
+usePlaylists.subscribe((list, before) => {
+  const open = openPlaylist();
+  if (open === null || list.items === before.items) return;
+  const card = list.items.find(({ id }) => id === open.id);
+  if (card && (card.name !== open.name || card.trackCount !== open.trackCount)) updateOpenPlaylist(card);
+});
+
 /** Loads every list again after an import, in place, so what is on screen keeps its focus. */
 export async function refreshLibrary(): Promise<void> {
   await Promise.all([
     useTrackList.getState().refresh(),
+    usePlaylists.getState().refresh(),
     useAlbums.getState().refresh(),
     useArtists.getState().refresh(),
   ]);
@@ -78,6 +127,7 @@ export async function refreshLibrary(): Promise<void> {
 /** Loads the first pages and follows library changes; the returned function stops following. */
 export async function connectLibrary(): Promise<() => void> {
   useBrowseStore.getState().open(useBrowseStore.getState().view);
+  void usePlaylists.getState().open(playlists.list);
   void useAlbums.getState().open(library.albums);
   void useArtists.getState().open(library.artists);
   return listenToLibrary(() => {

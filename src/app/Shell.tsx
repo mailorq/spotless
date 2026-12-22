@@ -5,17 +5,19 @@ import { ImportDialog } from "../features/import/ImportDialog";
 import { LibraryPanel } from "../features/library/LibraryPanel";
 import { TrackList } from "../features/library/TrackList";
 import { PlayerBar } from "../features/player/PlayerBar";
+import { PlaylistDialogs } from "../features/playlists/PlaylistDialogs";
 import { QueuePanel } from "../features/queue/QueuePanel";
 import { SettingsButton } from "../features/settings/SettingsButton";
 import { ToolsDialog } from "../features/tools/ToolsDialog";
 import { useT } from "../i18n";
-import { connectLibrary } from "../state/browse";
+import { connectLibrary, useBrowseStore, viewKey } from "../state/browse";
 import { connectImport } from "../state/import";
 import { useLocationStore } from "../state/location";
 import { connectPlayer } from "../state/player";
 import { connectTools } from "../state/tools";
 import { Icon } from "../ui/Icon";
 import { type Layout, useLayout } from "./layout";
+import { Notices } from "./Notices";
 import { useShortcuts } from "./shortcuts";
 
 const CONNECTIONS = [connectPlayer, connectLibrary, connectImport, connectTools];
@@ -65,6 +67,15 @@ export function Shell() {
       focusAfterOpen.current = null;
     }
   });
+
+  // The panel covers the list in a narrow window, also when a new playlist opens behind it.
+  useEffect(
+    () =>
+      useBrowseStore.subscribe(({ view }, before) => {
+        if (viewKey(view) !== viewKey(before.view)) setDrawerChoice(false);
+      }),
+    [],
+  );
 
   const toggleQueue = () => {
     if (!queueOpen && layout !== "wide") focusAfterOpen.current = "#queue-panel";
@@ -138,6 +149,8 @@ export function Shell() {
       </main>
       {queueOpen && <QueuePanel onDismiss={layout === "wide" ? undefined : closeQueue} />}
       <PlayerBar queueOpen={queueOpen} onToggleQueue={toggleQueue} compact={layout === "narrow"} />
+      <Notices />
+      <PlaylistDialogs />
       {/* Before the import dialog: it has to close before that one opens over the page. */}
       <ToolsDialog />
       <ImportDialog />

@@ -2,6 +2,8 @@
 import { create } from "zustand";
 import type { CommandError } from "../ipc/invoke";
 import type { AlbumItem, ArtistItem, TrackSummary } from "../ipc/library";
+import type { PlaylistCard } from "../ipc/playlists";
+import { changesSettled } from "./changes";
 import { createPagedList } from "./paged";
 
 /** Why the library is unavailable: held by another window, written by a newer version, or any other failure. */
@@ -46,5 +48,6 @@ export const useLibraryStore = create<LibraryStore>((set) => ({
   },
 }));
 
+export const usePlaylists = createPagedList<PlaylistCard>(undefined, changesSettled);
 export const useAlbums = createPagedList<AlbumItem>();
 export const useArtists = createPagedList<ArtistItem>();

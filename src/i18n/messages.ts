@@ -9,15 +9,18 @@ const en = {
   "common.close": "Close",
   "common.cancel": "Cancel",
   "common.retry": "Try again",
+  "notice.dismiss": "Dismiss",
   "nav.library": "Library",
   "nav.open": "Show the library",
   "nav.close": "Hide the library",
   "nav.allTracks": "All tracks",
   "nav.allTracksCaption": "In the order they were added",
+  "nav.playlists": "Playlists",
   "nav.albums": "Albums",
   "nav.artists": "Artists",
   "nav.loading": "Loading…",
   "nav.failed": "The list could not be loaded. Select to try again.",
+  "card.playlist": "Playlist",
   "card.album": "Album",
   "card.albumBy": "Album • {artist}",
   "card.artist": "Artist",
@@ -26,6 +29,10 @@ const en = {
   "library.emptyHint":
     "Import a folder with music. Spotless checks every file and keeps its own copy; the folder stays as it is.",
   "library.viewEmpty": "There are no tracks here.",
+  "playlist.empty": "This playlist is empty",
+  "playlist.emptyHint":
+    "Select tracks anywhere in your library, open their menu and choose “Add to playlist…”. They play in the order you put them in.",
+  "playlist.browse": "Show all tracks",
   "library.unavailable": "The library could not be opened.",
   "library.locked": "The library is open in another Spotless window. Close it and start the app again.",
   "library.tooNew": "The library was written by a newer version of Spotless. Update the app to open it.",
@@ -39,16 +46,49 @@ const en = {
   "library.disc": "Disc {number}",
   "library.play": "Play {title}",
   "library.more": "More actions for {title}",
-  "library.hint": "Enter plays the selected track. Shift+F10 or the context menu key opens more actions.",
+  "library.hint":
+    "The arrow keys select a track and Enter plays it. Shift with the arrow keys selects several, Ctrl+Space adds or drops one, Ctrl+A selects all. Shift+F10 or the context menu key opens more actions.",
+  "library.playlistHint":
+    "Alt with the up or down arrow key moves the selected tracks, Delete takes them out of the playlist.",
+  "selection.loading": "Selecting all tracks…",
+  "view.playlist": "Playlist",
   "view.album": "Album",
   "view.artist": "Artist",
   "view.playAll": "Play",
+  "view.more": "More actions",
   "menu.label": "Actions for {title}",
   "menu.play": "Play",
   "menu.playNext": "Play next",
   "menu.enqueue": "Add to queue",
   "menu.album": "Go to album",
   "menu.details": "Track details",
+  "menu.addToPlaylist": "Add to playlist…",
+  "menu.removeFromPlaylist": "Remove from this playlist",
+  "menu.rename": "Rename…",
+  "menu.delete": "Delete…",
+  "playlist.new": "New playlist",
+  "playlist.name": "Name",
+  "playlist.nameEmpty": "Give the playlist a name.",
+  "playlist.create": "Create",
+  "playlist.created": "Playlist “{name}” is ready",
+  "playlist.renameTitle": "Rename playlist",
+  "playlist.rename": "Rename",
+  "playlist.deleteTitle": "Delete “{name}”?",
+  "playlist.deleteText": "Only the playlist goes. Its tracks stay in your library.",
+  "playlist.deleteConfirm": "Delete playlist",
+  "playlist.deleted": "Playlist “{name}” is deleted",
+  "playlist.add": "Add to playlist",
+  "playlist.find": "Find a playlist",
+  "playlist.noMatch": "No playlist has this in its name.",
+  "playlist.listFailed": "The playlists could not be loaded.",
+  "playlist.back": "Back",
+  "playlist.atStart": "Already at the start",
+  "playlist.atEnd": "Already at the end",
+  "playlist.addAgain": "Add again",
+  "playlist.doNotAdd": "Do not add",
+  "playlist.addAll": "Add all",
+  "playlist.addNew": "Add only the new ones",
+  "playlist.addedNone": "Nothing new to add: “{name}” already has these tracks",
   "details.title": "Track details",
   "details.artists": "Artists",
   "details.album": "Album",
@@ -157,6 +197,8 @@ const en = {
   "import.storage.mp3Hint": "Takes less space, loses quality.",
   "import.storage.mp3Warning":
     "MP3 discards part of the sound. The library keeps only the converted copy, so the lost quality cannot be restored from it. Lossless files such as FLAC lose the most.",
+  "import.playlist": "Make a playlist from this folder",
+  "import.playlistHint": "It is called “{folder}” and keeps the order of the files.",
   "import.start": "Start import",
   "import.importing": "Importing {folder}",
   "import.importingUnknown": "Importing",
@@ -178,6 +220,11 @@ const en = {
   "import.stopped.failed": "Import stopped by an internal error",
   "import.noSpaceHint":
     "Free some space on the disk of the library, then import the folder again. Files already imported are skipped as duplicates.",
+  "import.openPlaylist": "Open playlist",
+  "import.playlistStopped":
+    "The playlist was not made because the import stopped. Import the folder again to make it.",
+  "import.playlistEmpty": "The playlist was not made because no file could be imported.",
+  "import.playlistFailed": "The playlist could not be made.",
   "import.again": "Import another folder",
   "import.done": "Done",
   "import.refusedList": "Refused files",
@@ -257,6 +304,10 @@ const en = {
   "error.installFailed": "FFmpeg could not be installed. Try again.",
   "error.toolsCancelled": "The installation of FFmpeg was cancelled.",
   "error.toolsBusy": "FFmpeg is already being installed. Wait for it to finish, then try again.",
+  "error.playlistMissing": "This playlist no longer exists.",
+  "error.listChanged": "The list has changed and was loaded again. Try once more.",
+  "error.playlistFull": "A playlist holds up to 100,000 tracks, and there is not enough room for these.",
+  "error.playlistName": "This name cannot be used. Give the playlist a name of up to 200 characters.",
 } as const;
 
 export type MessageKey = keyof typeof en;
@@ -266,16 +317,51 @@ export interface PluralMessages {
   "queue.more": Plural;
   "player.volumeValue": Plural;
   "tracks.count": Plural;
+  "selection.count": Plural;
+  "menu.labelMany": Plural;
+  "playlist.newWith": Plural;
+  "playlist.duplicatesAll": Plural;
+  "playlist.duplicatesSome": Plural;
+  "playlist.added": Plural;
+  "playlist.removed": Plural;
+  "playlist.moved": Plural;
+  "playlist.movedTo": Plural;
   "import.audioFiles": Plural;
   "import.notTried": Plural;
+  "import.playlistMade": Plural;
 }
 
 const enPlurals: PluralMessages = {
   "queue.more": { one: "and {count} more track", other: "and {count} more tracks" },
   "player.volumeValue": { one: "{count} percent", other: "{count} percent" },
   "tracks.count": { one: "{count} track", other: "{count} tracks" },
+  "selection.count": { one: "{count} track selected", other: "{count} tracks selected" },
+  "menu.labelMany": { one: "Actions for {count} track", other: "Actions for {count} tracks" },
+  "playlist.newWith": { one: "{count} track goes into it.", other: "{count} tracks go into it." },
+  "playlist.duplicatesAll": {
+    one: "This track is already in “{name}”.",
+    other: "All {count} tracks are already in “{name}”.",
+  },
+  "playlist.duplicatesSome": {
+    one: "{count} of {total} tracks is already in “{name}”.",
+    other: "{count} of {total} tracks are already in “{name}”.",
+  },
+  "playlist.added": { one: "Added {count} track to “{name}”", other: "Added {count} tracks to “{name}”" },
+  "playlist.removed": { one: "Removed {count} track", other: "Removed {count} tracks" },
+  "playlist.moved": {
+    one: "Moved to position {position} of {total}",
+    other: "Moved {count} tracks to position {position} of {total}",
+  },
+  "playlist.movedTo": {
+    one: "Moved to position {position}",
+    other: "Moved {count} tracks to position {position}",
+  },
   "import.audioFiles": { one: "{count} audio file", other: "{count} audio files" },
   "import.notTried": { one: "{count} file was not tried.", other: "{count} files were not tried." },
+  "import.playlistMade": {
+    one: "Made the playlist “{name}” with {count} track.",
+    other: "Made the playlist “{name}” with {count} tracks.",
+  },
 };
 
 export const LOCALES = ["en"] as const;

@@ -43,9 +43,27 @@ export interface Snapshot {
   position: Position | null;
 }
 
+/** A list the backend can play as a whole, whatever part of it the window has loaded. */
+export type ListSource =
+  | { kind: "all" }
+  | { kind: "album"; id: string }
+  | { kind: "artist"; id: string }
+  | { kind: "playlist"; id: string };
+
+/** Where to start: the index the window shows and the track it shows there. */
+export interface ListStart {
+  position: number;
+  trackId: string;
+}
+
 export const player = {
   snapshot: () => call<Snapshot>("player_snapshot"),
   playTracks: (trackIds: string[], start: number) => call<void>("player_play_tracks", { trackIds, start }),
+  /**
+   * Plays a whole list, from its first track for null. When the list changed, the copy of the
+   * track nearest to the position is played; `listChanged` says that there is none left.
+   */
+  playList: (source: ListSource, from: ListStart | null) => call<void>("player_play_list", { source, from }),
   pause: () => call<void>("player_pause"),
   resume: () => call<void>("player_resume"),
   toggle: () => call<void>("player_toggle"),

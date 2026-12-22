@@ -14,15 +14,15 @@ describe("import commands", () => {
     invokeMock.mockResolvedValue(null);
   });
 
-  it("refers to folders by id and sends the storage mode", async () => {
+  it("refers to folders by id and sends the choices made for the import", async () => {
     await importer.chooseFolder();
     await importer.scan(3);
-    await importer.start(3, "mp3");
+    await importer.start(3, "mp3", true);
     await importer.cancel();
     expect(invokeMock.mock.calls).toEqual([
       ["import_choose_folder", undefined],
       ["import_scan", { folder: 3 }],
-      ["import_start", { folder: 3, storage: "mp3" }],
+      ["import_start", { folder: 3, storage: "mp3", playlist: true }],
       ["import_cancel", undefined],
     ]);
   });
@@ -50,7 +50,7 @@ describe("import events", () => {
     const onFinished = vi.fn();
     await listenToImport({ onProgress, onFinished });
     const progress = { total: 2, done: 1, imported: 1, duplicates: 0, refused: 0, failed: 0, updated: 0 };
-    const report: ImportFinished = { progress, refused: [], failed: [], stopped: "cancelled" };
+    const report: ImportFinished = { progress, refused: [], failed: [], stopped: "cancelled", playlist: { state: "skipped" } };
     handlers.get("import://progress")?.({ payload: progress });
     handlers.get("import://finished")?.({ payload: report });
     expect(onProgress).toHaveBeenCalledWith(progress);

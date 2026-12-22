@@ -26,4 +26,13 @@ export const ERROR_MESSAGE: Record<CommandError, MessageKey> = {
   installFailed: "error.installFailed",
   toolsCancelled: "error.toolsCancelled",
   toolsBusy: "error.toolsBusy",
+  playlistMissing: "error.playlistMissing",
+  listChanged: "error.listChanged",
+  playlistFull: "error.playlistFull",
+  playlistName: "error.playlistName",
 };
+
+/** The same for actions on tracks and playlists, where a refused argument is not about a folder. */
+export function actionError(code: CommandError): MessageKey {
+  return code === "invalidInput" ? "error.unexpected" : ERROR_MESSAGE[code];
+}

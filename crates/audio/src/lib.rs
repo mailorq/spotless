@@ -10,6 +10,7 @@ mod queue;
 mod resample;
 mod session;
 mod source;
+mod window;
 
 pub use check::DecodeCheck;
 pub use control::{Controller, Effect, PlaybackError, RESTART_THRESHOLD, Snapshot};
@@ -18,3 +19,4 @@ pub use engine::{
     ResolveTrack,
 };
 pub use queue::{EntryId, MAX_QUEUE_LEN, Queue, QueueEntry};
+pub use window::{nearest_position, queue_window};

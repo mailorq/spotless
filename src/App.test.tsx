@@ -6,13 +6,15 @@ import { listenToImport } from "./ipc/import";
 import { library, listenToLibrary } from "./ipc/library";
 import { type FolderOffer, type LibraryLocation, locations } from "./ipc/location";
 import { listenToPlayer, player } from "./ipc/player";
+import { type PlaylistCard, playlists } from "./ipc/playlists";
 import { installer, listenToTools } from "./ipc/tools";
 import { useBrowseStore } from "./state/browse";
 import { useImportStore } from "./state/import";
-import { useAlbums, useArtists } from "./state/library";
+import { useAlbums, useArtists, usePlaylists } from "./state/library";
 import { useLocationStore } from "./state/location";
+import { usePlaylistDialogs } from "./state/playlistDialogs";
 import { useToolsStore } from "./state/tools";
-import { album, pagesOf, settle, tracks } from "./test-fixtures";
+import { album, pagesOf, playlist, settle, tracks } from "./test-fixtures";
 
 vi.mock("./ipc/player", () => ({
   MAX_QUEUE: 100_000,
@@ -23,6 +25,11 @@ vi.mock("./ipc/library", () => ({
   MAX_PAGE: 500,
   library: { tracks: vi.fn(), albums: vi.fn(), artists: vi.fn(), albumTracks: vi.fn(), artistTracks: vi.fn() },
   listenToLibrary: vi.fn(),
+}));
+vi.mock("./ipc/playlists", () => ({
+  MAX_PLAYLIST_NAME: 200,
+  MAX_PLAYLIST_TRACKS: 100_000,
+  playlists: { list: vi.fn(), tracks: vi.fn(), create: vi.fn(), rename: vi.fn(), delete: vi.fn() },
 }));
 vi.mock("./ipc/import", () => ({
   importer: { chooseFolder: vi.fn(), scan: vi.fn(), start: vi.fn(), cancel: vi.fn() },
@@ -90,6 +97,8 @@ describe("App", () => {
     Reflect.deleteProperty(window, "matchMedia");
     useLocaleStore.setState({ locale: "en" });
     useBrowseStore.setState({ view: { kind: "all" } });
+    usePlaylists.setState({ items: [], complete: false, source: null });
+    usePlaylistDialogs.setState({ dialog: null, focusAfter: null });
     useAlbums.setState({ items: [], complete: false, source: null });
     useArtists.setState({ items: [], complete: false, source: null });
     vi.mocked(listenToPlayer).mockResolvedValue(() => {});
@@ -102,6 +111,8 @@ describe("App", () => {
     useToolsStore.setState({ state: "unknown", offer: null, visible: false, phase: { step: "offer" }, error: null });
     vi.mocked(player.snapshot).mockResolvedValue({ state: null, queue: null, position: null });
     vi.mocked(player.toggle).mockResolvedValue(undefined);
+    vi.mocked(playlists.list).mockImplementation(pagesOf([]));
+    vi.mocked(playlists.tracks).mockResolvedValue([]);
     vi.mocked(library.tracks).mockImplementation(pagesOf([]));
     vi.mocked(library.albums).mockImplementation(pagesOf([]));
     vi.mocked(library.artists).mockImplementation(pagesOf([]));
@@ -164,6 +175,55 @@ describe("App", () => {
     await flush();
     expect(screen.getByRole("heading", { level: 2, name: "Blue" })).toBeInTheDocument();
     expect(screen.getByRole("grid", { name: "Blue" })).toBeInTheDocument();
+  });
+
+  it("makes a playlist from the library panel of a narrow window and shows it", async () => {
+    setWidth("narrow");
+    vi.mocked(playlists.create).mockResolvedValue(playlist("pl1", { name: "Road", trackCount: 0 }));
+    render(<App />);
+    await flush();
+    fireEvent.click(screen.getByRole("button", { name: "Show the library" }));
+    fireEvent.click(screen.getByRole("button", { name: "New playlist" }));
+    const name = screen.getByRole<HTMLInputElement>("textbox", { name: "Name" });
+    fireEvent.change(name, { target: { value: "Road" } });
+    fireEvent.submit(name.form!);
+    await flush();
+    expect(screen.getByRole("heading", { level: 2, name: "Road" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Show the library" })).toHaveAttribute("aria-expanded", "false");
+    expect(document.activeElement).toBe(document.getElementById("main"));
+  });
+
+  it("deletes a playlist with the keyboard and moves the focus to the card in its place", async () => {
+    const cards: PlaylistCard[] = [playlist("pl1", { name: "One" }), playlist("pl2", { name: "Two" })];
+    vi.mocked(playlists.list).mockImplementation(pagesOf(cards));
+    vi.mocked(playlists.delete).mockResolvedValue(null);
+    render(<App />);
+    await flush();
+    act(() => screen.getByRole("option", { name: "One, Playlist" }).focus());
+    fireEvent.keyDown(document.activeElement!, { key: "Delete" });
+    fireEvent.click(screen.getByRole("button", { name: "Delete playlist" }));
+    await flush();
+    expect(playlists.delete).toHaveBeenCalledWith("pl1");
+    expect(screen.queryByRole("option", { name: "One, Playlist" })).not.toBeInTheDocument();
+    expect(document.activeElement).toHaveAccessibleName("Two, Playlist");
+  });
+
+  it("renames the open playlist from its header", async () => {
+    vi.mocked(playlists.list).mockImplementation(pagesOf([playlist("pl1", { name: "One" })]));
+    vi.mocked(playlists.rename).mockResolvedValue(playlist("pl1", { name: "Night" }));
+    render(<App />);
+    await flush();
+    fireEvent.click(screen.getByRole("option", { name: "One, Playlist" }));
+    await flush();
+    const more = screen.getByRole("button", { name: "More actions for One" });
+    fireEvent.click(more);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Rename…" }));
+    const name = screen.getByRole<HTMLInputElement>("textbox", { name: "Name" });
+    fireEvent.change(name, { target: { value: "Night" } });
+    fireEvent.submit(name.form!);
+    await flush();
+    expect(screen.getByRole("heading", { level: 2, name: "Night" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Night, Playlist" })).toHaveAttribute("aria-selected", "true");
   });
 
   it("opens the import from the header and from the empty library", async () => {

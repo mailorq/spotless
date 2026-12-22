@@ -3,25 +3,33 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { useLocaleStore } from "../../i18n";
 import { library } from "../../ipc/library";
 import { useBrowseStore } from "../../state/browse";
-import { useAlbums, useArtists } from "../../state/library";
-import { album, artist, pagesOf, settle } from "../../test-fixtures";
+import { useAlbums, useArtists, usePlaylists } from "../../state/library";
+import { usePlaylistDialogs } from "../../state/playlistDialogs";
+import { album, artist, pagesOf, playlist, settle } from "../../test-fixtures";
 import { LibraryPanel } from "./LibraryPanel";
 
 vi.mock("../../ipc/library", () => ({
   MAX_PAGE: 500,
   library: { tracks: vi.fn(), albumTracks: vi.fn(), artistTracks: vi.fn() },
 }));
+vi.mock("../../ipc/playlists", () => ({ playlists: { tracks: vi.fn(() => Promise.resolve([])) } }));
 
 const flush = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
 
-async function withLists(albums: ReturnType<typeof album>[], artists: ReturnType<typeof artist>[]) {
+async function withLists(
+  albums: ReturnType<typeof album>[],
+  artists: ReturnType<typeof artist>[],
+  playlists: ReturnType<typeof playlist>[] = [],
+) {
+  const playlistPages = pagesOf(playlists);
   const albumPages = pagesOf(albums);
   const artistPages = pagesOf(artists);
   await act(async () => {
+    await usePlaylists.getState().open(playlistPages);
     await useAlbums.getState().open(albumPages);
     await useArtists.getState().open(artistPages);
   });
-  return { albumPages, artistPages };
+  return { playlistPages, albumPages, artistPages };
 }
 
 function options() {
@@ -36,6 +44,108 @@ describe("LibraryPanel", () => {
     vi.mocked(library.albumTracks).mockResolvedValue([]);
     vi.mocked(library.artistTracks).mockResolvedValue([]);
     useBrowseStore.setState({ view: { kind: "all" } });
+    usePlaylists.setState({ items: [], complete: true, error: null });
+    usePlaylistDialogs.setState({ dialog: null });
+  });
+
+  it("puts the playlists right after all tracks and marks the open one", async () => {
+    await withLists([album("al1")], [artist("ar1")], [playlist("pl1", { name: "Road" }), playlist("pl2")]);
+    const { container } = render(<LibraryPanel collapsed={false} />);
+    expect(options().map((option) => option.getAttribute("aria-label"))).toEqual([
+      "All tracks, In the order they were added",
+      "Road, Playlist",
+      "Playlist pl2, Playlist",
+      "Album al1, Album • Artist",
+      "Artist ar1, Artist",
+    ]);
+    expect([...container.querySelectorAll(".panel__heading")].map((heading) => heading.textContent)).toEqual([
+      "Playlists",
+      "Albums",
+      "Artists",
+    ]);
+    fireEvent.click(options()[1]!);
+    expect(useBrowseStore.getState().view).toMatchObject({ kind: "playlist", playlist: { id: "pl1" } });
+    expect(options()[1]).toHaveAttribute("aria-selected", "true");
+    await settle();
+  });
+
+  it("holds the albums back until every playlist is loaded", async () => {
+    const many = Array.from({ length: 501 }, (_, index) => playlist(`pl${index}`));
+    const { playlistPages } = await withLists([album("al1")], [], many);
+    render(<LibraryPanel collapsed={false} />);
+    expect(playlistPages).toHaveBeenCalledTimes(1);
+    const list = screen.getByRole("listbox");
+    await act(async () => {
+      list.scrollTop = 501 * 64;
+      list.dispatchEvent(new Event("scroll"));
+    });
+    await flush();
+    expect(playlistPages).toHaveBeenLastCalledWith(500, 500);
+    await act(async () => {
+      list.scrollTop = 510 * 64;
+      list.dispatchEvent(new Event("scroll"));
+    });
+    expect(screen.getByRole("option", { name: /Album al1/ })).toBeInTheDocument();
+  });
+
+  it("offers to load a complete list again after a refresh that failed", async () => {
+    const { playlistPages } = await withLists([album("al1")], [], [playlist("pl1", { name: "Road" })]);
+    render(<LibraryPanel collapsed={false} />);
+    playlistPages.mockRejectedValueOnce("storageFailed");
+    await act(() => usePlaylists.getState().refresh());
+    expect(screen.getByRole("option", { name: "Road, Playlist" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /Album al1/ })).toBeInTheDocument();
+    playlistPages.mockResolvedValueOnce([playlist("pl1", { name: "Street" })]);
+    await act(async () => fireEvent.click(screen.getByRole("option", { name: /again/i })));
+    expect(screen.getByRole("option", { name: "Street, Playlist" })).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: /again/i })).not.toBeInTheDocument();
+  });
+
+  it("starts a new playlist from its header, also when collapsed to covers", async () => {
+    await withLists([], []);
+    const { rerender } = render(<LibraryPanel collapsed={false} />);
+    fireEvent.click(screen.getByRole("button", { name: "New playlist" }));
+    expect(usePlaylistDialogs.getState().dialog).toEqual({ kind: "create" });
+    rerender(<LibraryPanel collapsed />);
+    expect(screen.getByRole("button", { name: "New playlist" })).toHaveAttribute("title", "New playlist");
+  });
+
+  it("renames and deletes a playlist from its menu and with F2 and Delete", async () => {
+    const road = playlist("pl1", { name: "Road" });
+    await withLists([album("al1")], [], [road]);
+    render(<LibraryPanel collapsed={false} />);
+    const card = screen.getByRole("option", { name: "Road, Playlist" });
+    const dialog = () => usePlaylistDialogs.getState().dialog;
+
+    fireEvent.contextMenu(card);
+    const menu = screen.getByRole("menu", { name: "Actions for Road" });
+    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Rename…", "Delete…"]);
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Rename…" }));
+    expect(dialog()).toEqual({ kind: "rename", playlist: road });
+    expect(document.activeElement).toBe(card);
+
+    for (const init of [{ key: "F10", shiftKey: true }, { key: "ContextMenu" }]) {
+      fireEvent.keyDown(card, init);
+      fireEvent.click(screen.getByRole("menuitem", { name: "Delete…" }));
+      expect(dialog()).toEqual({ kind: "delete", playlist: road, from: "panel" });
+      usePlaylistDialogs.getState().close();
+    }
+
+    fireEvent.keyDown(card, { key: "F2" });
+    expect(dialog()).toEqual({ kind: "rename", playlist: road });
+    fireEvent.keyDown(card, { key: "Delete" });
+    expect(dialog()).toEqual({ kind: "delete", playlist: road, from: "panel" });
+  });
+
+  it("leaves these keys and the menu alone on albums", async () => {
+    await withLists([album("al1")], []);
+    render(<LibraryPanel collapsed={false} />);
+    const card = screen.getByRole("option", { name: /Album al1/ });
+    fireEvent.keyDown(card, { key: "Delete" });
+    fireEvent.keyDown(card, { key: "F2" });
+    fireEvent.contextMenu(card);
+    expect(usePlaylistDialogs.getState().dialog).toBeNull();
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
   });
 
   it("lists all tracks, then the albums, then the artists with a caption each", async () => {

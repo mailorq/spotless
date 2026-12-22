@@ -4,6 +4,7 @@ mod error;
 mod jobs;
 mod library;
 mod lock;
+mod playlists;
 mod pool;
 mod store;
 
@@ -12,3 +13,4 @@ pub use jobs::{Enqueued, RecoveredJobs};
 pub use library::{
     DeleteOutcome, FolderState, GcOutcome, GcReport, ImportOutcome, Library, OpenReport,
 };
+pub use playlists::MAX_PLAYLIST_ITEMS;

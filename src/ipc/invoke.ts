@@ -25,6 +25,10 @@ export const COMMAND_ERRORS = [
   "installFailed",
   "toolsCancelled",
   "toolsBusy",
+  "playlistMissing",
+  "listChanged",
+  "playlistFull",
+  "playlistName",
 ] as const;
 
 export type CommandError = (typeof COMMAND_ERRORS)[number];

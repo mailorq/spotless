@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
@@ -12,6 +12,7 @@ use spotless_sidecar::Cancel;
 use spotless_storage::{Library, StorageError};
 
 use crate::compilation::{Member, shared_albums};
+use crate::folder_playlist::listening_order;
 use crate::scan::Candidate;
 
 /// The shortest time between two progress reports; the last one always comes.
@@ -54,6 +55,9 @@ pub struct ImportReport {
     /// Files refused for their content, by their path below the chosen folder.
     pub refused: Vec<(PathBuf, Rejection)>,
     pub failed: Vec<(PathBuf, Failure)>,
+    /// The tracks of all files that are in the library now, each once, in the order a person
+    /// numbers files.
+    pub tracks: Vec<TrackId>,
     pub stopped: Option<Stop>,
 }
 
@@ -139,6 +143,7 @@ pub fn import(
         report.stopped = Some(Stop::Cancelled);
     }
     let seen = seen.into_inner().unwrap_or_else(PoisonError::into_inner);
+    report.tracks = tracks_in_order(&seen);
     // An import that stopped changes no tags: it saw only part of the files, and a folder
     // seen in part can look like another kind of album.
     if report.stopped.is_none() {
@@ -148,6 +153,17 @@ pub fn import(
     report.failed.sort_by(|a, b| a.0.cmp(&b.0));
     progress(report.progress);
     report
+}
+
+fn tracks_in_order(seen: &[Seen]) -> Vec<TrackId> {
+    let mut files: Vec<&Seen> = seen.iter().collect();
+    files.sort_by_cached_key(|file| (listening_order(&file.relative), file.index));
+    let mut listed = HashSet::new();
+    files
+        .into_iter()
+        .map(|file| file.track)
+        .filter(|track| listed.insert(*track))
+        .collect()
 }
 
 /// Gives every track the tags of all files that hold its content, those of the first file

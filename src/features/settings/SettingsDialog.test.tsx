@@ -270,13 +270,14 @@ describe("settings", () => {
     fireEvent.click(within(importing).getByRole("radio", { name: /Keep the original/ }));
     fireEvent.click(within(importing).getByRole("button", { name: "Start import" }));
     await flush();
-    expect(importer.start).toHaveBeenCalledWith(9, "original");
+    expect(importer.start).toHaveBeenCalledWith(9, "original", false);
     act(() =>
       useImportStore.getState().onFinished({
         progress: { total: 2, done: 2, imported: 2, duplicates: 0, refused: 0, failed: 0, updated: 0 },
         refused: [],
         failed: [],
         stopped: null,
+        playlist: null,
       }),
     );
     fireEvent.click(button("Done"));
