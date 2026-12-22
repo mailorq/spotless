@@ -52,12 +52,12 @@ export function NameForm({ initial = "", submitLabel, cancelLabel, busy, error, 
           className="field__input"
           type="text"
           value={name}
-          maxLength={MAX_PLAYLIST_NAME}
           autoComplete="off"
           aria-invalid={problem !== null}
           aria-describedby={problem === null ? undefined : "playlist-name-problem"}
           onChange={(event) => {
-            setName(event.target.value);
+            // Not `maxLength`, which counts an emoji as two characters or more.
+            setName([...event.target.value].slice(0, MAX_PLAYLIST_NAME).join(""));
             setEmpty(false);
           }}
         />

@@ -58,12 +58,17 @@ describe("a new playlist", () => {
     await show({ kind: "create" });
     expect(screen.getByRole("dialog", { name: "New playlist" })).toBeInTheDocument();
     expect(document.activeElement).toBe(field());
-    expect(field()).toHaveAttribute("maxlength", "200");
     await type("  Road ");
     expect(playlists.create).toHaveBeenCalledWith("Road", []);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(view()).toMatchObject({ kind: "playlist", playlist: { id: "new", name: "Road" } });
     expect(document.activeElement).toBe(document.getElementById("main"));
+  });
+
+  it("takes a name as long as the library does, whatever its characters", async () => {
+    await show({ kind: "create" });
+    await type("\u{1F3B5}".repeat(201));
+    expect(playlists.create).toHaveBeenCalledWith("\u{1F3B5}".repeat(200), []);
   });
 
   it("asks for a name when there is none", async () => {
