@@ -52,7 +52,12 @@ export function TrackMenu({ view, x, y, onPlay, onDetails, onRemove, onClose }: 
   if (one) {
     const album = albumOf(first.track);
     if (album && !(view.kind === "album" && view.album.id === album.id)) {
-      entries.push({ key: "album", label: t("menu.album"), onSelect: () => openView({ kind: "album", album }) });
+      const goToAlbum = () => {
+        openView({ kind: "album", album });
+        // The row leaves the page together with its view.
+        document.getElementById("main")?.focus();
+      };
+      entries.push({ key: "album", label: t("menu.album"), onSelect: goToAlbum });
     }
     entries.push({ key: "details", label: t("menu.details"), onSelect: () => onDetails(first.track) });
   }

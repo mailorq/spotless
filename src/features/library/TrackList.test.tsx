@@ -206,11 +206,16 @@ describe("TrackList", () => {
 
   it("opens the album of a track from its menu", async () => {
     await showView([track("a", { albumId: "al1", album: "Album one" })]);
-    render(<TrackList />);
+    render(
+      <main id="main" tabIndex={-1}>
+        <TrackList />
+      </main>,
+    );
     fireEvent.contextMenu(trackRows()[0]!);
     fireEvent.click(screen.getByRole("menuitem", { name: "Go to album" }));
     expect(useBrowseStore.getState().view).toMatchObject({ kind: "album", album: { id: "al1", title: "Album one" } });
     await settle();
+    expect(screen.getByRole("main")).toHaveFocus();
   });
 
   it("numbers album tracks by their tags and heads each disc", async () => {
