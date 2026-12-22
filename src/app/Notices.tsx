@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { useEffect, useState } from "react";
+import { type FocusEvent, useEffect, useRef, useState } from "react";
 import { useT } from "../i18n";
 import { actionError } from "../i18n/errors";
 import { type Notice, useNoticeStore } from "../state/notices";
@@ -48,6 +48,9 @@ function Toast({ text, failed }: { text: string; failed: boolean }) {
   const { t } = useT();
   const dismiss = useNoticeStore((store) => store.dismiss);
   const [held, setHeld] = useState(false);
+  const toastRef = useRef<HTMLDivElement>(null);
+  /** What had the focus before it came here. */
+  const focusedBefore = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     if (held) return;
@@ -55,12 +58,25 @@ function Toast({ text, failed }: { text: string; failed: boolean }) {
     return () => clearTimeout(timer);
   }, [held, failed, dismiss]);
 
+  const onFocus = (event: FocusEvent) => {
+    setHeld(true);
+    if (event.relatedTarget instanceof HTMLElement) focusedBefore.current = event.relatedTarget;
+  };
+  const close = () => {
+    const hadFocus = toastRef.current?.contains(document.activeElement);
+    dismiss();
+    if (!hadFocus) return;
+    const target = focusedBefore.current?.isConnected ? focusedBefore.current : document.getElementById("main");
+    target?.focus({ preventScroll: true });
+  };
+
   return (
     <div
+      ref={toastRef}
       className={failed ? "toast toast--error" : "toast"}
       onPointerEnter={() => setHeld(true)}
       onPointerLeave={() => setHeld(false)}
-      onFocus={() => setHeld(true)}
+      onFocus={onFocus}
       onBlur={() => setHeld(false)}
     >
       {failed && <Icon name="warning" />}
@@ -72,7 +88,7 @@ function Toast({ text, failed }: { text: string; failed: boolean }) {
         className="icon-button"
         aria-label={t("notice.dismiss")}
         title={t("notice.dismiss")}
-        onClick={dismiss}
+        onClick={close}
       >
         <Icon name="close" />
       </button>

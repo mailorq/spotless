@@ -34,6 +34,8 @@ export const useNoticeStore = create<NoticeStore>((set) => ({
     set({ announcement: { id: lastId, text } });
     return lastId;
   },
-  retract: (id) => set(({ announcement }) => (announcement?.id === id ? { announcement: null } : {})),
+  // An empty one takes its place, or the notice before it would be read out again.
+  retract: (id) =>
+    set(({ announcement }) => (announcement?.id === id ? { announcement: { id: (lastId += 1), text: "" } } : {})),
   dismiss: () => set({ notice: null }),
 }));

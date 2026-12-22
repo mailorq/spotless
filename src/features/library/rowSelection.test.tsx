@@ -157,7 +157,7 @@ describe("selecting rows", () => {
       press("ArrowDown");
       expect(screen.queryByText(/tracks? selected/)).not.toBeInTheDocument();
       act(() => vi.advanceTimersByTime(1000));
-      expect(useNoticeStore.getState().announcement).toBeNull();
+      expect(useNoticeStore.getState().announcement).toMatchObject({ text: "" });
     } finally {
       vi.useRealTimers();
     }

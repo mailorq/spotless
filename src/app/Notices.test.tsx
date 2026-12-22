@@ -73,6 +73,43 @@ describe("Notices", () => {
     expect(screen.getByRole("status")).toBeEmptyDOMElement();
   });
 
+  it("does not repeat a notice when an announcement after it is taken back", () => {
+    render(<Notices />);
+    act(() => store().fail("listChanged"));
+    act(() => vi.advanceTimersByTime(200));
+    expect(screen.getByRole("alert")).toHaveTextContent("The list has changed");
+    let id = 0;
+    act(() => (id = store().announce("2 tracks selected")));
+    act(() => vi.advanceTimersByTime(200));
+    expect(screen.getByRole("status")).toHaveTextContent("2 tracks selected");
+    act(() => store().retract(id));
+    expect(screen.getByRole("status")).toBeEmptyDOMElement();
+    act(() => vi.advanceTimersByTime(1000));
+    expect(screen.getByRole("alert")).toBeEmptyDOMElement();
+    expect(document.querySelector(".toast")).toHaveTextContent("The list has changed");
+  });
+
+  it("gives the focus back when it is dismissed from the keyboard", () => {
+    render(
+      <main id="main" tabIndex={-1}>
+        <button type="button">Elsewhere</button>
+        <Notices />
+      </main>,
+    );
+    const elsewhere = screen.getByRole("button", { name: "Elsewhere" });
+    act(() => elsewhere.focus());
+    act(() => store().say("Added"));
+    act(() => screen.getByRole("button", { name: "Dismiss" }).focus());
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(document.activeElement).toBe(elsewhere);
+
+    act(() => store().say("Added"));
+    act(() => screen.getByRole("button", { name: "Dismiss" }).focus());
+    elsewhere.remove();
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(document.activeElement).toHaveAttribute("id", "main");
+  });
+
   it("does not blame a folder for a refused argument", () => {
     render(<Notices />);
     act(() => store().fail("invalidInput"));
