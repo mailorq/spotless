@@ -88,6 +88,19 @@ describe("LibraryPanel", () => {
     expect(screen.getByRole("option", { name: /Album al1/ })).toBeInTheDocument();
   });
 
+  it("offers to load a complete list again after a refresh that failed", async () => {
+    const { playlistPages } = await withLists([album("al1")], [], [playlist("pl1", { name: "Road" })]);
+    render(<LibraryPanel collapsed={false} />);
+    playlistPages.mockRejectedValueOnce("storageFailed");
+    await act(() => usePlaylists.getState().refresh());
+    expect(screen.getByRole("option", { name: "Road, Playlist" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /Album al1/ })).toBeInTheDocument();
+    playlistPages.mockResolvedValueOnce([playlist("pl1", { name: "Street" })]);
+    await act(async () => fireEvent.click(screen.getByRole("option", { name: /again/i })));
+    expect(screen.getByRole("option", { name: "Street, Playlist" })).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: /again/i })).not.toBeInTheDocument();
+  });
+
   it("starts a new playlist from its header, also when collapsed to covers", async () => {
     await withLists([], []);
     const { rerender } = render(<LibraryPanel collapsed={false} />);
