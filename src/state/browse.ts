@@ -12,6 +12,7 @@ import {
 import type { ListSource } from "../ipc/player";
 import { type PlaylistCard, playlists } from "../ipc/playlists";
 import { changesSettled, libraryChanged } from "./changes";
+import { followCurrentTrack, readCurrentTrack } from "./currentTrack";
 import { useAlbums, useArtists, useGroups, useLibraryStore, usePlaylists } from "./library";
 import { createPagedList, type LoadedRows } from "./paged";
 
@@ -190,6 +191,7 @@ export async function refreshLibrary(): Promise<void> {
     useAlbums.getState().refresh(),
     useArtists.getState().refresh(),
     countGroups(),
+    readCurrentTrack(),
   ]);
 }
 
@@ -200,7 +202,12 @@ export async function connectLibrary(): Promise<() => void> {
   void useAlbums.getState().open(library.albums);
   void useArtists.getState().open(library.artists);
   void countGroups();
-  return listenToLibrary(() => {
+  const unfollow = followCurrentTrack();
+  const unlisten = await listenToLibrary(() => {
     void refreshLibrary();
   });
+  return () => {
+    unfollow();
+    unlisten();
+  };
 }
