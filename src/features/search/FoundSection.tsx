@@ -84,7 +84,7 @@ export function FoundSection({
         style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}
         role="listbox"
         aria-labelledby={headingId}
-        aria-orientation="horizontal"
+        aria-orientation={expanded ? undefined : "horizontal"}
         onKeyDown={onKeyDown}
       >
         {cards.map((card, index) => (
