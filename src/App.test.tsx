@@ -317,13 +317,21 @@ describe("App", () => {
     await settle();
   });
 
-  it("searches from the header", async () => {
+  it("searches from the header and moves there with Ctrl+F", async () => {
     vi.mocked(library.tracks).mockImplementation(pagesOf(tracks(3)));
     render(<App />);
     const field = within(screen.getByRole("banner")).getByRole<HTMLInputElement>("searchbox");
     await screen.findByRole("heading", { name: "All tracks" });
     fireEvent.change(field, { target: { value: "blue" } });
     expect(await screen.findByRole("heading", { name: "Results for “blue”" })).toBeInTheDocument();
+    fireEvent.keyDown(document.body, { key: "f", ctrlKey: true });
+    expect(field).toHaveFocus();
+    expect([field.selectionStart, field.selectionEnd]).toEqual([0, 4]);
+
+    act(() => screen.getByRole("button", { name: "Settings" }).focus());
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    fireEvent.keyDown(document.activeElement!, { key: "f", ctrlKey: true });
+    expect(field).not.toHaveFocus();
     await settle();
   });
 
