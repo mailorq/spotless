@@ -106,21 +106,19 @@ export function updateOpenPlaylist(playlist: PlaylistCard) {
   if (openPlaylist()?.id === playlist.id) useBrowseStore.setState({ view: { kind: "playlist", playlist } });
 }
 
-/** Loads the playlists again and brings the open one up to date with them. */
-export async function refreshPlaylists(): Promise<void> {
-  await usePlaylists.getState().refresh();
+/** The open playlist shows the name and the count the list has, however they changed there. */
+usePlaylists.subscribe((list, before) => {
   const open = openPlaylist();
-  const stored = usePlaylists.getState().items.find((playlist) => playlist.id === open?.id);
-  if (open && stored && (stored.name !== open.name || stored.trackCount !== open.trackCount)) {
-    updateOpenPlaylist(stored);
-  }
-}
+  if (open === null || list.items === before.items) return;
+  const card = list.items.find(({ id }) => id === open.id);
+  if (card && (card.name !== open.name || card.trackCount !== open.trackCount)) updateOpenPlaylist(card);
+});
 
 /** Loads every list again after an import, in place, so what is on screen keeps its focus. */
 export async function refreshLibrary(): Promise<void> {
   await Promise.all([
     useTrackList.getState().refresh(),
-    refreshPlaylists(),
+    usePlaylists.getState().refresh(),
     useAlbums.getState().refresh(),
     useArtists.getState().refresh(),
   ]);

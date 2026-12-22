@@ -185,6 +185,35 @@ describe("playlist changes", () => {
     expect(names()[0]).toBe("Playlist pl1 5");
   });
 
+  it("shows the stored order when a row was moved to the end before the added ones came", async () => {
+    const written = deferred<null>();
+    vi.mocked(playlists.add).mockImplementationOnce(async () => {
+      await written.promise;
+      stored = [...stored, { item: 10, track: track("x") }, { item: 11, track: track("y") }];
+      return { added: 2, duplicates: 0 };
+    });
+    void addToPlaylist("pl1", ["x", "y"], "add");
+    void moveInPlaylist("pl1", [rows()[1]!], { before: null });
+    written.resolve(null);
+    await idle();
+    expect(stored.map((entry) => entry.track.id).join(" ")).toBe("a c d x y b");
+    expect(shown()).toBe("a c d x y b");
+  });
+
+  it("shows the stored count in the open view when a change follows one that was refused", async () => {
+    vi.mocked(playlists.remove).mockRejectedValueOnce("storageFailed");
+    vi.mocked(playlists.add).mockImplementationOnce(async () => {
+      stored = [...stored, { item: 10, track: track("x") }];
+      cards = [{ ...cards[0]!, trackCount: 5 }, cards[1]!];
+      return { added: 1, duplicates: 0 };
+    });
+    void removeFromPlaylist("pl1", rows().slice(0, 2));
+    void addToPlaylist("pl1", ["x"], "add");
+    await idle();
+    expect(names()[0]).toBe("Playlist pl1 5");
+    expect(view()).toMatchObject({ playlist: { trackCount: 5 } });
+  });
+
   it("removes one copy of a track that is there twice", async () => {
     await openWith(entries(["a", "b", "a"].map((id) => track(id))));
     const removing = removeFromPlaylist("pl1", [rows()[2]!]);

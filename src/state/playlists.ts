@@ -11,7 +11,6 @@ import {
   type ListedTrack,
   openPlaylist,
   refreshLibrary,
-  refreshPlaylists,
   updateOpenPlaylist,
   useBrowseStore,
   useTrackList,
@@ -43,9 +42,11 @@ function isOpen(id: string): boolean {
 }
 
 function editCard(id: string, change: (card: PlaylistCard) => PlaylistCard) {
-  usePlaylists.getState().edit((cards) => cards.map((card) => (card.id === id ? change(card) : card)));
+  const list = usePlaylists.getState();
   const open = openPlaylist();
-  if (open?.id === id) updateOpenPlaylist(change(open));
+  // The open view follows the list; only a card of a page that is not loaded is changed here.
+  if (open?.id === id && !list.items.some((card) => card.id === id)) updateOpenPlaylist(change(open));
+  list.edit((cards) => cards.map((card) => (card.id === id ? change(card) : card)));
 }
 
 /** Takes a playlist that is gone off the screen. */
@@ -58,7 +59,7 @@ function forget(id: string) {
 export function followRefusal(id: string | null, code: CommandError) {
   if (code === "playlistMissing" && id !== null) {
     forget(id);
-    void refreshPlaylists();
+    void usePlaylists.getState().refresh();
   } else if (code === "listChanged") {
     void refreshLibrary();
   }
@@ -149,7 +150,7 @@ async function undo(id: string, change: Promise<unknown>) {
     // `send` has followed these two already.
     if (code === "playlistMissing" || code === "listChanged") return;
     if (isOpen(id)) void useTrackList.getState().refresh();
-    void refreshPlaylists();
+    void usePlaylists.getState().refresh();
   }
 }
 
