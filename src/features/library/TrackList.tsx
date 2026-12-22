@@ -25,15 +25,17 @@ function ViewTracks({ view }: { view: View }) {
   if (problem !== null) return <LibraryUnavailable problem={problem} />;
   const empty = tracks.length === 0;
   const retry = () => void loadMore();
+  /** After a failed refresh a list without rows is not known to be empty. */
+  const known = complete && error === null;
   const firstPage = error === null ? <Loading /> : <LoadFailed onRetry={retry} />;
-  if (view.kind === "all" && empty) return complete ? <EmptyLibrary /> : firstPage;
+  if (view.kind === "all" && empty) return known ? <EmptyLibrary /> : firstPage;
   const total = complete ? tracks.length : expectedTracks(view);
 
   return (
     <section className="view" aria-labelledby="view-title">
       <ViewHeader view={view} count={total} onPlay={empty ? null : () => void playView(view, null)} />
-      {empty && !complete && firstPage}
-      {empty && complete && (view.kind === "playlist" ? <EmptyPlaylist /> : <p className="state">{t("library.viewEmpty")}</p>)}
+      {empty && !known && firstPage}
+      {empty && known && (view.kind === "playlist" ? <EmptyPlaylist /> : <p className="state">{t("library.viewEmpty")}</p>)}
       {!empty && <TrackGrid view={view} total={total} />}
       {error !== null && !empty && <LoadFailed onRetry={retry} />}
     </section>

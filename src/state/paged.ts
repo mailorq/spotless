@@ -17,7 +17,10 @@ export interface PagedList<T extends { id: string }> {
   source: Fetch<T> | null;
   /** Replaces the source and loads its first page. */
   open: (source: Fetch<T>) => Promise<void>;
-  /** Loads the next page unless one is on its way or the list is complete. */
+  /**
+   * Loads the next page unless one is on its way or the list is complete. After a refresh that
+   * failed it repeats the refresh, since the rows shown may be wrong.
+   */
   loadMore: () => Promise<void>;
   /**
    * Loads every page that is left and puts them in place at once. False when a page failed or
@@ -50,6 +53,7 @@ export function createPagedList<T extends { id: string }>(
 ): PagedListStore<T> {
   return create<PagedList<T>>((set, get) => {
     let running: { kind: "page" | "all" | "refresh"; done: Promise<void> } | null = null;
+    let refreshFailed = false;
 
     /** The rows from `start` up to `end` or the end of the list; null once they are outdated. */
     const read = async (source: Fetch<T>, start: number, end: number) => {
@@ -77,6 +81,7 @@ export function createPagedList<T extends { id: string }>(
       const done = read(source, start, end).then(
         (result) => {
           if (result === null) return;
+          if (kind === "refresh") refreshFailed = false;
           const kept = start === 0 ? [] : get().items;
           const known = new Set(kept.map((item) => item.id));
           // A track added with an older clock lands inside the list and shifts the rows after it
@@ -91,7 +96,9 @@ export function createPagedList<T extends { id: string }>(
           onPage?.(result.rows);
         },
         (reason) => {
-          if (get().generation === generation) set({ loading: false, error: commandError(reason) });
+          if (get().generation !== generation) return;
+          if (kind === "refresh") refreshFailed = true;
+          set({ loading: false, error: commandError(reason) });
         },
       );
       running = { kind, done };
@@ -107,6 +114,7 @@ export function createPagedList<T extends { id: string }>(
       generation: 0,
       source: null,
       open: (source) => {
+        refreshFailed = false;
         set((state) => ({
           source,
           items: [],
@@ -120,14 +128,16 @@ export function createPagedList<T extends { id: string }>(
       },
       loadMore: () => {
         const { loading, complete, offset } = get();
+        if (refreshFailed && !loading) return get().refresh();
         return loading || complete ? Promise.resolve() : load("page", offset, offset + 1);
       },
       loadAll: async () => {
         const { source } = get();
         if (!source) return false;
         // A change or a refresh drops what is read here, so it goes on until the end is reached.
-        while (get().source === source && !get().complete) {
-          await (get().loading && running ? running.done : load("all", get().offset, Infinity));
+        while (get().source === source && (refreshFailed || !get().complete)) {
+          if (get().loading && running) await running.done;
+          else await (refreshFailed ? get().refresh() : load("all", get().offset, Infinity));
           if (get().error !== null) return false;
         }
         return get().source === source;

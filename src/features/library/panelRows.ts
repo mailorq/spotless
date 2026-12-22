@@ -32,7 +32,7 @@ function addList<T extends { id: string }>(
     rows.push({ kind: "heading", list });
     for (const item of state.items) rows.push(rowOf(item));
   }
-  if (!state.complete && libraryProblem(state.error) === null) {
+  if ((!state.complete || state.error !== null) && libraryProblem(state.error) === null) {
     rows.push({ kind: "pending", list, failed: state.error !== null });
   }
   return state.complete;

@@ -67,6 +67,20 @@ describe("paged list", () => {
     expect(list.getState().items).toHaveLength(1);
   });
 
+  it.each(["loadMore", "loadAll"] as const)("repeats a refresh that failed with %s, also when the list is complete", async (retry) => {
+    const rows = tracks(3);
+    const source = pagesOf(rows);
+    const list = createPagedList<ReturnType<typeof track>>();
+    await list.getState().open(source);
+    rows.push(track("added"));
+    source.mockRejectedValueOnce("storageFailed");
+    await list.getState().refresh();
+    expect(list.getState().error).toBe("storageFailed");
+    await list.getState()[retry]();
+    expect(list.getState().error).toBeNull();
+    expect(ids(list)).toEqual(["t0", "t1", "t2", "added"]);
+  });
+
   it("picks up rows added after the list was complete", async () => {
     const rows = tracks(3);
     const list = createPagedList();
