@@ -6,6 +6,7 @@ mod ipc;
 mod location;
 mod media_keys;
 mod playlists;
+mod search;
 mod slot;
 mod tools;
 
@@ -205,6 +206,8 @@ pub fn run() {
             commands::library_artists,
             commands::library_album_tracks,
             commands::library_artist_tracks,
+            search::library_search,
+            search::library_search_tracks,
             playlists::playlist_list,
             playlists::playlist_tracks,
             playlists::playlist_create,

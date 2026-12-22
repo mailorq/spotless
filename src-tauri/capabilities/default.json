@@ -32,6 +32,8 @@
     "allow-library-artists",
     "allow-library-album-tracks",
     "allow-library-artist-tracks",
+    "allow-library-search",
+    "allow-library-search-tracks",
     "allow-playlist-list",
     "allow-playlist-tracks",
     "allow-playlist-create",
