@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Compares what the user types with the names in the library.
-use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
+use unicode_normalization::{
+    UnicodeNormalization,
+    char::{canonical_combining_class, compose},
+};
 
 /// The longest text to search for, in characters.
 pub const MAX_QUERY_CHARS: usize = 200;
@@ -16,7 +19,16 @@ impl FoldedText {
         // Checked on both sides of the decomposition: an acute accent on its own becomes a space
         // with a mark, and some letters come apart into an apostrophe and a letter.
         let visible = text.chars().filter(|c| !is_ignored(*c)).nfkd();
-        for c in visible.filter(|c| !is_combining_mark(*c) && !is_ignored(*c)) {
+        for c in visible.filter(|c| !is_accent(*c) && !is_ignored(*c)) {
+            // On its own the mark would let a query with the plain letter match the voiced one.
+            // Korean syllables stay apart, so that one that is still being typed matches too.
+            if matches!(c, '\u{3099}' | '\u{309A}')
+                && let Some(voiced) = folded.chars().last().and_then(|letter| compose(letter, c))
+            {
+                folded.pop();
+                folded.push(voiced);
+                continue;
+            }
             for c in c.to_lowercase() {
                 match without_decomposition(c) {
                     Some(replacement) => folded.push_str(replacement),
@@ -38,6 +50,15 @@ impl FoldedText {
     }
 }
 
+/// Marks above, below or across a letter, the points of Hebrew and Arabic, the nukta, and what
+/// only changes the look of a character. The vowel signs of Indic scripts, the vowels and tones
+/// of Thai and the voicing marks of Japanese make other letters and have classes of their own.
+fn is_accent(c: char) -> bool {
+    matches!(canonical_combining_class(c), 1 | 7 | 10..=36 | 200..)
+        || matches!(c, '\u{20DD}'..='\u{20E0}' | '\u{20E2}'..='\u{20E4}')
+        || matches!(c, '\u{FE00}'..='\u{FE0F}' | '\u{E0100}'..='\u{E01EF}')
+}
+
 /// Quotation marks and characters that are not visible.
 fn is_ignored(c: char) -> bool {
     matches!(
@@ -55,8 +76,11 @@ fn is_ignored(c: char) -> bool {
             | '\u{FF02}'
             | '\u{FF07}'
             | '\u{00AD}'
-            | '\u{200B}'..='\u{200D}'
-            | '\u{2060}'
+            | '\u{061C}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{2066}'..='\u{2069}'
             | '\u{FEFF}'
     )
 }
@@ -200,6 +224,20 @@ mod tests {
             ("  a \t\n b  ", "a b"),
             ("\u{200b}\u{feff}", ""),
             ("\u{2764}\u{fe0f}", "\u{2764}"),
+            ("1\u{fe0f}\u{20e3} \u{2260}", "1 ="),
+            (
+                "\u{200e}Abba\u{200f} \u{202a}Gold\u{202c} \u{2068}x\u{2069}",
+                "abba gold x",
+            ),
+            (
+                "\u{5e9}\u{5b8}\u{5dc}\u{5d5}\u{5b9}\u{5dd}",
+                "\u{5e9}\u{5dc}\u{5d5}\u{5dd}",
+            ),
+            (
+                "\u{645}\u{64f}\u{62d}\u{64e}\u{645}\u{651}\u{64e}\u{62f}",
+                "\u{645}\u{62d}\u{645}\u{62f}",
+            ),
+            ("\u{95b}\u{93f}", "\u{91c}\u{93f}"),
         ] {
             assert_eq!(fold(text), folded, "{text:?}");
         }
@@ -213,6 +251,32 @@ mod tests {
             let lower: String = c.to_lowercase().collect();
             assert_eq!(fold(&format!("a{lower}b")), folded, "{c:?}");
             assert_eq!(fold(&folded), folded, "{c:?}");
+        }
+    }
+
+    #[test]
+    fn marks_that_make_another_letter_are_kept() {
+        for (query, name) in [
+            ("\u{304b}", "\u{304c}"),
+            ("\u{30cf}", "\u{30d0}"),
+            ("\u{30cf}", "\u{30d1}"),
+            ("\u{926}\u{93f}\u{932}", "\u{926}\u{93e}\u{932}"),
+            ("\u{915}\u{940}", "\u{915}\u{942}"),
+            ("\u{e01}\u{e34}\u{e19}", "\u{e01}\u{e38}\u{e19}"),
+            (
+                "\u{e40}\u{e2a}\u{e37}\u{e2d}",
+                "\u{e40}\u{e2a}\u{e37}\u{e49}\u{e2d}",
+            ),
+        ] {
+            assert_eq!(find(name, name, ""), Some(Relevance::Start), "{name}");
+            assert_eq!(find(query, name, ""), None, "{query} in {name}");
+        }
+        for (query, name) in [
+            ("\u{30ac}", "\u{ff76}\u{ff9e}"),
+            ("\u{ac00}", "\u{ac01}"),
+            ("\u{915}", "\u{915}\u{940}"),
+        ] {
+            assert_eq!(find(query, name, ""), Some(Relevance::Start), "{name}");
         }
     }
 
