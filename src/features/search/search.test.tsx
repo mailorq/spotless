@@ -338,7 +338,9 @@ describe("searching the library", () => {
 
     it("opens a card, keeps the text, and comes back to that card with the button", async () => {
       await search("blue");
+      act(() => cardsOf("Albums")[2]!.focus());
       fireEvent.click(cardsOf("Albums")[2]!);
+      expect(document.getElementById("main")).toHaveFocus();
       await settle();
       expect(heading()).toBe("Album al2");
       expect(field()).toHaveValue("blue");

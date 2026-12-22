@@ -19,6 +19,8 @@ describe("the keys on found cards", () => {
     expect(from(0, 4, "ArrowDown")).toEqual({ section: 1, index: 0 });
     expect(from(1, 0, "ArrowDown")).toEqual({ section: 2, index: 0 });
     expect(from(2, 3, "ArrowDown")).toBe("below");
+    // Two full rows below each other keep the column.
+    expect(stepCard([3, 3], 3, { section: 0, index: 1 }, "ArrowDown")).toEqual({ section: 1, index: 1 });
   });
 
   it("moves up to the last row of the kind before, then to the field", () => {
