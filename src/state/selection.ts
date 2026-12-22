@@ -46,6 +46,11 @@ export function selectTo(id: string, start: string) {
   select(new Set(range.map((row) => row.id)), anchor);
 }
 
+/** Takes the rows selected so far as the choice while the rest of "select all" is still loading. */
+export function settleSelection() {
+  useSelectionStore.setState({ selectingAll: false });
+}
+
 export function clearSelection() {
   select(NOTHING.ids, null);
 }

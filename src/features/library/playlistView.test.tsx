@@ -7,6 +7,7 @@ import { useBrowseStore, useTrackList } from "../../state/browse";
 import { usePlaylists } from "../../state/library";
 import { useNoticeStore } from "../../state/notices";
 import { usePlayerStore } from "../../state/player";
+import { useSelectionStore } from "../../state/selection";
 import { deferred, entries, pagesOf, playlist, settle, track, tracks } from "../../test-fixtures";
 import { TrackList } from "./TrackList";
 
@@ -194,6 +195,42 @@ describe("removing from a playlist", () => {
     press("Delete");
     await settle();
     expect(vi.mocked(playlists.remove).mock.calls[0]?.[1]).toHaveLength(620);
+  });
+});
+
+describe("the menu while every row is being selected", () => {
+  it("acts on the rows that are selected so far and ends the wait for the rest", async () => {
+    await showPlaylist(entries(tracks(620)));
+    const page = deferred<PlaylistEntry[]>();
+    vi.mocked(playlists.tracks).mockReturnValueOnce(page.promise);
+    fireEvent.click(rowAt(0));
+    fireEvent.click(rowAt(1), { ctrlKey: true });
+    act(() => rowAt(1).focus());
+    press("a", { ctrlKey: true });
+    fireEvent.contextMenu(rowAt(1));
+    expect(screen.getByRole("menu")).toHaveTextContent("2 tracks selected");
+    page.resolve(stored.slice(500));
+    await settle();
+    expect(useSelectionStore.getState().ids.size).toBe(2);
+    fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: /Remove/ }));
+    await settle();
+    expect(vi.mocked(playlists.remove).mock.calls[0]?.[1]).toHaveLength(2);
+  });
+});
+
+describe("a playlist that could not be loaded again", () => {
+  it("offers to try again instead of calling it empty", async () => {
+    await showPlaylist(letters("ab"));
+    act(() => rowAt(0).focus());
+    press("a", { ctrlKey: true });
+    vi.mocked(playlists.remove).mockRejectedValueOnce("storageFailed");
+    vi.mocked(playlists.tracks).mockRejectedValueOnce("storageFailed");
+    press("Delete");
+    await settle();
+    expect(screen.queryByText("This playlist is empty")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await settle();
+    expect(onScreen()).toBe("ab");
   });
 });
 

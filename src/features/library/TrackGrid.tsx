@@ -7,7 +7,7 @@ import { player } from "../../ipc/player";
 import { type ListedTrack, useTrackList, type View } from "../../state/browse";
 import { usePlayerStore } from "../../state/player";
 import { playView } from "../../state/playing";
-import { selectOnly, useSelectionStore } from "../../state/selection";
+import { selectOnly, settleSelection, useSelectionStore } from "../../state/selection";
 import { Cover } from "../../ui/Cover";
 import { Icon } from "../../ui/Icon";
 import { remToPx, useVirtualRows } from "../../ui/useVirtualRows";
@@ -27,6 +27,12 @@ const DISC_REM = 2.5;
 const PREFETCH_ROWS = 60;
 
 function ignore() {}
+
+/** The menu and a drag act on the selection when they start on one of its rows, else on that row. */
+function selectForAction(id: string) {
+  if (useSelectionStore.getState().ids.has(id)) settleSelection();
+  else selectOnly(id);
+}
 
 interface MenuState {
   x: number;
@@ -101,7 +107,7 @@ export function TrackGrid({ view, total }: TrackGridProps) {
     onStart: (index) => {
       const entry = entryAt(index);
       grabbed.current = entry ?? null;
-      if (entry && !useSelectionStore.getState().ids.has(entry.id)) selectOnly(entry.id);
+      if (entry) selectForAction(entry.id);
     },
     onDrop: (place) => {
       if (grabbed.current) editing.drop(place, grabbed.current);
@@ -127,7 +133,7 @@ export function TrackGrid({ view, total }: TrackGridProps) {
   const openMenu = useCallback(
     (id: string, rowIndex: number, x: number, y: number) => {
       setActive(rowIndex);
-      if (!useSelectionStore.getState().ids.has(id)) selectOnly(id);
+      selectForAction(id);
       setMenu({ x, y });
     },
     [setActive],
