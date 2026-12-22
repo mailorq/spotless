@@ -62,6 +62,13 @@ const later = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 /** Long enough for answers and the scroll work of the list, but not for an announcement. */
 const settle = () => later(50);
 
+/** The cards are read again after the change has been answered, so both are waited for at once. */
+const change = (run: () => Promise<unknown>) =>
+  act(async () => {
+    await run();
+    await vi.advanceTimersByTimeAsync(50);
+  });
+
 async function search(text: string) {
   fireEvent.change(field(), { target: { value: text } });
   await later(PAUSE_MS);
@@ -403,7 +410,7 @@ describe("searching the library", () => {
     await later(1000);
     expect(said()).toBe("Found: 40 tracks, 6 albums, 1 artist, 2 playlists");
     const announce = vi.spyOn(useNoticeStore.getState(), "announce");
-    await act(() => refreshLibrary());
+    await change(() => refreshLibrary());
     await later(1000);
     expect(announce).not.toHaveBeenCalled();
   });
@@ -414,8 +421,7 @@ describe("searching the library", () => {
       const card = cardsOf("Artists")[0]!;
       act(() => card.focus());
       answer([track("t0"), track("added"), ...tracks(39, 1)], { albums: 6, artists: 2, playlists: 2 });
-      await act(() => refreshLibrary());
-      await settle();
+      await change(() => refreshLibrary());
       expect(screen.getByText("41 tracks")).toBeInTheDocument();
       expect(rows()[1]).toHaveTextContent("Track added");
       expect(cardsOf("Artists")).toHaveLength(2);
@@ -428,8 +434,7 @@ describe("searching the library", () => {
       await search("blue");
       act(() => cardsOf("Playlists")[1]!.focus());
       answer(tracks(40), { albums: 6, artists: 1, playlists: 1 });
-      await act(() => deletePlaylist("pl1"));
-      await settle();
+      await change(() => deletePlaylist("pl1"));
       expect(names(cardsOf("Playlists"))).toEqual(["Playlist pl0, Playlist"]);
       expect(document.getElementById("main")).toHaveFocus();
       expect(heading()).toBe("Results for “blue”");
@@ -438,8 +443,7 @@ describe("searching the library", () => {
     it("keeps the results and offers to try again when they cannot be read", async () => {
       await search("blue");
       vi.mocked(library.search).mockRejectedValueOnce("storageFailed");
-      await act(() => refreshLibrary());
-      await settle();
+      await change(() => refreshLibrary());
       expect(cardsOf("Albums")).toHaveLength(4);
       expect(screen.getByRole("main")).toHaveTextContent("the new results could not be loaded");
       fireEvent.click(screen.getByRole("button", { name: "Try again" }));
