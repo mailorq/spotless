@@ -1,13 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { library, listenToLibrary } from "../ipc/library";
 import { playlists } from "../ipc/playlists";
-import { album, artist, entries, pagesOf, playlist, track, tracks } from "../test-fixtures";
-import { albumOf, connectLibrary, refreshLibrary, useBrowseStore, useTrackList, viewKey } from "./browse";
+import { album, artist, entries, listed, pagesOf, playlist, track, tracks } from "../test-fixtures";
+import { albumOf, connectLibrary, refreshLibrary, useBrowseStore, useTrackList, viewKey, viewSource } from "./browse";
 import { useAlbums, useArtists, useLibraryStore, usePlaylists } from "./library";
 
 vi.mock("../ipc/library", () => ({
   MAX_PAGE: 500,
-  library: { tracks: vi.fn(), albums: vi.fn(), artists: vi.fn(), albumTracks: vi.fn(), artistTracks: vi.fn() },
+  library: {
+    tracks: vi.fn(),
+    albums: vi.fn(),
+    artists: vi.fn(),
+    albumTracks: vi.fn(),
+    artistTracks: vi.fn(),
+    searchTracks: vi.fn(),
+  },
   listenToLibrary: vi.fn(),
 }));
 vi.mock("../ipc/playlists", () => ({ playlists: { list: vi.fn(), tracks: vi.fn() } }));
@@ -65,6 +72,24 @@ describe("browsing", () => {
     expect(library.artistTracks).toHaveBeenCalledWith("ar1", 500, 0);
     expect(useLibraryStore.getState().byId.has("x")).toBe(true);
     expect(useLibraryStore.getState().byId.has("y")).toBe(true);
+  });
+
+  it("lists the tracks a search found, starting with the ones that were read with it", async () => {
+    const pages = pagesOf(tracks(502));
+    vi.mocked(library.searchTracks).mockImplementation((_, limit, offset) => pages(limit, offset));
+    const view = { kind: "search", query: "blue train", trackCount: 502 } as const;
+    expect(viewSource(view)).toEqual({ kind: "search", query: "blue train" });
+    const items = listed(tracks(500));
+    useBrowseStore.getState().open(view, { items, offset: 500, complete: false }, { offset: 120, row: 3 });
+    expect(library.searchTracks).not.toHaveBeenCalled();
+    expect(useTrackList.getState().items).toBe(items);
+    expect(useBrowseStore.getState().start).toEqual({ offset: 120, row: 3 });
+    await useTrackList.getState().loadMore();
+    expect(library.searchTracks).toHaveBeenCalledExactlyOnceWith("blue train", 500, 500);
+    expect(useTrackList.getState().items).toHaveLength(502);
+    useBrowseStore.getState().open({ kind: "all" });
+    expect(useBrowseStore.getState().start).toEqual({ offset: 0, row: 0 });
+    await flush();
   });
 
   it("loads the first pages and refreshes every list when the library changes", async () => {

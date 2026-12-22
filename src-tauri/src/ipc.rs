@@ -2,6 +2,7 @@
 //! Values exchanged with the webview. The webview is untrusted: every input is validated here,
 //! and errors cross the boundary as stable codes that the interface translates.
 mod playlists;
+mod search;
 
 use std::time::Duration;
 
@@ -19,6 +20,7 @@ pub use playlists::{
     add_outcome, folder_playlist, playlist_card, playlist_entry, playlist_error, playlist_items,
     track_list, tracks_to_add,
 };
+pub use search::{SearchResults, search_query, search_results};
 
 /// Upper bound on one page of the track list.
 pub const MAX_PAGE: u32 = 500;

@@ -2,7 +2,7 @@
 
 Lightweight open-source desktop audio player for a local music library of your own files. It works without a network; the one download it offers, ffmpeg, can be replaced by an archive picked from disk.
 
-Status: early development. Implemented: the library storage layer (SQLite database, content-addressed file pool), the audio engine (FLAC, MP3, AAC, ALAC and Vorbis, queue, shuffle and repeat, seek, volume, output device handling), the import of a folder with a preview and a report, and an interface with track, album and artist lists, playlists, a queue, a player bar, settings, a first start that asks for the library folder, light and dark themes, an English interface, and the installation of ffmpeg on request. Search and the editing of tags are not implemented.
+Status: early development. Implemented: the library storage layer (SQLite database, content-addressed file pool), the audio engine (FLAC, MP3, AAC, ALAC and Vorbis, queue, shuffle and repeat, seek, volume, output device handling), the import of a folder with a preview and a report, and an interface with track, album and artist lists, playlists, a search, a queue, a player bar, settings, a first start that asks for the library folder, light and dark themes, an English interface, and the installation of ffmpeg on request. The editing of tags is not implemented.
 
 Importing needs `ffmpeg` and `ffprobe`, which are not in the installer. On Windows the application offers to download a pinned build of them, or takes the same archive from disk (decision 0019). There is no pinned build for Linux and macOS yet, so release builds cannot import there. A development build takes them from the folder in `SPOTLESS_TOOLS_DIR`.
 
@@ -11,6 +11,7 @@ Importing needs `ffmpeg` and `ffprobe`, which are not in the installer. On Windo
 - Put your music in a folder and import it. The files are copied into the library; yours are only read. Every file is checked and rewritten into a clean container before it enters.
 - Titles, artists and albums come from the tags of the files. A missing title is replaced by the file name, a missing artist is shown as unknown. Nothing is looked up online. Importing a folder again picks up tags you changed.
 - Playlists keep the order you give them, by dragging or with Alt and the arrow keys. The import of a folder can make a playlist of it in the order of its files.
+- The search finds tracks, albums, artists and playlists while you type. Case, accents and quotation marks do not matter, and the words can be in any order. Ctrl+F leads to it.
 - The library is a SQLite database plus a file pool. A track in many playlists is stored once. Keep the library on a local disk: network shares and cloud-synchronized folders are not supported.
 - No telemetry, no accounts, no server component. This describes the application's own code; the operating system's web component (WebView2 on Windows, WebKit elsewhere) is outside the project's control.
 - The application brings no music itself and downloads none. Other places to bring audio from can be added as [track sources](docs/extending.md).
@@ -33,7 +34,7 @@ Tauri v2, Rust workspace, React and TypeScript frontend. `ffmpeg` and `ffprobe` 
 | `crates/net` | Checked https client: the download of ffmpeg, and track sources |
 | `crates/jobs` | Background job runner, unused by the application |
 | `src-tauri` | Tauri adapter: commands, events, window, navigation guard, media keys (Windows) |
-| `src` | React frontend: lists, playlists, queue, player bar, settings, import and ffmpeg dialogs, themes, translations |
+| `src` | React frontend: lists, playlists, search, queue, player bar, settings, import and ffmpeg dialogs, themes, translations |
 | `docs/decisions` | Decision records with sources |
 
 ## Development

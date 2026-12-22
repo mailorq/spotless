@@ -30,12 +30,25 @@ export function Loading() {
   );
 }
 
-export function LoadFailed({ onRetry }: { onRetry: () => void }) {
+interface LoadFailedProps {
+  message?: MessageKey;
+  onRetry: () => void;
+}
+
+export function LoadFailed({ message = "library.failed", onRetry }: LoadFailedProps) {
   const { t } = useT();
   return (
     <div className="state" role="alert">
-      <p className="error-text">{t("library.failed")}</p>
-      <button type="button" className="button" onClick={onRetry}>
+      <p className="error-text">{t(message)}</p>
+      <button
+        type="button"
+        className="button"
+        onClick={() => {
+          onRetry();
+          // The button is gone until the answer comes.
+          document.getElementById("main")?.focus();
+        }}
+      >
         {t("common.retry")}
       </button>
     </div>

@@ -8,6 +8,7 @@ mod job;
 mod media;
 mod model;
 mod player;
+mod search;
 mod source;
 mod url_policy;
 
@@ -28,5 +29,6 @@ pub use model::{
     TrackList, normalize_playlist_name, storable_text,
 };
 pub use player::{PlaybackStatus, RepeatMode, Volume};
+pub use search::{FoldedText, MAX_QUERY_CHARS, Relevance, SearchQuery, WordSet};
 pub use source::{SourceError, SourceItem, TrackSource};
 pub use url_policy::{MAX_URL_LEN, UrlError, check_url, is_public_address};

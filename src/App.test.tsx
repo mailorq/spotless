@@ -13,6 +13,7 @@ import { useImportStore } from "./state/import";
 import { useAlbums, useArtists, usePlaylists } from "./state/library";
 import { useLocationStore } from "./state/location";
 import { usePlaylistDialogs } from "./state/playlistDialogs";
+import { clearSearch } from "./state/search";
 import { useToolsStore } from "./state/tools";
 import { album, pagesOf, playlist, settle, tracks } from "./test-fixtures";
 
@@ -23,7 +24,16 @@ vi.mock("./ipc/player", () => ({
 }));
 vi.mock("./ipc/library", () => ({
   MAX_PAGE: 500,
-  library: { tracks: vi.fn(), albums: vi.fn(), artists: vi.fn(), albumTracks: vi.fn(), artistTracks: vi.fn() },
+  MAX_QUERY: 200,
+  library: {
+    tracks: vi.fn(),
+    albums: vi.fn(),
+    artists: vi.fn(),
+    albumTracks: vi.fn(),
+    artistTracks: vi.fn(),
+    search: vi.fn(),
+    searchTracks: vi.fn(),
+  },
   listenToLibrary: vi.fn(),
 }));
 vi.mock("./ipc/playlists", () => ({
@@ -106,6 +116,10 @@ describe("App", () => {
     vi.mocked(listenToImport).mockResolvedValue(() => {});
     vi.mocked(listenToTools).mockResolvedValue(() => {});
     vi.mocked(installer.status).mockResolvedValue({ state: "ready", offer: missing.offer });
+    const none = { items: [], total: 0 };
+    vi.mocked(library.search).mockResolvedValue({ trackCount: 2, albums: none, artists: none, playlists: none });
+    vi.mocked(library.searchTracks).mockImplementation((_, limit, offset) => pagesOf(tracks(2))(limit, offset));
+    clearSearch();
     localStorage.clear();
     useImportStore.setState({ visible: false, phase: { step: "intro" }, error: null });
     useToolsStore.setState({ state: "unknown", offer: null, visible: false, phase: { step: "offer" }, error: null });
@@ -300,6 +314,37 @@ describe("App", () => {
     fireEvent.keyDown(queue, { key: "Escape" });
     expect(screen.queryByRole("complementary", { name: "Queue" })).not.toBeInTheDocument();
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Show the queue" }));
+    await settle();
+  });
+
+  it("searches from the header and moves there with Ctrl+F", async () => {
+    vi.mocked(library.tracks).mockImplementation(pagesOf(tracks(3)));
+    render(<App />);
+    const field = within(screen.getByRole("banner")).getByRole<HTMLInputElement>("searchbox");
+    await screen.findByRole("heading", { name: "All tracks" });
+    fireEvent.change(field, { target: { value: "blue" } });
+    expect(await screen.findByRole("heading", { name: "Results for “blue”" })).toBeInTheDocument();
+    fireEvent.keyDown(document.body, { key: "f", ctrlKey: true });
+    expect(field).toHaveFocus();
+    expect([field.selectionStart, field.selectionEnd]).toEqual([0, 4]);
+
+    act(() => screen.getByRole("button", { name: "Settings" }).focus());
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    fireEvent.keyDown(document.activeElement!, { key: "f", ctrlKey: true });
+    expect(field).not.toHaveFocus();
+    await settle();
+  });
+
+  it.each(["medium", "narrow"] as const)("takes the queue off the list in a %s window when the field is used", async (layout) => {
+    setWidth(layout);
+    vi.mocked(library.tracks).mockImplementation(pagesOf(tracks(3)));
+    render(<App />);
+    await flush();
+    fireEvent.click(screen.getByRole("button", { name: "Show the queue" }));
+    expect(screen.getByRole("complementary", { name: "Queue" })).toBeInTheDocument();
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "blue" } });
+    expect(screen.queryByRole("complementary", { name: "Queue" })).not.toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Results for “blue”" })).toBeInTheDocument();
     await settle();
   });
 

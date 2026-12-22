@@ -6,7 +6,8 @@ import { useNoticeStore } from "../../state/notices";
 import { moveInPlaylist, removeFromPlaylist } from "../../state/playlists";
 import { type Place, placeAt, stepPlace } from "../../state/reorder";
 import { selectedRows, useSelectionStore } from "../../state/selection";
-import { hasCommand, targetRows } from "./rowSelection";
+import { hasCommand } from "../../ui/keys";
+import { targetRows } from "./rowSelection";
 
 const indexOf = (id: string) => useTrackList.getState().items.findIndex((row) => row.id === id);
 

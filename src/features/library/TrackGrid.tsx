@@ -1,15 +1,24 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type KeyboardEvent,
+  type ReactNode,
+  type Ref,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useLayout } from "../../app/layout";
 import { useT } from "../../i18n";
 import type { TrackSummary } from "../../ipc/library";
 import { player } from "../../ipc/player";
-import { type ListedTrack, useTrackList, type View } from "../../state/browse";
-import { usePlayerStore } from "../../state/player";
+import { type ListedTrack, useBrowseStore, useTrackList, type View } from "../../state/browse";
+import { keepPlace } from "../../state/leftView";
 import { playView } from "../../state/playing";
 import { selectOnly, settleSelection, useSelectionStore } from "../../state/selection";
-import { Cover } from "../../ui/Cover";
-import { Icon } from "../../ui/Icon";
+import { hasCommand } from "../../ui/keys";
 import { remToPx, useVirtualRows } from "../../ui/useVirtualRows";
 import { DragChip, DropLine } from "./DragLayer";
 import { listRows, rowKey } from "./listRows";
@@ -17,12 +26,14 @@ import { selectByKey, selectByMove } from "./rowSelection";
 import { TrackDetails } from "./TrackDetails";
 import { TrackHead } from "./TrackHead";
 import { TrackMenu } from "./TrackMenu";
-import { TrackRow } from "./TrackRow";
+import { TrackRows } from "./TrackRows";
+import { useLead } from "./useLead";
 import { usePlaylistEditing } from "./usePlaylistEditing";
 import { useRowDrag } from "./useRowDrag";
 
 const ROW_REM = 3.5;
 const DISC_REM = 2.5;
+const HEAD_REM = 2.25;
 /** Rows before the end of what is loaded at which the next page is requested. */
 const PREFETCH_ROWS = 60;
 
@@ -39,14 +50,25 @@ interface MenuState {
   y: number;
 }
 
+export interface TrackGridHandle {
+  focusFirst: () => void;
+  /** Focuses the row that takes the tab stop, wherever it is, without scrolling to it. */
+  focusActive: () => void;
+}
+
 interface TrackGridProps {
   view: View;
   /** Number of tracks when it is known, loaded or not. */
   total: number | null;
+  /** Scrolls away above the rows, while the column headings stay. */
+  lead?: ReactNode;
+  /** Takes the focus when the arrow key leaves the first row upwards. */
+  onLeaveTop?: () => void;
+  ref?: Ref<TrackGridHandle>;
 }
 
 /** The rows of the open view, which has at least one track. */
-export function TrackGrid({ view, total }: TrackGridProps) {
+export function TrackGrid({ view, total, lead, onLeaveTop, ref }: TrackGridProps) {
   const { t } = useT();
   const layout = useLayout();
   const tracks = useTrackList((store) => store.items);
@@ -54,9 +76,8 @@ export function TrackGrid({ view, total }: TrackGridProps) {
   const loading = useTrackList((store) => store.loading);
   const error = useTrackList((store) => store.error);
   const loadMore = useTrackList((store) => store.loadMore);
-  const currentId = usePlayerStore((store) => store.state?.current?.trackId ?? null);
-  const playing = usePlayerStore((store) => store.state?.status === "playing");
   const [rem] = useState(() => remToPx(1));
+  const [start] = useState(() => useBrowseStore.getState().start);
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [details, setDetails] = useState<TrackSummary | null>(null);
   const showNumber = layout === "wide";
@@ -80,19 +101,35 @@ export function TrackGrid({ view, total }: TrackGridProps) {
     const row = rows[index];
     return row?.kind === "track" ? row.entry : undefined;
   };
-  const { scrollRef, virtualizer, active, setActive, focusRow, ...virtualRows } = useVirtualRows({
+  const { leadRef, height: leadHeight } = useLead(lead);
+  const headHeight = lead === undefined ? 0 : HEAD_REM * rem;
+  const margin = leadHeight + headHeight;
+  const { scrollRef, virtualizer, active, setActive, focusRow, focusActive, ...virtualRows } = useVirtualRows({
     count: rows.length,
     estimateSize,
     getItemKey,
     focusable: (index) => rows[index]?.kind === "track",
     overscan: 10,
+    start,
+    margin,
+    cover: headHeight,
     onMove: (from, to, event) => {
       const [start, end] = [entryAt(from), entryAt(to)];
       if (start && end) selectByMove(start, end, event);
     },
   });
+  // Scrolling renders when other rows come in sight and when it ends.
+  useEffect(() => {
+    keepPlace(view, { offset: virtualizer.scrollOffset ?? 0, row: active });
+  });
   const editing = usePlaylistEditing(playlist ?? "", focusRow);
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    const plain = !hasCommand(event) && !event.shiftKey && !event.altKey;
+    if (onLeaveTop && plain && event.key === "ArrowUp" && active === 0) {
+      event.preventDefault();
+      onLeaveTop();
+      return;
+    }
     const focused = entryAt(active);
     if (focused && playlist !== null && editing.onKey(focused, event)) return;
     if (focused && selectByKey(focused, event)) return;
@@ -141,85 +178,68 @@ export function TrackGrid({ view, total }: TrackGridProps) {
   const closeMenu = useCallback(
     (restoreFocus: boolean) => {
       setMenu(null);
-      if (restoreFocus) {
-        scrollRef.current?.querySelector<HTMLElement>(`[data-index="${active}"]`)?.focus({ preventScroll: true });
-      }
+      if (restoreFocus) focusActive();
     },
-    [active, scrollRef],
+    [focusActive],
   );
+  useImperativeHandle(ref, () => ({ focusFirst: () => focusRow(0), focusActive }), [focusRow, focusActive]);
 
   let className = "tracks";
   if (showNumber) className += " tracks--numbered";
   if (dragging) className += " tracks--dragging";
-  return (
-    <>
-      <div
-        className={className}
-        role="grid"
-        aria-multiselectable="true"
-        aria-labelledby="view-title"
-        aria-describedby="tracks-hint"
-        aria-rowcount={total === null ? -1 : total + discRows + 1}
-        aria-colcount={showNumber ? 3 : 2}
-        aria-busy={loading}
-      >
-        <TrackHead showNumber={showNumber} />
+  if (lead !== undefined) className += " tracks--flowing";
+  const body = (
+    <TrackRows
+      rows={rows}
+      items={virtualizer.getVirtualItems()}
+      height={virtualizer.getTotalSize()}
+      margin={margin}
+      numbers={showNumber ? (view.kind === "album" ? "tag" : "position") : null}
+      active={active}
+      onPlay={play}
+      onToggle={toggle}
+      onMenu={openMenu}
+      onFocusRow={setActive}
+    >
+      {slot !== null && <DropLine slot={slot} rowHeight={ROW_REM * rem} />}
+    </TrackRows>
+  );
+  const grid = (
+    <div
+      className={className}
+      role="grid"
+      aria-multiselectable="true"
+      aria-labelledby="view-title"
+      aria-describedby="tracks-hint"
+      aria-rowcount={total === null ? -1 : total + discRows + 1}
+      aria-colcount={showNumber ? 3 : 2}
+      aria-busy={loading}
+      onKeyDown={onKeyDown}
+    >
+      <TrackHead showNumber={showNumber} />
+      {lead === undefined ? (
         <div
           ref={scrollRef}
           className="tracks__scroller"
-          onKeyDown={onKeyDown}
           onPointerDown={playlist === null ? undefined : onPointerDown}
         >
-          <div role="rowgroup" className="virtual" style={{ height: virtualizer.getTotalSize() }}>
-            {virtualizer.getVirtualItems().map((item) => {
-              const row = rows[item.index];
-              if (!row) return null;
-              if (row.kind === "track") {
-                const { entry, position } = row;
-                const { track } = entry;
-                const number =
-                  view.kind === "album" ? (track.trackNumber === null ? "" : String(track.trackNumber)) : String(position + 1);
-                return (
-                  <TrackRow
-                    key={item.key}
-                    entry={entry}
-                    rowIndex={item.index}
-                    position={position}
-                    number={showNumber ? number : null}
-                    current={track.id === currentId}
-                    playing={playing}
-                    tabStop={item.index === active}
-                    start={item.start}
-                    size={item.size}
-                    onPlay={play}
-                    onToggle={toggle}
-                    onMenu={openMenu}
-                    onFocusRow={setActive}
-                  />
-                );
-              }
-              const style = { transform: `translateY(${item.start}px)`, height: item.size };
-              if (row.kind === "disc") {
-                return (
-                  <div key={item.key} role="row" aria-rowindex={item.index + 2} className="tracks__disc" style={style}>
-                    <span role="rowheader" aria-colspan={showNumber ? 3 : 2}>
-                      <Icon name="disc" />
-                      {t("library.disc", { number: row.disc })}
-                    </span>
-                  </div>
-                );
-              }
-              return (
-                <div key={item.key} className="tracks__pending" style={style} aria-hidden="true">
-                  <Cover seed="pending" size="row" />
-                  <span className="tracks__skeleton" />
-                </div>
-              );
-            })}
-            {slot !== null && <DropLine slot={slot} rowHeight={ROW_REM * rem} />}
-          </div>
+          {body}
         </div>
-      </div>
+      ) : (
+        body
+      )}
+    </div>
+  );
+  return (
+    <>
+      {lead === undefined ? (
+        grid
+      ) : (
+        <div ref={scrollRef} className="view__scroller">
+          <div ref={leadRef}>{lead}</div>
+          {grid}
+        </div>
+      )}
       <p id="tracks-hint" className="visually-hidden">
         {t("library.hint")} {playlist !== null && t("library.playlistHint")}
       </p>

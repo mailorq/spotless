@@ -48,7 +48,8 @@ export type ListSource =
   | { kind: "all" }
   | { kind: "album"; id: string }
   | { kind: "artist"; id: string }
-  | { kind: "playlist"; id: string };
+  | { kind: "playlist"; id: string }
+  | { kind: "search"; query: string };
 
 /** Where to start: the index the window shows and the track it shows there. */
 export interface ListStart {

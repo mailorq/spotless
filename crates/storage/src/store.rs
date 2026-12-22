@@ -194,7 +194,7 @@ impl Store {
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let value = operation(&transaction)?;
         transaction.commit()?;
-        let commits = self.commits.fetch_add(1, Ordering::Relaxed) + 1;
+        let commits = self.commits.fetch_add(1, Ordering::Release) + 1;
         if commits.is_multiple_of(WAL_CHECK_INTERVAL) && self.wal_len() > WAL_LIMIT_BYTES {
             let _closed = self.gate.close();
             // With no reader left the merge always completes; an I/O error leaves the log to
@@ -202,6 +202,11 @@ impl Store {
             let _ = truncate_wal(&connection);
         }
         Ok(value)
+    }
+
+    /// Changes with every commit; what was read after a look at it is outdated once it differs.
+    pub(crate) fn commits(&self) -> u32 {
+        self.commits.load(Ordering::Acquire)
     }
 
     fn wal_len(&self) -> u64 {
@@ -610,30 +615,61 @@ pub(crate) fn artist_tracks(
     )
 }
 
+const ALBUM_SELECT: &str = "SELECT al.id, al.title, aa.name, al.year, count(t.id) FROM albums al \
+     JOIN tracks t ON t.album_id = al.id \
+     LEFT JOIN artists aa ON aa.id = al.album_artist_id";
+
+fn album_from_row(row: &Row<'_>) -> rusqlite::Result<AlbumSummary> {
+    Ok(AlbumSummary {
+        id: parse_column(row, 0)?,
+        title: row.get(1)?,
+        artist: row.get(2)?,
+        year: row.get(3)?,
+        track_count: row.get(4)?,
+    })
+}
+
+/// `None` for an album without tracks, which no list shows.
+pub(crate) fn get_album(connection: &Connection, id: AlbumId) -> Result<Option<AlbumSummary>> {
+    Ok(connection
+        .prepare_cached(&format!("{ALBUM_SELECT} WHERE al.id = ?1 GROUP BY al.id"))?
+        .query_row([id.to_string()], album_from_row)
+        .optional()?)
+}
+
 /// Albums with at least one track, in the order their first track was added.
 pub(crate) fn list_albums(
     connection: &Connection,
     limit: u32,
     offset: u32,
 ) -> Result<Vec<AlbumSummary>> {
-    let mut statement = connection.prepare_cached(
-        "SELECT al.id, al.title, aa.name, al.year, count(t.id) FROM albums al \
-         JOIN tracks t ON t.album_id = al.id \
-         LEFT JOIN artists aa ON aa.id = al.album_artist_id \
-         GROUP BY al.id ORDER BY min(t.added_at_ms), al.id LIMIT ?1 OFFSET ?2",
-    )?;
+    let mut statement = connection.prepare_cached(&format!(
+        "{ALBUM_SELECT} GROUP BY al.id ORDER BY min(t.added_at_ms), al.id LIMIT ?1 OFFSET ?2"
+    ))?;
     let albums = statement
-        .query_map(params![limit, offset], |row| {
-            Ok(AlbumSummary {
-                id: parse_column(row, 0)?,
-                title: row.get(1)?,
-                artist: row.get(2)?,
-                year: row.get(3)?,
-                track_count: row.get(4)?,
-            })
-        })?
+        .query_map(params![limit, offset], album_from_row)?
         .collect::<rusqlite::Result<_>>()?;
     Ok(albums)
+}
+
+const ARTIST_SELECT: &str = "SELECT ar.id, ar.name, count(t.id) FROM artists ar \
+     JOIN track_artists ta ON ta.artist_id = ar.id \
+     JOIN tracks t ON t.id = ta.track_id";
+
+fn artist_from_row(row: &Row<'_>) -> rusqlite::Result<ArtistSummary> {
+    Ok(ArtistSummary {
+        id: parse_column(row, 0)?,
+        name: row.get(1)?,
+        track_count: row.get(2)?,
+    })
+}
+
+/// `None` for an artist without tracks, which no list shows.
+pub(crate) fn get_artist(connection: &Connection, id: ArtistId) -> Result<Option<ArtistSummary>> {
+    Ok(connection
+        .prepare_cached(&format!("{ARTIST_SELECT} WHERE ar.id = ?1 GROUP BY ar.id"))?
+        .query_row([id.to_string()], artist_from_row)
+        .optional()?)
 }
 
 /// Artists credited on at least one track, in the order their first track was added.
@@ -642,20 +678,11 @@ pub(crate) fn list_artists(
     limit: u32,
     offset: u32,
 ) -> Result<Vec<ArtistSummary>> {
-    let mut statement = connection.prepare_cached(
-        "SELECT ar.id, ar.name, count(t.id) FROM artists ar \
-         JOIN track_artists ta ON ta.artist_id = ar.id \
-         JOIN tracks t ON t.id = ta.track_id \
-         GROUP BY ar.id ORDER BY min(t.added_at_ms), ar.id LIMIT ?1 OFFSET ?2",
-    )?;
+    let mut statement = connection.prepare_cached(&format!(
+        "{ARTIST_SELECT} GROUP BY ar.id ORDER BY min(t.added_at_ms), ar.id LIMIT ?1 OFFSET ?2"
+    ))?;
     let artists = statement
-        .query_map(params![limit, offset], |row| {
-            Ok(ArtistSummary {
-                id: parse_column(row, 0)?,
-                name: row.get(1)?,
-                track_count: row.get(2)?,
-            })
-        })?
+        .query_map(params![limit, offset], artist_from_row)?
         .collect::<rusqlite::Result<_>>()?;
     Ok(artists)
 }

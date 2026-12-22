@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { defaultRangeExtractor, type Range, useVirtualizer } from "@tanstack/react-virtual";
 import { type KeyboardEvent, useCallback, useLayoutEffect, useRef, useState } from "react";
+import { hasCommand } from "./keys";
 
 export interface VirtualRowsOptions {
   count: number;
@@ -9,6 +10,12 @@ export interface VirtualRowsOptions {
   /** Rows that take the keyboard focus; headings and placeholders are skipped. */
   focusable?: (index: number) => boolean;
   overscan?: number;
+  /** Where the list was left: how far it was scrolled, in pixels, and the row with the tab stop. */
+  start?: { offset: number; row: number };
+  /** Height of what is above the rows in the same scroller, in pixels; the offsets of the rows include it. */
+  margin?: number;
+  /** Height of what stays over the top of the scroller, in pixels, so that a row never hides under it. */
+  cover?: number;
   /**
    * Follows the keys that move the focus, for a list whose rows are selected. Ctrl (Cmd on
    * macOS) with these keys is left alone unless the list has this.
@@ -24,6 +31,7 @@ interface Wanted {
 }
 
 const always = () => true;
+const TOP = { offset: 0, row: 0 };
 
 /**
  * Row heights are set in rem so they follow the text size; the virtualizer needs pixels.
@@ -64,11 +72,14 @@ export function useVirtualRows({
   getItemKey,
   focusable = always,
   overscan = 6,
+  start = TOP,
+  margin = 0,
+  cover = 0,
   onMove,
 }: VirtualRowsOptions) {
   "use no memo";
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  const [wanted, setWanted] = useState<Wanted>({ index: 0, key: null });
+  const [wanted, setWanted] = useState<Wanted>({ index: start.row, key: null });
   // Set by a key press and cleared once the row has the focus; a re-render alone never moves it.
   const focusPending = useRef(false);
   const active = nearest(Math.min(locate(wanted, count, getItemKey), count - 1), count, focusable);
@@ -96,16 +107,20 @@ export function useVirtualRows({
     getItemKey,
     overscan,
     rangeExtractor,
+    initialOffset: start.offset,
+    scrollMargin: margin,
+    scrollPaddingStart: cover,
     useFlushSync: false,
   });
 
+  const focusRendered = useCallback((): boolean => {
+    const row = scrollRef.current?.querySelector<HTMLElement>(`.virtual > [data-index="${active}"]`);
+    row?.focus({ preventScroll: true });
+    return row != null;
+  }, [active]);
+
   useLayoutEffect(() => {
-    if (!focusPending.current) return;
-    const row = scrollRef.current?.querySelector<HTMLElement>(`[data-index="${active}"]`);
-    if (row) {
-      focusPending.current = false;
-      row.focus({ preventScroll: true });
-    }
+    if (focusPending.current && focusRendered()) focusPending.current = false;
   });
 
   const focusRow = useCallback(
@@ -117,6 +132,16 @@ export function useVirtualRows({
     },
     [virtualizer],
   );
+
+  /**
+   * Focuses the row that takes the tab stop, wherever it is, without scrolling to it. At once when
+   * it is rendered: a dialog that opens next returns the focus to what has it by then.
+   */
+  const focusActive = useCallback(() => {
+    if (focusRendered()) return;
+    focusPending.current = true;
+    setWanted((current) => ({ ...current }));
+  }, [focusRendered]);
 
   /** Follows clicks and Tab, which move the focus without the keys below. */
   const setActive = useCallback((index: number) => {
@@ -138,8 +163,9 @@ export function useVirtualRows({
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    if (active < 0 || event.altKey || ((event.ctrlKey || event.metaKey) && !onMove)) return;
-    const visible = Math.max(1, Math.floor((scrollRef.current?.clientHeight ?? 0) / estimateSize(active)) - 1);
+    if (active < 0 || event.altKey || (hasCommand(event) && !onMove)) return;
+    const height = (scrollRef.current?.clientHeight ?? 0) - cover;
+    const visible = Math.max(1, Math.floor(height / estimateSize(active)) - 1);
     let next: number;
     switch (event.key) {
       case "ArrowDown":
@@ -174,6 +200,7 @@ export function useVirtualRows({
     /** The row that takes the tab stop, or -1 for an empty list. */
     active,
     focusRow,
+    focusActive,
     setActive,
     resetActive,
     onKeyDown,

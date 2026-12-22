@@ -3,7 +3,7 @@ use std::collections::HashSet;
 
 use crate::{
     AlbumId, ArtistId, AudioProperties, ContentHash, DomainError, PlaylistId, PlaylistItemId,
-    TrackId,
+    SearchQuery, TrackId,
 };
 
 const MAX_TITLE_CHARS: usize = 1000;
@@ -217,12 +217,13 @@ pub struct AddedTracks {
 }
 
 /// A list of tracks the library can give, each in an order of its own.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TrackList {
     All,
     Album(AlbumId),
     Artist(ArtistId),
     Playlist(PlaylistId),
+    Search(SearchQuery),
 }
 
 pub fn normalize_playlist_name(name: &str) -> Result<String, DomainError> {

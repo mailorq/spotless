@@ -6,6 +6,7 @@ mod library;
 mod lock;
 mod playlists;
 mod pool;
+mod search;
 mod store;
 
 pub use error::StorageError;
@@ -14,3 +15,4 @@ pub use library::{
     DeleteOutcome, FolderState, GcOutcome, GcReport, ImportOutcome, Library, OpenReport,
 };
 pub use playlists::MAX_PLAYLIST_ITEMS;
+pub use search::{Matches, SearchResults};

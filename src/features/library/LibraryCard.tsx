@@ -6,16 +6,19 @@ import { usePlaylistDialogs } from "../../state/playlistDialogs";
 import { Cover, initialOf } from "../../ui/Cover";
 import type { PanelRow } from "./panelRows";
 
-interface PanelOptionProps {
+interface LibraryCardProps {
   row: PanelRow;
   index: number;
   selected: boolean;
-  collapsed: boolean;
+  /** The cover only; the name stays available to assistive technology and as a tooltip. */
+  collapsed?: boolean;
+  /** Where the card is, which is where the focus goes after its playlist is deleted. */
+  from: "panel" | "view";
   /** Place among the options, and their number or -1 while it is not known. */
   position: number | undefined;
   setSize: number;
   tabStop: boolean;
-  style: CSSProperties;
+  style?: CSSProperties;
   onFocus: (index: number) => void;
   onActivate: (row: PanelRow) => void;
   onMenu: (playlist: PlaylistCard, index: number, x: number, y: number) => void;
@@ -40,12 +43,13 @@ function useDescription(row: PanelRow): { title: string; caption: string } {
   }
 }
 
-/** A card of the library panel, or the offer to load a list again. */
-export function PanelOption({
+/** A playlist, an album or an artist to open, or the offer to load a list of them again. */
+export function LibraryCard({
   row,
   index,
   selected,
-  collapsed,
+  collapsed = false,
+  from,
   position,
   setSize,
   tabStop,
@@ -53,7 +57,7 @@ export function PanelOption({
   onFocus,
   onActivate,
   onMenu,
-}: PanelOptionProps) {
+}: LibraryCardProps) {
   const { t, locale } = useT();
   const { title, caption } = useDescription(row);
   const openDialog = usePlaylistDialogs((store) => store.open);
@@ -63,7 +67,7 @@ export function PanelOption({
     if (event.key === "F2") {
       openDialog({ kind: "rename", playlist: target });
     } else if (event.key === "Delete") {
-      openDialog({ kind: "delete", playlist: target, from: "panel" });
+      openDialog({ kind: "delete", playlist: target, from });
     } else if (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) {
       const rect = event.currentTarget.getBoundingClientRect();
       onMenu(target, index, rect.left + rect.width / 2, rect.top + rect.height / 2);

@@ -6,7 +6,7 @@ use spotless_core::{
 };
 use spotless_storage::{MAX_PLAYLIST_ITEMS, StorageError};
 
-use super::{CommandError, TrackSummary, track_summary};
+use super::{CommandError, TrackSummary, search_query, track_summary};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -107,6 +107,7 @@ pub enum ListSource {
     Album { id: String },
     Artist { id: String },
     Playlist { id: String },
+    Search { query: String },
 }
 
 pub fn track_list(source: &ListSource) -> Result<TrackList, CommandError> {
@@ -118,6 +119,7 @@ pub fn track_list(source: &ListSource) -> Result<TrackList, CommandError> {
         ListSource::Album { id } => TrackList::Album(parse(id)?),
         ListSource::Artist { id } => TrackList::Artist(parse(id)?),
         ListSource::Playlist { id } => TrackList::Playlist(parse(id)?),
+        ListSource::Search { query } => TrackList::Search(search_query(query)?),
     })
 }
 

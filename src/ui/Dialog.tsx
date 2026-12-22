@@ -12,8 +12,8 @@ interface DialogProps {
 
 /**
  * A modal `<dialog>`: the browser keeps the focus inside it, makes the page behind it inert
- * and returns the focus to where it was when the dialog closes. The first control marked
- * `data-autofocus` takes the focus when it opens.
+ * and returns the focus to where it was when the dialog closes, or to the page when that is gone.
+ * The first control marked `data-autofocus` takes the focus when it opens.
  */
 export function Dialog({ open, onClose, labelledBy, className, children }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -26,6 +26,8 @@ export function Dialog({ open, onClose, labelledBy, className, children }: Dialo
       dialog.querySelector<HTMLElement>("[data-autofocus]")?.focus();
     } else if (!open && dialog.open) {
       dialog.close();
+      // What had the focus before can be gone by now, with a list that was replaced behind the dialog.
+      if (document.activeElement === document.body) document.getElementById("main")?.focus();
     }
   }, [open]);
 

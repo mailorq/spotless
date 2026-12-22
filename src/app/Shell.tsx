@@ -3,10 +3,10 @@ import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { ImportButton } from "../features/import/ImportButton";
 import { ImportDialog } from "../features/import/ImportDialog";
 import { LibraryPanel } from "../features/library/LibraryPanel";
-import { TrackList } from "../features/library/TrackList";
 import { PlayerBar } from "../features/player/PlayerBar";
 import { PlaylistDialogs } from "../features/playlists/PlaylistDialogs";
 import { QueuePanel } from "../features/queue/QueuePanel";
+import { SearchField } from "../features/search/SearchField";
 import { SettingsButton } from "../features/settings/SettingsButton";
 import { ToolsDialog } from "../features/tools/ToolsDialog";
 import { useT } from "../i18n";
@@ -18,6 +18,7 @@ import { connectTools } from "../state/tools";
 import { Icon } from "../ui/Icon";
 import { type Layout, useLayout } from "./layout";
 import { Notices } from "./Notices";
+import { OpenView } from "./OpenView";
 import { useShortcuts } from "./shortcuts";
 
 const CONNECTIONS = [connectPlayer, connectLibrary, connectImport, connectTools];
@@ -85,6 +86,11 @@ export function Shell() {
     setQueueChoice({ open: false, layout });
     focusFirst("#queue-toggle");
   };
+  /** Closes what covers the list. */
+  const uncover = () => {
+    setDrawerChoice(false);
+    if (layout !== "wide" && queueOpen) setQueueChoice({ open: false, layout });
+  };
   const toggleDrawer = () => {
     if (!drawerOpen) focusAfterOpen.current = '#library-panel [role="option"][tabindex="0"]';
     setDrawerChoice(!drawerOpen);
@@ -125,7 +131,8 @@ export function Shell() {
             <Icon name="library" />
           </button>
         )}
-        <h1 className="shell__title">{t("app.title")}</h1>
+        <h1 className={layout === "narrow" ? "visually-hidden" : "shell__title"}>{t("app.title")}</h1>
+        <SearchField onSearch={uncover} />
         <div className="shell__actions">
           <ImportButton compact={layout === "narrow"} />
           <SettingsButton />
@@ -145,7 +152,7 @@ export function Shell() {
       </nav>
       {drawerOpen && <div className="scrim" aria-hidden="true" onClick={() => setDrawerChoice(false)} />}
       <main id="main" className="shell__main" tabIndex={-1}>
-        <TrackList />
+        <OpenView />
       </main>
       {queueOpen && <QueuePanel onDismiss={layout === "wide" ? undefined : closeQueue} />}
       <PlayerBar queueOpen={queueOpen} onToggleQueue={toggleQueue} compact={layout === "narrow"} />

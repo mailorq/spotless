@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { useT } from "../../i18n";
 import type { View } from "../../state/browse";
+import { showResults, useSearchStore } from "../../state/search";
 import { Cover, initialOf } from "../../ui/Cover";
 import { Icon } from "../../ui/Icon";
 import { PlaylistMenu } from "../playlists/PlaylistMenu";
@@ -16,6 +17,7 @@ interface ViewHeaderProps {
 export function ViewHeader({ view, count, onPlay }: ViewHeaderProps) {
   const { t, tn, locale } = useT();
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const searched = useSearchStore((store) => store.results !== null);
   const meta: string[] = [];
   let kind: string | null = null;
   let title: string;
@@ -39,11 +41,22 @@ export function ViewHeader({ view, count, onPlay }: ViewHeaderProps) {
       kind = t("view.artist");
       title = view.artist.name;
       break;
+    case "search":
+      title = t("search.title", { query: view.query });
+      break;
   }
   if (count !== null) meta.push(tn("tracks.count", count));
 
   return (
     <div className="view__header">
+      {searched && view.kind !== "search" && (
+        <div className="view__back">
+          <button type="button" className="button button--quiet" onClick={() => showResults("left")}>
+            <Icon name="back" />
+            {t("search.back")}
+          </button>
+        </div>
+      )}
       {view.kind === "all" && <Cover seed="all" size="view" glyph="note" accent />}
       {view.kind === "playlist" && <Cover seed={view.playlist.id} size="view" glyph="playlist" />}
       {view.kind === "album" && <Cover seed={view.album.id} size="view" />}

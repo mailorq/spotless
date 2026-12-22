@@ -297,6 +297,13 @@ select {
   background: var(--color-accent-hover);
 }
 
+/* An action beside a text or above a title: no border, the colour says that it acts. */
+.button--quiet {
+  padding-inline: var(--space-2);
+  border-color: transparent;
+  color: var(--color-accent);
+}
+
 .button--danger {
   border-color: var(--color-danger);
   color: var(--color-danger);
@@ -414,17 +421,21 @@ input[type="checkbox"] {
 
 .shell__header {
   grid-area: header;
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(max-content, 1fr) minmax(0, 28rem) minmax(max-content, 1fr);
   align-items: center;
-  gap: var(--space-2) var(--space-3);
+  gap: var(--space-3);
   padding: var(--space-2) var(--space-4);
   border-bottom: 1px solid var(--color-border);
   background: var(--color-bg);
 }
 
+.shell[data-layout="narrow"] .shell__header {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+
 .shell__title {
-  margin: 0 auto 0 0;
+  margin: 0;
   font-family: var(--font-display);
   font-size: var(--text-lg);
   font-weight: var(--weight-heavy);
@@ -432,9 +443,51 @@ input[type="checkbox"] {
 
 .shell__actions {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: var(--space-3);
+}
+
+/* The search field of the header. */
+
+.search {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.search > .icon {
+  position: absolute;
+  left: var(--space-3);
+  color: var(--color-text-muted);
+  pointer-events: none;
+}
+
+.search__input {
+  width: 100%;
+  min-height: var(--control);
+  /* Room for the icon before the text and for the button that clears it after. */
+  padding: 0 calc(var(--control) + var(--space-1)) 0 calc(var(--space-3) + 1.25rem + var(--space-2));
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-full);
+  background: var(--color-surface);
+  font-size: var(--text-md);
+  text-overflow: ellipsis;
+  appearance: none;
+}
+
+.search__input::placeholder {
+  color: var(--color-text-muted);
+  opacity: 1;
+}
+
+.search__input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.search__clear {
+  position: absolute;
+  right: 0;
 }
 
 .import-button {
@@ -511,6 +564,7 @@ input[type="checkbox"] {
 
 .panel__list,
 .tracks__scroller,
+.view__scroller,
 .queue,
 .files,
 .dialog {
@@ -845,6 +899,12 @@ input[type="checkbox"] {
   margin-left: calc(var(--space-2) - var(--space-6));
 }
 
+/* A line of its own above the cover; the icon of the button lines up with the edge of the cover. */
+.view__back {
+  flex: 0 0 100%;
+  margin: calc(-1 * var(--space-2)) 0 calc(-1 * var(--space-2)) calc(-1 * var(--space-2));
+}
+
 .shell[data-layout="medium"] {
   --cover-view: 6rem;
 }
@@ -859,6 +919,11 @@ input[type="checkbox"] {
 
 .shell:not([data-layout="wide"]) .view__title {
   font-size: var(--text-xl);
+}
+
+/* Follows the smaller padding of the header above it. */
+.shell:not([data-layout="wide"]) .found__label {
+  padding-left: 0;
 }
 
 .tracks {
@@ -883,6 +948,32 @@ input[type="checkbox"] {
   min-height: 0;
   overflow-y: auto;
   padding-block: var(--space-1) var(--space-4);
+}
+
+/* Rows that scroll together with what is above them; the column headings stay at the top. */
+
+.view__scroller {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  /* The list keeps its rows in place itself when what is above them changes its height. */
+  overflow-anchor: none;
+  padding-bottom: var(--space-4);
+  scrollbar-gutter: stable;
+}
+
+.tracks--flowing {
+  display: block;
+  padding-inline: var(--space-4);
+}
+
+.tracks--flowing .tracks__head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding-inline: 0;
+  background: var(--color-surface);
+  scrollbar-gutter: auto;
 }
 
 .tracks__row {
@@ -1137,6 +1228,86 @@ input[type="checkbox"] {
   height: 0.75rem;
   border-radius: var(--radius-full);
   background: var(--color-surface-raised);
+}
+
+/* The cards of a search: each kind has its name beside them, or above them where the list is slim. */
+
+.found {
+  container-type: inline-size;
+  padding: 0 var(--space-4) var(--space-4);
+}
+
+.found__section {
+  display: grid;
+  grid-template-columns: 7.5rem minmax(0, 1fr);
+  gap: 0 var(--space-3);
+}
+
+.found__section + .found__section {
+  margin-top: var(--space-2);
+}
+
+.found__label {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  height: 4rem;
+  padding-left: var(--space-2);
+}
+
+.found__title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--text-md);
+  font-weight: var(--weight-strong);
+  line-height: var(--leading-tight);
+}
+
+.found__label .button--quiet {
+  min-height: 1.75rem;
+  margin-left: calc(-1 * var(--space-2));
+  white-space: nowrap;
+}
+
+.found__cards {
+  display: grid;
+  gap: var(--space-1) var(--space-2);
+}
+
+.found__note {
+  grid-column: 2;
+  margin: var(--space-2) var(--space-2) var(--space-1);
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+/* The longest text would push the advice below it out of a small window. */
+.found__nothing {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+}
+
+@container (max-width: 38rem) {
+  .found__section {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .found__label {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    height: 2rem;
+    padding-inline: var(--space-2);
+  }
+
+  .found__note {
+    grid-column: 1;
+  }
 }
 
 /* Loading, empty and error states. */
