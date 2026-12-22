@@ -5,11 +5,8 @@ import { useT } from "../../i18n";
 import type { TrackSummary } from "../../ipc/library";
 import { player } from "../../ipc/player";
 import { type ListedTrack, useTrackList, type View } from "../../state/browse";
-import { usePlayerStore } from "../../state/player";
 import { playView } from "../../state/playing";
 import { selectOnly, settleSelection, useSelectionStore } from "../../state/selection";
-import { Cover } from "../../ui/Cover";
-import { Icon } from "../../ui/Icon";
 import { remToPx, useVirtualRows } from "../../ui/useVirtualRows";
 import { DragChip, DropLine } from "./DragLayer";
 import { listRows, rowKey } from "./listRows";
@@ -17,7 +14,7 @@ import { selectByKey, selectByMove } from "./rowSelection";
 import { TrackDetails } from "./TrackDetails";
 import { TrackHead } from "./TrackHead";
 import { TrackMenu } from "./TrackMenu";
-import { TrackRow } from "./TrackRow";
+import { TrackRows } from "./TrackRows";
 import { usePlaylistEditing } from "./usePlaylistEditing";
 import { useRowDrag } from "./useRowDrag";
 
@@ -54,8 +51,6 @@ export function TrackGrid({ view, total }: TrackGridProps) {
   const loading = useTrackList((store) => store.loading);
   const error = useTrackList((store) => store.error);
   const loadMore = useTrackList((store) => store.loadMore);
-  const currentId = usePlayerStore((store) => store.state?.current?.trackId ?? null);
-  const playing = usePlayerStore((store) => store.state?.status === "playing");
   const [rem] = useState(() => remToPx(1));
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [details, setDetails] = useState<TrackSummary | null>(null);
@@ -170,54 +165,19 @@ export function TrackGrid({ view, total }: TrackGridProps) {
           onKeyDown={onKeyDown}
           onPointerDown={playlist === null ? undefined : onPointerDown}
         >
-          <div role="rowgroup" className="virtual" style={{ height: virtualizer.getTotalSize() }}>
-            {virtualizer.getVirtualItems().map((item) => {
-              const row = rows[item.index];
-              if (!row) return null;
-              if (row.kind === "track") {
-                const { entry, position } = row;
-                const { track } = entry;
-                const number =
-                  view.kind === "album" ? (track.trackNumber === null ? "" : String(track.trackNumber)) : String(position + 1);
-                return (
-                  <TrackRow
-                    key={item.key}
-                    entry={entry}
-                    rowIndex={item.index}
-                    position={position}
-                    number={showNumber ? number : null}
-                    current={track.id === currentId}
-                    playing={playing}
-                    tabStop={item.index === active}
-                    start={item.start}
-                    size={item.size}
-                    onPlay={play}
-                    onToggle={toggle}
-                    onMenu={openMenu}
-                    onFocusRow={setActive}
-                  />
-                );
-              }
-              const style = { transform: `translateY(${item.start}px)`, height: item.size };
-              if (row.kind === "disc") {
-                return (
-                  <div key={item.key} role="row" aria-rowindex={item.index + 2} className="tracks__disc" style={style}>
-                    <span role="rowheader" aria-colspan={showNumber ? 3 : 2}>
-                      <Icon name="disc" />
-                      {t("library.disc", { number: row.disc })}
-                    </span>
-                  </div>
-                );
-              }
-              return (
-                <div key={item.key} className="tracks__pending" style={style} aria-hidden="true">
-                  <Cover seed="pending" size="row" />
-                  <span className="tracks__skeleton" />
-                </div>
-              );
-            })}
+          <TrackRows
+            rows={rows}
+            items={virtualizer.getVirtualItems()}
+            height={virtualizer.getTotalSize()}
+            numbers={showNumber ? (view.kind === "album" ? "tag" : "position") : null}
+            active={active}
+            onPlay={play}
+            onToggle={toggle}
+            onMenu={openMenu}
+            onFocusRow={setActive}
+          >
             {slot !== null && <DropLine slot={slot} rowHeight={ROW_REM * rem} />}
-          </div>
+          </TrackRows>
         </div>
       </div>
       <p id="tracks-hint" className="visually-hidden">
