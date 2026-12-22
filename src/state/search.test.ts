@@ -429,6 +429,32 @@ describe("search", () => {
     });
   });
 
+  it("leaves a newer search on its way when a failed one is tried again", async () => {
+    vi.mocked(library.search).mockRejectedValueOnce("storageFailed");
+    await search("a");
+    expect(store().results?.found).toBeNull();
+    const slow = deferred<SearchResults>();
+    vi.mocked(library.search).mockReturnValueOnce(slow.promise);
+    await search("blue");
+    retrySearch();
+    slow.resolve(found(1));
+    await flush();
+    expect(view()).toMatchObject({ kind: "search", query: "blue" });
+    expect(library.search).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not drop the next search when the library changes while it is on its way", async () => {
+    await search("blue");
+    const slow = deferred<SearchResults>();
+    vi.mocked(library.search).mockReturnValueOnce(slow.promise);
+    await search("blues");
+    libraryChanged();
+    await flush();
+    slow.resolve(found(1));
+    await flush();
+    expect(view()).toMatchObject({ kind: "search", query: "blues" });
+  });
+
   it("reads all the cards when they are asked for while fewer are on their way", async () => {
     const albums = (count: number, limit: number) => ({
       items: Array.from({ length: Math.min(count, limit) }, (_, index) => album(`al${index}`)),

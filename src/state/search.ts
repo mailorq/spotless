@@ -201,6 +201,8 @@ export function retrySearch() {
   const { results } = useSearchStore.getState();
   if (results === null) return;
   changeResults(() => ({ error: null }));
+  // The answer to a newer search takes the place of these results.
+  if (awaited !== null) return;
   if (results.found === null) void run(results.query, null);
   else void catchUp();
 }
