@@ -5,7 +5,6 @@ use std::sync::Arc;
 
 use spotless_core::{ContentHash, PlaylistId};
 use spotless_import::choose_playlist_cover;
-use spotless_sidecar::Cancel;
 use spotless_storage::{CoverSize, Library};
 use tauri::http::header::{CACHE_CONTROL, CONTENT_TYPE, HeaderValue, X_CONTENT_TYPE_OPTIONS};
 use tauri::http::{Method, Request, Response, StatusCode};
@@ -85,8 +84,14 @@ pub async fn playlist_choose_cover(
     let Some(source) = picked else {
         return Ok(None);
     };
+    // The window asks for one cover at a time; only one that was loaded again can ask for more.
+    let running = state
+        .imports
+        .cover
+        .begin()
+        .ok_or(CommandError::ImportRunning)?;
     let chosen = tauri::async_runtime::spawn_blocking(move || {
-        choose_playlist_cover(playlist, &source, &ingest, &library, &Cancel::new())
+        choose_playlist_cover(playlist, &source, &ingest, &library, &running.cancel)
             .map_err(|error| ipc::cover_error(&error, &source))
     })
     .await

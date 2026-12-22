@@ -50,6 +50,8 @@ pub struct Imports {
     next_id: AtomicU64,
     /// A scan or an import; one runs at a time.
     running: Slot,
+    /// The making of a cover from a picked picture.
+    pub(crate) cover: Slot,
 }
 
 impl Imports {
@@ -65,6 +67,7 @@ impl Imports {
             folders: Mutex::new(HashMap::new()),
             next_id: AtomicU64::new(1),
             running: Slot::default(),
+            cover: Slot::default(),
         }
     }
 
@@ -143,11 +146,13 @@ impl Imports {
             .ok_or(CommandError::ImportUnavailable)
     }
 
-    /// Cancels what runs and waits up to `timeout` for it to end, which also stops its ffmpeg
+    /// Cancels what runs and waits up to `timeout` for each to end, which also stops its ffmpeg
     /// and ffprobe processes: the exit of the application does not wait for other threads.
-    /// Returns whether it ended in time.
+    /// Returns whether all ended in time.
     pub fn stop(&self, timeout: Duration) -> bool {
-        self.running.stop(timeout)
+        self.cover.cancel();
+        let ended = self.running.stop(timeout);
+        self.cover.stop(timeout) && ended
     }
 
     fn begin(&self) -> Result<Running, CommandError> {
@@ -365,5 +370,23 @@ mod tests {
         let imports = Imports::new(None);
         let _running = imports.begin().unwrap();
         assert!(matches!(imports.begin(), Err(CommandError::ImportRunning)));
+    }
+
+    #[test]
+    fn the_exit_stops_an_import_and_the_making_of_a_cover() {
+        let imports = Imports::new(None);
+        let workers = [imports.begin().unwrap(), imports.cover.begin().unwrap()].map(|running| {
+            thread::spawn(move || {
+                while !running.cancel.is_cancelled() {
+                    thread::sleep(Duration::from_millis(5));
+                }
+            })
+        });
+        assert!(imports.stop(Duration::from_secs(5)));
+        for worker in workers {
+            worker.join().unwrap();
+        }
+        let _held = imports.cover.begin().unwrap();
+        assert!(!imports.stop(Duration::from_millis(20)));
     }
 }
