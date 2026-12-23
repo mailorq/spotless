@@ -427,6 +427,12 @@ impl Library {
             .read(|connection| store::get_track(connection, id))
     }
 
+    /// The tracks with these ids in the order asked for, without those that are gone.
+    pub fn tracks_by_id(&self, ids: &[TrackId]) -> Result<Vec<Track>> {
+        self.store
+            .read(|connection| store::tracks_by_id(connection, ids))
+    }
+
     pub fn tracks(&self, limit: u32, offset: u32) -> Result<Vec<Track>> {
         self.store
             .read(|connection| store::list_tracks(connection, limit, offset))
