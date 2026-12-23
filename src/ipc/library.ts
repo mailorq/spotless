@@ -5,7 +5,7 @@ import { listenAll } from "./events";
 import { call } from "./invoke";
 import type { PlaylistCard } from "./playlists";
 
-/** Upper bound of `limit` in every list command. */
+/** Upper bound of `limit` in every list command and of the ids in `tracksById`. */
 export const MAX_PAGE = 500;
 
 /** The longest text to search for, in characters (`MAX_QUERY_CHARS` in crates/core). */
@@ -81,6 +81,8 @@ export type Fetch<T> = (limit: number, offset: number) => Promise<T[]>;
 export const library = {
   /** All tracks in the order they were added. */
   tracks: (limit: number, offset: number) => call<TrackSummary[]>("library_tracks", { limit, offset }),
+  /** Tracks of any list in the order asked for; those that are gone are left out. */
+  tracksById: (trackIds: string[]) => call<TrackSummary[]>("library_tracks_by_id", { trackIds }),
   /** Albums in the order their first track was added. */
   albums: (limit: number, offset: number) => call<AlbumItem[]>("library_albums", { limit, offset }),
   /** Artists in the order their first track was added. */

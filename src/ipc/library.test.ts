@@ -16,6 +16,7 @@ describe("library commands", () => {
 
   it("asks for pages with the names the Rust commands take", async () => {
     await library.tracks(500, 1000);
+    await library.tracksById(["t-2", "t-1"]);
     await library.albums(50, 0);
     await library.artists(50, 50);
     await library.albumTracks("al-1", 500, 0);
@@ -27,6 +28,7 @@ describe("library commands", () => {
     await library.trackFacts("t-1");
     expect(invokeMock.mock.calls).toEqual([
       ["library_tracks", { limit: 500, offset: 1000 }],
+      ["library_tracks_by_id", { trackIds: ["t-2", "t-1"] }],
       ["library_albums", { limit: 50, offset: 0 }],
       ["library_artists", { limit: 50, offset: 50 }],
       ["library_album_tracks", { album: "al-1", limit: 500, offset: 0 }],

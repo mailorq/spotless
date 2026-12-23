@@ -315,6 +315,14 @@ pub fn track_ids(ids: &[String]) -> Result<Vec<TrackId>, CommandError> {
         .collect()
 }
 
+/// As many ids as a page has rows at most.
+pub fn page_of_ids(ids: &[String]) -> Result<Vec<TrackId>, CommandError> {
+    if ids.len() > MAX_PAGE as usize {
+        return Err(CommandError::InvalidInput);
+    }
+    track_ids(ids)
+}
+
 pub fn volume(level: f32) -> Result<Volume, CommandError> {
     Volume::new(level).map_err(|_| CommandError::InvalidInput)
 }

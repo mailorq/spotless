@@ -279,6 +279,22 @@ pub fn library_tracks(
     Ok(tracks.iter().map(ipc::track_summary).collect())
 }
 
+/// Runs on the async runtime, like `library_tracks`.
+#[tauri::command(async)]
+pub fn library_tracks_by_id(
+    state: State<'_, AppState>,
+    track_ids: Vec<String>,
+) -> Result<Vec<TrackSummary>, CommandError> {
+    tracks_by_id(library(&state)?, &track_ids)
+}
+
+fn tracks_by_id(library: &Library, ids: &[String]) -> Result<Vec<TrackSummary>, CommandError> {
+    let tracks = library
+        .tracks_by_id(&ipc::page_of_ids(ids)?)
+        .map_err(|_| CommandError::StorageFailed)?;
+    Ok(tracks.iter().map(ipc::track_summary).collect())
+}
+
 fn send_to(player: Option<&Player>, command: Command) -> Result<(), CommandError> {
     match player {
         Some(player) if player.send(command) => Ok(()),
@@ -452,6 +468,33 @@ mod tests {
         assert_eq!(
             list_to_play(&library, &source, None),
             Err(CommandError::ListChanged)
+        );
+    }
+
+    #[test]
+    fn tracks_are_named_by_id_up_to_one_page_of_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = Library::create(dir.path().join("library")).unwrap();
+        let [a, b] = ["A", "B"].map(|title| import(&library, title).to_string());
+        let gone = TrackId::generate().to_string();
+        let titles = |ids: &[String]| {
+            tracks_by_id(&library, ids)
+                .map(|tracks| tracks.into_iter().map(|track| track.title).collect())
+        };
+
+        assert_eq!(
+            titles(&[b, gone.clone(), a]),
+            Ok(vec!["B".to_owned(), "A".to_owned()])
+        );
+        assert_eq!(
+            titles(&["../a".to_owned()]),
+            Err(CommandError::InvalidInput)
+        );
+        let page = ipc::MAX_PAGE as usize;
+        assert_eq!(titles(&vec![gone.clone(); page]), Ok(Vec::new()));
+        assert_eq!(
+            titles(&vec![gone; page + 1]),
+            Err(CommandError::InvalidInput)
         );
     }
 
