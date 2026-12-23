@@ -12,12 +12,12 @@ use std::time::Duration;
 
 use spotless_audio::DecodeCheck;
 use spotless_import::{
-    ImportReport, Progress, Scan, ScanError, ScanLimits, folder_playlist, import, scan,
+    Failure, ImportReport, Progress, Scan, ScanError, ScanLimits, folder_playlist, import, scan,
 };
 use spotless_ingest::{Ingest, Limits, Quarantine};
 use spotless_sidecar::Toolset;
 use spotless_storage::Library;
-use tauri::{AppHandle, Emitter, State, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 
 use crate::commands::AppState;
 use crate::dialogs;
@@ -128,6 +128,12 @@ impl Imports {
         ));
         checks.ingest = Some(Arc::clone(&ingest));
         Ok(ingest)
+    }
+
+    /// Gives the tools up after one of them did not run, so that they are looked for again and
+    /// can be replaced. What still uses them holds them until it ends.
+    pub fn drop_tools(&self) {
+        *self.checks() = Checks::default();
     }
 
     /// Keeps `path` as the folder to scan and import and returns its id. Only the latest
@@ -262,12 +268,27 @@ pub fn import_start(
                 playlist.then(|| ipc::folder_playlist(folder_playlist(&library, &name, &report)));
             (report, made)
         }));
+        // Released first: the window may ask for another import or for new tools at once.
         drop(running);
+        drop(ingest);
+        if report
+            .as_ref()
+            .is_ok_and(|(report, _)| a_tool_failed(report))
+        {
+            app.state::<AppState>().imports.drop_tools();
+        }
         let last = *last.lock().unwrap_or_else(PoisonError::into_inner);
         let _ = app.emit("import://finished", finished(report, last, playlist));
         let _ = app.emit("library://changed", ());
     });
     Ok(())
+}
+
+fn a_tool_failed(report: &ImportReport) -> bool {
+    report
+        .failed
+        .iter()
+        .any(|(_, failure)| *failure == Failure::Tool)
 }
 
 /// The report the interface gets, also when the import panicked: the counts reported last
@@ -312,6 +333,17 @@ mod tests {
     }
 
     #[test]
+    fn a_report_tells_when_a_tool_did_not_run() {
+        let failed = |failure| ImportReport {
+            failed: vec![(PathBuf::from("a.mp3"), failure)],
+            ..ImportReport::default()
+        };
+        assert!(a_tool_failed(&failed(Failure::Tool)));
+        assert!(!a_tool_failed(&failed(Failure::Io)));
+        assert!(!a_tool_failed(&ImportReport::default()));
+    }
+
+    #[test]
     fn only_the_latest_folder_choice_is_kept() {
         let imports = Imports::new();
         let first = imports.remember(PathBuf::from("one"));
@@ -332,14 +364,12 @@ mod tests {
     }
 
     #[test]
-    fn import_needs_ffmpeg_until_it_is_found() {
+    fn import_needs_ffmpeg_until_it_is_found_and_again_once_it_failed() {
         let dir = tempfile::tempdir().unwrap();
         let library = Library::create(dir.path().join("library")).unwrap();
         let imports = Imports::new();
-        assert_eq!(
-            imports.ingest(&library).err(),
-            Some(CommandError::ImportUnavailable)
-        );
+        let missing = || Some(CommandError::ImportUnavailable);
+        assert_eq!(imports.ingest(&library).err(), missing());
         assert!(!imports.has_tools());
 
         imports.equip(tools_in(dir.path()));
@@ -347,6 +377,10 @@ mod tests {
         let first = imports.ingest(&library).unwrap();
         assert!(Arc::ptr_eq(&first, &imports.ingest(&library).unwrap()));
         assert!(imports.has_tools());
+
+        imports.drop_tools();
+        assert!(!imports.has_tools());
+        assert_eq!(imports.ingest(&library).err(), missing());
     }
 
     #[test]

@@ -26,6 +26,7 @@ Import needs `ffmpeg` and `ffprobe` (decision 0012). The static LGPL build for W
 - Files are written to a folder of their own below the local application data folder of the user. Before a start that folder must hold exactly the pinned files, each matching its hash and held against change while in use (decision 0012). A process of the same user that adds a file between the check and the start is out of reach of this check.
 - The files are looked for and hashed after the window opened, off its thread: with files the disk has not read lately the hashes of the 162 MB take over a second. A command that needs the tools waits for the answer, and one that finds none looks again, so a folder that was repaired works without a restart.
 - What an installation leaves when its process is killed (the unfinished archive and the two folders beside the tool folder) is removed at the next start, by the process that holds the library, since no other one installs.
+- When a tool does not run, for example because a file was added to its folder, the application gives the tools up and looks for them again. If the folder is damaged, the installation is offered again.
 - An `ffmpeg` installed by the user is not used, since no pin can check it.
 - A release moves the pin to a month-end build, so that the link of a current version stays alive.
 

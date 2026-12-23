@@ -187,6 +187,20 @@ export async function offerTools(): Promise<boolean> {
   return true;
 }
 
+/**
+ * Picks the folder to import. Without a working ffmpeg the offer to install it takes the place of
+ * the import, also when ffmpeg stopped working since the import opened.
+ */
+export async function chooseFolder(): Promise<void> {
+  await useImportStore.getState().choose();
+  const { visible, error } = useImportStore.getState();
+  if (!visible || error !== "importUnavailable") return;
+  if (!toolsMissing()) await useToolsStore.getState().check();
+  if (!toolsMissing()) return;
+  useImportStore.setState({ visible: false, error: null });
+  await offerTools();
+}
+
 /** Asks what there is and follows the installation for the lifetime of the window. */
 export function connectTools(): Promise<() => void> {
   const { check, onProgress } = useToolsStore.getState();

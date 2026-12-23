@@ -471,7 +471,7 @@ mod tests {
     }
 
     #[test]
-    fn tools_that_come_while_the_application_runs_are_noticed() {
+    fn tools_that_come_or_go_while_the_application_runs_are_noticed() {
         let dir = tempfile::tempdir().unwrap();
         let folder = dir.path().join("mine");
         let state = state_with(dir.path(), &folder);
@@ -489,6 +489,11 @@ mod tests {
         state.bind(library).unwrap();
         let library = Arc::clone(state.library.opened().unwrap());
         assert!(state.imports.ingest(&library).is_ok());
+
+        state.imports.drop_tools();
+        fs::remove_file(folder.join(ToolKind::Ffprobe.file_name())).unwrap();
+        state.look_for_tools();
+        assert!(!state.imports.has_tools());
     }
 
     #[test]

@@ -1,11 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { importer } from "../ipc/import";
 import { installer, listenToTools, type ToolsOffer, type ToolsStatus } from "../ipc/tools";
 import { useImportStore } from "./import";
-import { connectTools, offerTools, openImport, useToolsStore } from "./tools";
+import { chooseFolder, connectTools, offerTools, openImport, useToolsStore } from "./tools";
 
 vi.mock("../ipc/tools", () => ({
   installer: { status: vi.fn(), download: vi.fn(), pickArchive: vi.fn(), cancel: vi.fn() },
   listenToTools: vi.fn(),
+}));
+
+vi.mock("../ipc/import", async (original) => ({
+  ...(await original<typeof import("../ipc/import")>()),
+  importer: { chooseFolder: vi.fn() },
 }));
 
 const offer: ToolsOffer = {
@@ -134,6 +140,31 @@ describe("ffmpeg state", () => {
       await expect(offerTools()).resolves.toBe(false);
       expect(state().visible).toBe(false);
     }
+  });
+
+  it("puts the offer in the place of an import that finds no working ffmpeg", async () => {
+    vi.mocked(importer.chooseFolder).mockRejectedValue("importUnavailable");
+    useToolsStore.setState({ state: "ready" });
+    useImportStore.setState({ visible: true });
+    await chooseFolder();
+    expect(state()).toMatchObject({ state: "missing", visible: true });
+    expect(useImportStore.getState()).toMatchObject({ visible: false, error: null });
+  });
+
+  it("keeps the import open with the error when there is nothing to offer or another reason", async () => {
+    vi.mocked(importer.chooseFolder).mockRejectedValue("importUnavailable");
+    vi.mocked(installer.status).mockResolvedValue({ state: "unsupported", offer: null });
+    useToolsStore.setState({ state: "ready" });
+    useImportStore.setState({ visible: true });
+    await chooseFolder();
+    expect(useImportStore.getState()).toMatchObject({ visible: true, error: "importUnavailable" });
+
+    vi.mocked(installer.status).mockClear();
+    vi.mocked(importer.chooseFolder).mockRejectedValue("storageFailed");
+    await chooseFolder();
+    expect(useImportStore.getState()).toMatchObject({ visible: true, error: "storageFailed" });
+    expect(installer.status).not.toHaveBeenCalled();
+    expect(state().visible).toBe(false);
   });
 
   it("runs one installation at a time", async () => {

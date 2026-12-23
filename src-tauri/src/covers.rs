@@ -98,8 +98,11 @@ pub async fn playlist_choose_cover(
             .map_err(|error| ipc::cover_error(&error, &source))
     })
     .await
-    .map_err(|_| CommandError::StorageFailed)??;
-    Ok(Some(ipc::playlist_card(&chosen)))
+    .map_err(|_| CommandError::StorageFailed)?;
+    if chosen == Err(CommandError::ImportUnavailable) {
+        state.imports.drop_tools();
+    }
+    Ok(Some(ipc::playlist_card(&chosen?)))
 }
 
 /// Takes the cover the user chose away. Runs on the async runtime, like `playlist_list`.

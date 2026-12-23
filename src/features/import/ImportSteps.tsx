@@ -5,6 +5,7 @@ import { ERROR_MESSAGE } from "../../i18n/errors";
 import type { FolderChoice, ImportFinished, ImportProgress, ScanPreview } from "../../ipc/import";
 import type { CommandError } from "../../ipc/invoke";
 import { useImportStore } from "../../state/import";
+import { chooseFolder } from "../../state/tools";
 import { Icon } from "../../ui/Icon";
 import { FileList } from "./FileList";
 import { PlaylistChoice, PlaylistOutcome } from "./FolderPlaylist";
@@ -29,7 +30,6 @@ export function ImportError({ error }: { error: CommandError }) {
 
 export function IntroStep({ choosing }: { choosing: boolean }) {
   const { t } = useT();
-  const choose = useImportStore((store) => store.choose);
   const hide = useImportStore((store) => store.hide);
   return (
     <>
@@ -51,7 +51,7 @@ export function IntroStep({ choosing }: { choosing: boolean }) {
           autoFocus
           aria-disabled={choosing}
           onClick={() => {
-            if (!choosing) void choose();
+            if (!choosing) void chooseFolder();
           }}
         >
           <Icon name="folder" />
@@ -123,7 +123,6 @@ export function PreviewStep({ folder, preview, starting }: { folder: FolderChoic
   const storage = useImportStore((store) => store.storage);
   const setStorage = useImportStore((store) => store.setStorage);
   const start = useImportStore((store) => store.start);
-  const choose = useImportStore((store) => store.choose);
   const hide = useImportStore((store) => store.hide);
   const formatsId = useId();
   const hasAudio = preview.audioFiles > 0;
@@ -178,7 +177,7 @@ export function PreviewStep({ folder, preview, starting }: { folder: FolderChoic
           type="button"
           className={hasAudio ? "button" : "button button--primary"}
           data-autofocus={hasAudio ? undefined : true}
-          onClick={() => void choose()}
+          onClick={() => void chooseFolder()}
         >
           {t("import.chooseAnother")}
         </button>
@@ -265,7 +264,6 @@ export function ProgressStep({ progress, stopping }: { progress: ImportProgress;
 export function ReportStep({ report, preview }: { report: ImportFinished; preview: ScanPreview | null }) {
   const { t, tn } = useT();
   const hide = useImportStore((store) => store.hide);
-  const choose = useImportStore((store) => store.choose);
   const { progress, stopped } = report;
   const notTried = progress.total - progress.done;
   return (
@@ -303,7 +301,7 @@ export function ReportStep({ report, preview }: { report: ImportFinished; previe
         </section>
       )}
       <div className="dialog__actions">
-        <button type="button" className="button" onClick={() => void choose()}>
+        <button type="button" className="button" onClick={() => void chooseFolder()}>
           {t("import.again")}
         </button>
         <button type="button" className="button button--primary" data-autofocus autoFocus onClick={hide}>
