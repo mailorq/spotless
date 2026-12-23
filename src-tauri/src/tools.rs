@@ -5,11 +5,14 @@
 use std::fs::{self, File};
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use spotless_net::{ClientConfig, HttpClient, NetError};
-use spotless_sidecar::{Build, Cancel, InstallError, TARGET, Toolset, build_for, install};
+use spotless_sidecar::{
+    Build, Cancel, InstallError, TARGET, Toolset, build_for, install, remove_leftovers,
+};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 
 use crate::commands::AppState;
@@ -35,6 +38,7 @@ pub struct Tools {
     unpinned: Option<PathBuf>,
     /// Held while the tool folder is read or replaced as a whole.
     looking: Mutex<()>,
+    cleaned: AtomicBool,
     /// One installation at a time: they share the folders.
     pub running: Slot,
 }
@@ -56,6 +60,7 @@ impl Tools {
                 .filter(|_| cfg!(debug_assertions))
                 .map(PathBuf::from),
             looking: Mutex::default(),
+            cleaned: AtomicBool::new(false),
             running: Slot::default(),
         }
     }
@@ -68,6 +73,24 @@ impl Tools {
         found
             .inspect_err(|error| eprintln!("ffmpeg and ffprobe are not available: {error}"))
             .ok()
+    }
+
+    /// Removes, once, what an installation that was killed left behind.
+    fn clean_up(&self) {
+        let Some(folders) = &self.folders else {
+            return;
+        };
+        if self.cleaned.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        if let Err(error) = fs::remove_file(folders.download.join(PARTIAL_ARCHIVE))
+            && error.kind() != ErrorKind::NotFound
+        {
+            eprintln!("an unfinished download could not be removed: {error}");
+        }
+        if let Err(error) = remove_leftovers(&folders.installed) {
+            eprintln!("an unfinished installation could not be removed: {error}");
+        }
     }
 
     fn status(&self, found: bool) -> ipc::ToolsStatus {
@@ -103,6 +126,10 @@ impl AppState {
     fn look_for_tools(&self) {
         let _looking = self.tools.hold();
         let library = self.library.opened();
+        if library.is_some() {
+            // Only the process that holds the library installs, so this takes nothing from it.
+            self.tools.clean_up();
+        }
         if !self.imports.has_tools()
             && let Some(tools) = self.tools.find()
         {
@@ -462,6 +489,44 @@ mod tests {
         state.bind(library).unwrap();
         let library = Arc::clone(state.library.opened().unwrap());
         assert!(state.imports.ingest(&library).is_ok());
+    }
+
+    #[test]
+    fn what_a_killed_installation_left_goes_once_the_library_is_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = state_with(dir.path(), &dir.path().join("mine"));
+        let left = [
+            dir.path().join("download").join(PARTIAL_ARCHIVE),
+            dir.path().join("tools.new").join("ffmpeg.exe"),
+            dir.path().join("tools.old").join("ffmpeg.exe"),
+        ];
+        let kept = [
+            dir.path().join("download").join("other.zip"),
+            dir.path().join("tools").join("ffmpeg.exe"),
+        ];
+        for file in left.iter().chain(&kept) {
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, b"part").unwrap();
+        }
+        // Another process may hold the library and be installing right now.
+        state.look_for_tools();
+        assert!(left.iter().all(|file| file.exists()));
+
+        let library = Library::create(dir.path().join("library")).unwrap();
+        state.bind(library).unwrap();
+        state.look_for_tools();
+        assert!(
+            left[1..]
+                .iter()
+                .all(|file| !file.parent().unwrap().exists())
+        );
+        assert!(!left[0].exists());
+        assert!(kept.iter().all(|file| file.exists()));
+
+        // Later on the file is that of a download of this process.
+        fs::write(&left[0], b"part").unwrap();
+        state.look_for_tools();
+        assert!(left[0].exists());
     }
 
     #[test]

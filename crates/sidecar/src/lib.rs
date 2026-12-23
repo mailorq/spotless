@@ -7,7 +7,7 @@ mod tool;
 
 pub use builds::{BUILDS, Build, PinnedFile, build_for};
 pub use error::{RunError, ToolError};
-pub use install::{InstallError, install};
+pub use install::{InstallError, install, remove_leftovers};
 pub use run::{Output, RunLimits, run};
 pub use spotless_core::Cancel;
 pub use tool::{Tool, ToolKind, Toolset};
