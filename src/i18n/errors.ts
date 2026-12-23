@@ -30,6 +30,7 @@ export const ERROR_MESSAGE: Record<CommandError, MessageKey> = {
   listChanged: "error.listChanged",
   playlistFull: "error.playlistFull",
   playlistName: "error.playlistName",
+  logUnavailable: "error.logUnavailable",
   pictureRefused: "error.pictureRefused",
 };
 

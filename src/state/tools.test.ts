@@ -1,11 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { importer } from "../ipc/import";
 import { installer, listenToTools, type ToolsOffer, type ToolsStatus } from "../ipc/tools";
 import { useImportStore } from "./import";
-import { connectTools, offerTools, openImport, useToolsStore } from "./tools";
+import { chooseFolder, connectTools, offerTools, openImport, useToolsStore } from "./tools";
 
 vi.mock("../ipc/tools", () => ({
   installer: { status: vi.fn(), download: vi.fn(), pickArchive: vi.fn(), cancel: vi.fn() },
   listenToTools: vi.fn(),
+}));
+
+vi.mock("../ipc/import", async (original) => ({
+  ...(await original<typeof import("../ipc/import")>()),
+  importer: { chooseFolder: vi.fn() },
 }));
 
 const offer: ToolsOffer = {
@@ -116,6 +122,42 @@ describe("ffmpeg state", () => {
     }
   });
 
+  it("opens the import instead of the offer when the tools are back", async () => {
+    const status = pending<ToolsStatus>();
+    vi.mocked(installer.status).mockReturnValue(status.promise);
+    openImport();
+    expect(state().visible).toBe(true);
+    status.resolve({ state: "ready", offer });
+    await vi.waitFor(() => expect(useImportStore.getState().visible).toBe(true));
+    expect(state().visible).toBe(false);
+  });
+
+  it("leaves the offer alone when it was closed or used while the tools were looked for", async () => {
+    const closed = pending<ToolsStatus>();
+    vi.mocked(installer.status).mockReturnValueOnce(closed.promise);
+    openImport();
+    state().hide();
+    closed.resolve({ state: "ready", offer });
+    await vi.waitFor(() => expect(state().state).toBe("ready"));
+    expect(useImportStore.getState().visible).toBe(false);
+
+    useToolsStore.setState({ state: "missing" });
+    const late = pending<ToolsStatus>();
+    vi.mocked(installer.status).mockReturnValueOnce(late.promise);
+    vi.mocked(installer.download).mockReturnValue(new Promise(() => {}));
+    openImport();
+    void state().download();
+    late.resolve({ state: "ready", offer });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(state().phase.step).toBe("downloading");
+    expect(useImportStore.getState().visible).toBe(false);
+
+    // The answer would come only after the installation.
+    vi.mocked(installer.status).mockClear();
+    openImport();
+    expect(installer.status).not.toHaveBeenCalled();
+  });
+
   it("offers the tools after a command missed them, also when they went away since the last look", async () => {
     localStorage.setItem("spotless.toolsOffer", "dismissed");
     await expect(offerTools()).resolves.toBe(true);
@@ -134,6 +176,31 @@ describe("ffmpeg state", () => {
       await expect(offerTools()).resolves.toBe(false);
       expect(state().visible).toBe(false);
     }
+  });
+
+  it("puts the offer in the place of an import that finds no working ffmpeg", async () => {
+    vi.mocked(importer.chooseFolder).mockRejectedValue("importUnavailable");
+    useToolsStore.setState({ state: "ready" });
+    useImportStore.setState({ visible: true });
+    await chooseFolder();
+    expect(state()).toMatchObject({ state: "missing", visible: true });
+    expect(useImportStore.getState()).toMatchObject({ visible: false, error: null });
+  });
+
+  it("keeps the import open with the error when there is nothing to offer or another reason", async () => {
+    vi.mocked(importer.chooseFolder).mockRejectedValue("importUnavailable");
+    vi.mocked(installer.status).mockResolvedValue({ state: "unsupported", offer: null });
+    useToolsStore.setState({ state: "ready" });
+    useImportStore.setState({ visible: true });
+    await chooseFolder();
+    expect(useImportStore.getState()).toMatchObject({ visible: true, error: "importUnavailable" });
+
+    vi.mocked(installer.status).mockClear();
+    vi.mocked(importer.chooseFolder).mockRejectedValue("storageFailed");
+    await chooseFolder();
+    expect(useImportStore.getState()).toMatchObject({ visible: true, error: "storageFailed" });
+    expect(installer.status).not.toHaveBeenCalled();
+    expect(state().visible).toBe(false);
   });
 
   it("runs one installation at a time", async () => {

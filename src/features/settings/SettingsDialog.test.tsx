@@ -4,6 +4,7 @@ import { applyTheme, useThemeStore } from "../../app/theme";
 import { useLocaleStore } from "../../i18n";
 import { importer, type ScanPreview } from "../../ipc/import";
 import { type FolderOffer, type LibraryLocation, locations, type UseOutcome } from "../../ipc/location";
+import { openLogFolder } from "../../ipc/log";
 import { useImportStore } from "../../state/import";
 import { useLocationStore } from "../../state/location";
 import { useToolsStore } from "../../state/tools";
@@ -19,6 +20,8 @@ vi.mock("../../ipc/import", async (original) => ({
   importer: { chooseFolder: vi.fn(), scan: vi.fn(), start: vi.fn(), cancel: vi.fn() },
   listenToImport: vi.fn(),
 }));
+
+vi.mock("../../ipc/log", () => ({ openLogFolder: vi.fn() }));
 
 const open: LibraryLocation = { state: "open", path: "D:\\Music\\Spotless", availableBytes: 500 * 1024 ** 3 };
 const picked: FolderOffer = {
@@ -287,5 +290,21 @@ describe("settings", () => {
     fireEvent.click(button("Choose folder"));
     await flush();
     expect(within(screen.getByRole("dialog")).getByRole("radio", { name: /Convert to MP3/ })).toBeChecked();
+  });
+
+  it("opens the folder of the log and says when that fails", async () => {
+    vi.mocked(openLogFolder).mockRejectedValueOnce("logUnavailable").mockResolvedValueOnce(null);
+    render(<SettingsButton />);
+    await openSettings();
+    const section = screen.getByRole("region", { name: "Troubleshooting" });
+    const show = within(section).getByRole("button", { name: "Open the log folder" });
+    expect(show).toHaveAccessibleDescription(/no names of files, folders or tracks/);
+    fireEvent.click(show);
+    await flush();
+    expect(within(section).getByRole("alert")).toHaveTextContent("The folder of the log could not be opened.");
+    fireEvent.click(show);
+    await flush();
+    expect(within(section).queryByRole("alert")).not.toBeInTheDocument();
+    expect(openLogFolder).toHaveBeenCalledTimes(2);
   });
 });

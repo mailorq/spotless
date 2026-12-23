@@ -6,16 +6,19 @@ use std::fs::{self, File};
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use spotless_net::{ClientConfig, HttpClient, NetError};
-use spotless_sidecar::{Build, Cancel, InstallError, TARGET, Toolset, build_for, install};
-use tauri::{AppHandle, Emitter, State, WebviewWindow};
+use spotless_sidecar::{
+    Build, Cancel, InstallError, TARGET, Toolset, build_for, install, remove_leftovers,
+};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 
 use crate::commands::AppState;
 use crate::dialogs;
 use crate::ipc::{self, CommandError};
+use crate::journal;
 use crate::slot::Slot;
 
 /// A folder with ffmpeg and ffprobe for development builds, which use them without a hash
@@ -32,7 +35,11 @@ pub struct Tools {
     build: Option<&'static Build>,
     /// Unknown when the application data folder is.
     folders: Option<Folders>,
-    found: AtomicBool,
+    /// Tools of a developer, used without a check in place of the installed ones.
+    unpinned: Option<PathBuf>,
+    /// Held while the tool folder is read or replaced as a whole.
+    looking: Mutex<()>,
+    cleaned: AtomicBool,
     /// One installation at a time: they share the folders.
     pub running: Slot,
 }
@@ -50,31 +57,46 @@ impl Tools {
                 installed: data.join("tools"),
                 download: data.join("download"),
             }),
-            found: AtomicBool::new(false),
+            unpinned: std::env::var_os(DEV_TOOLS_VAR)
+                .filter(|_| cfg!(debug_assertions))
+                .map(PathBuf::from),
+            looking: Mutex::default(),
+            cleaned: AtomicBool::new(false),
             running: Slot::default(),
         }
     }
 
-    /// Opens the tools there are at the start of the application.
-    pub fn find(&self) -> Option<Toolset> {
-        let found = match std::env::var_os(DEV_TOOLS_VAR) {
-            Some(dir) if cfg!(debug_assertions) => Toolset::unpinned(Path::new(&dir)),
-            _ => Toolset::installed(&self.folders.as_ref()?.installed, self.build?),
+    fn find(&self) -> Option<Toolset> {
+        let found = match &self.unpinned {
+            Some(dir) => Toolset::unpinned(dir),
+            None => Toolset::installed(&self.folders.as_ref()?.installed, self.build?),
         };
-        let tools = found
-            .inspect_err(|error| eprintln!("ffmpeg and ffprobe are not available: {error}"))
-            .ok()?;
-        self.found.store(true, Ordering::Relaxed);
-        Some(tools)
+        found
+            .inspect_err(|error| journal::failed("ffmpeg and ffprobe are not available", error))
+            .ok()
     }
 
-    fn found(&self) -> bool {
-        self.found.load(Ordering::Relaxed)
+    /// Removes, once, what an installation that was killed left behind.
+    fn clean_up(&self) {
+        let Some(folders) = &self.folders else {
+            return;
+        };
+        if self.cleaned.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        if let Err(error) = fs::remove_file(folders.download.join(PARTIAL_ARCHIVE))
+            && error.kind() != ErrorKind::NotFound
+        {
+            journal::failed("an unfinished download could not be removed", &error);
+        }
+        if let Err(error) = remove_leftovers(&folders.installed) {
+            journal::failed("an unfinished installation could not be removed", &error);
+        }
     }
 
-    fn status(&self) -> ipc::ToolsStatus {
+    fn status(&self, found: bool) -> ipc::ToolsStatus {
         let offered = self.build.filter(|_| self.folders.is_some());
-        let state = if self.found() {
+        let state = if found {
             ipc::ToolsState::Ready
         } else if offered.is_some() {
             ipc::ToolsState::Missing
@@ -87,12 +109,47 @@ impl Tools {
         }
     }
 
+    fn hold(&self) -> MutexGuard<'_, ()> {
+        self.looking.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// What an installation needs; without a build for the target there is nothing to install.
     fn target(&self) -> Result<(&'static Build, &Folders), CommandError> {
         self.build
             .zip(self.folders.as_ref())
             .ok_or(CommandError::InstallFailed)
     }
+}
+
+impl AppState {
+    /// Finds the tools unless import has them. They are hashed as a whole, which takes seconds
+    /// when the disk has not read them lately, so this never runs on the thread of the window.
+    fn look_for_tools(&self) {
+        let _looking = self.tools.hold();
+        let library = self.library.opened();
+        if library.is_some() {
+            // Only the process that holds the library installs, so this takes nothing from it.
+            self.tools.clean_up();
+        }
+        if !self.imports.has_tools()
+            && let Some(tools) = self.tools.find()
+        {
+            self.imports.equip(tools);
+        }
+        if let Some(library) = library {
+            // Empties the quarantine ahead of the first import; what fails here fails there again.
+            let _ = self.imports.ingest(library);
+        }
+    }
+}
+
+/// Looks for the tools and waits for the answer. A second call waits for the first one.
+pub async fn look(app: &AppHandle) {
+    let app = app.clone();
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        app.state::<AppState>().look_for_tools();
+    })
+    .await;
 }
 
 fn write_error(error: &io::Error) -> CommandError {
@@ -104,7 +161,7 @@ fn write_error(error: &io::Error) -> CommandError {
 }
 
 fn net_error(error: NetError) -> CommandError {
-    eprintln!("ffmpeg could not be downloaded: {error}");
+    journal::failed("ffmpeg could not be downloaded", &error);
     match error {
         NetError::Write(source) => write_error(&source),
         _ => CommandError::DownloadFailed,
@@ -112,7 +169,7 @@ fn net_error(error: NetError) -> CommandError {
 }
 
 fn install_error(error: InstallError) -> CommandError {
-    eprintln!("ffmpeg could not be installed: {error}");
+    journal::failed("ffmpeg could not be installed", &error);
     match error {
         InstallError::WrongArchive => CommandError::WrongArchive,
         InstallError::Cancelled => CommandError::ToolsCancelled,
@@ -157,7 +214,7 @@ fn install_archive(
 ) -> Result<Toolset, CommandError> {
     install(archive, build, folder, cancel).map_err(install_error)?;
     Toolset::installed(folder, build).map_err(|error| {
-        eprintln!("the installed ffmpeg cannot be used: {error}");
+        journal::failed("the installed ffmpeg cannot be used", &error);
         CommandError::InstallFailed
     })
 }
@@ -195,22 +252,28 @@ async fn set_up(
     archive: PathBuf,
     cancel: Cancel,
 ) -> Result<(), CommandError> {
-    let (build, folders) = state.tools.target()?;
-    let folder = folders.installed.clone();
+    let (build, _) = state.tools.target()?;
     report(app, ipc::ToolsPhase::Installing, 0, build.archive_bytes);
-    let tools = tauri::async_runtime::spawn_blocking(move || {
-        install_archive(&archive, build, &folder, &cancel)
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let (build, folders) = state.tools.target()?;
+        let _looking = state.tools.hold();
+        let tools = install_archive(&archive, build, &folders.installed, &cancel)?;
+        state.imports.equip(tools);
+        Ok(())
     })
     .await
-    .map_err(|_| CommandError::InstallFailed)??;
-    state.imports.enable(tools)?;
-    state.tools.found.store(true, Ordering::Relaxed);
-    Ok(())
+    .map_err(|_| CommandError::InstallFailed)?
 }
 
 #[tauri::command]
-pub fn tools_status(state: State<'_, AppState>) -> ipc::ToolsStatus {
-    state.tools.status()
+pub async fn tools_status(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<ipc::ToolsStatus, CommandError> {
+    look(&app).await;
+    Ok(state.tools.status(state.imports.has_tools()))
 }
 
 /// Downloads the pinned build and installs it. Progress arrives as `tools://progress` events.
@@ -224,7 +287,8 @@ pub async fn tools_download(
     state.library.get()?;
     let running = state.tools.running.begin().ok_or(CommandError::ToolsBusy)?;
     // Tools in use cannot be replaced, and there is no need to.
-    if state.tools.found() {
+    look(&app).await;
+    if state.imports.has_tools() {
         return Ok(());
     }
     let archive = folders.download.join(PARTIAL_ARCHIVE);
@@ -266,7 +330,8 @@ pub async fn tools_pick_archive(
     state.tools.target()?;
     state.library.get()?;
     let running = state.tools.running.begin().ok_or(CommandError::ToolsBusy)?;
-    if state.tools.found() {
+    look(&app).await;
+    if state.imports.has_tools() {
         return Ok(true);
     }
     let picked = dialogs::pick(&window, |dialog| {
@@ -289,10 +354,15 @@ pub fn tools_cancel(state: State<'_, AppState>) {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use spotless_core::check_url;
-    use spotless_sidecar::BUILDS;
+    use spotless_sidecar::{BUILDS, ToolKind};
+    use spotless_storage::Library;
 
     use super::*;
+    use crate::import::Imports;
+    use crate::location::Location;
 
     fn run<T>(future: impl Future<Output = T>) -> T {
         tauri::async_runtime::block_on(future)
@@ -370,8 +440,8 @@ mod tests {
     #[test]
     fn without_a_data_folder_nothing_is_offered() {
         let tools = Tools::new(None);
-        assert_eq!(tools.status().state, ipc::ToolsState::Unsupported);
-        assert_eq!(tools.status().offer, None);
+        assert_eq!(tools.status(false).state, ipc::ToolsState::Unsupported);
+        assert_eq!(tools.status(false).offer, None);
         assert!(matches!(tools.target(), Err(CommandError::InstallFailed)));
     }
 
@@ -379,12 +449,90 @@ mod tests {
     #[test]
     fn missing_tools_are_offered_with_their_size_and_license() {
         let dir = tempfile::tempdir().unwrap();
-        let status = Tools::new(Some(dir.path())).status();
+        let status = Tools::new(Some(dir.path())).status(false);
         assert_eq!(status.state, ipc::ToolsState::Missing);
         let offer = status.offer.unwrap();
         assert_eq!(offer.download_bytes, BUILDS[0].archive_bytes);
         assert!(offer.installed_bytes > offer.download_bytes);
         assert_eq!(offer.license, "LGPL-3.0-or-later");
+    }
+
+    fn state_with(data: &Path, tools: &Path) -> AppState {
+        AppState::new(
+            None,
+            Arc::default(),
+            Location::new(None),
+            Arc::default(),
+            Imports::new(),
+            Tools {
+                unpinned: Some(tools.to_path_buf()),
+                ..Tools::new(Some(data))
+            },
+        )
+    }
+
+    #[test]
+    fn tools_that_come_or_go_while_the_application_runs_are_noticed() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("mine");
+        let state = state_with(dir.path(), &folder);
+        state.look_for_tools();
+        assert!(!state.imports.has_tools());
+
+        fs::create_dir(&folder).unwrap();
+        for kind in [ToolKind::Ffmpeg, ToolKind::Ffprobe] {
+            fs::write(folder.join(kind.file_name()), b"tool").unwrap();
+        }
+        state.look_for_tools();
+        assert!(state.imports.has_tools());
+        // Found before there is a library, used once one opens.
+        let library = Library::create(dir.path().join("library")).unwrap();
+        state.bind(library).unwrap();
+        let library = Arc::clone(state.library.opened().unwrap());
+        assert!(state.imports.ingest(&library).is_ok());
+
+        state.imports.drop_tools();
+        fs::remove_file(folder.join(ToolKind::Ffprobe.file_name())).unwrap();
+        state.look_for_tools();
+        assert!(!state.imports.has_tools());
+    }
+
+    #[test]
+    fn what_a_killed_installation_left_goes_once_the_library_is_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = state_with(dir.path(), &dir.path().join("mine"));
+        let left = [
+            dir.path().join("download").join(PARTIAL_ARCHIVE),
+            dir.path().join("tools.new").join("ffmpeg.exe"),
+            dir.path().join("tools.old").join("ffmpeg.exe"),
+        ];
+        let kept = [
+            dir.path().join("download").join("other.zip"),
+            dir.path().join("tools").join("ffmpeg.exe"),
+        ];
+        for file in left.iter().chain(&kept) {
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, b"part").unwrap();
+        }
+        // Another process may hold the library and be installing right now.
+        state.look_for_tools();
+        assert!(left.iter().all(|file| file.exists()));
+
+        let library = Library::create(dir.path().join("library")).unwrap();
+        state.bind(library).unwrap();
+        state.look_for_tools();
+        assert!(
+            left[1..]
+                .iter()
+                .all(|file| !file.parent().unwrap().exists())
+        );
+        assert!(!left[0].exists());
+        assert!(kept.iter().all(|file| file.exists()));
+
+        // Later on the file is that of a download of this process.
+        fs::write(&left[0], b"part").unwrap();
+        state.look_for_tools();
+        assert!(left[0].exists());
     }
 
     #[test]

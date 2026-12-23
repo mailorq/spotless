@@ -169,6 +169,10 @@ const en = {
   "settings.switch.restarting": "Restarting Spotless…",
   "settings.import": "Import",
   "settings.storage.note": "Every import starts with this choice, and you can change it for that import.",
+  "settings.log": "Troubleshooting",
+  "settings.log.text":
+    "Spotless writes errors to a log on this computer and sends it nowhere. It holds no names of files, folders or tracks.",
+  "settings.log.open": "Open the log folder",
   "setup.loading": "Opening Spotless…",
   "setup.welcome.title": "Welcome to Spotless",
   "setup.welcome.about":
@@ -334,6 +338,7 @@ const en = {
   "error.listChanged": "The list has changed and was loaded again. Try once more.",
   "error.playlistFull": "A playlist holds up to 100,000 tracks, and there is not enough room for these.",
   "error.playlistName": "This name cannot be used. Give the playlist a name of up to 200 characters.",
+  "error.logUnavailable": "The folder of the log could not be opened.",
   "error.pictureRefused":
     "This picture cannot be used. Choose a still PNG, JPEG or WebP picture of up to 32 MB and 25 megapixels.",
 } as const;

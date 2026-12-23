@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// A release has no terminal, so what goes wrong is told to the journal.
+#![deny(clippy::print_stderr, clippy::print_stdout)]
+
 mod commands;
 mod covers;
 mod dialogs;
 mod import;
 mod ipc;
+mod journal;
 mod location;
 mod media_keys;
 mod playlists;
@@ -141,13 +145,14 @@ fn create_main_window(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>
 }
 
 fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    journal::start(app.handle());
     create_main_window(app)?;
     // The roaming folder is not used: a roaming profile would copy the settings, which name a
     // folder of this computer.
     let data_dir = app
         .path()
         .app_local_data_dir()
-        .inspect_err(|error| eprintln!("the local application data folder is unknown: {error}"))
+        .inspect_err(|error| journal::failed("the local application data folder is unknown", error))
         .ok();
     let location = Location::new(data_dir.as_deref());
     let library = Arc::new(SharedLibrary::default());
@@ -162,12 +167,11 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             Arc::clone(&library),
         ),
     )
-    .inspect_err(|error| eprintln!("the player could not be started: {error}"))
+    .inspect_err(|error| journal::failed("the player could not be started", error))
     .ok();
     let tools = Tools::new(data_dir.as_deref());
-    let imports = Imports::new(tools.find());
     let opened = location.start();
-    let state = AppState::new(player, library, location, snapshot, imports, tools);
+    let state = AppState::new(player, library, location, snapshot, Imports::new(), tools);
     match opened {
         Ok(opened) => {
             // A new state has no library yet, so binding cannot fail.
@@ -176,10 +180,13 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         Err(missing) => state.library.miss(missing),
     }
     app.manage(state);
+    let app = app.handle().clone();
+    tauri::async_runtime::spawn(async move { tools::look(&app).await });
     Ok(())
 }
 
 pub fn run() {
+    journal::watch_panics();
     let app = tauri::Builder::default()
         .plugin(navigation_guard())
         .register_asynchronous_uri_scheme_protocol(covers::SCHEME, covers::serve)
@@ -237,6 +244,7 @@ pub fn run() {
             tools::tools_download,
             tools::tools_pick_archive,
             tools::tools_cancel,
+            journal::log_open_folder,
         ])
         .build(tauri::generate_context!())
         .expect("failed to start the application");
@@ -305,7 +313,7 @@ mod tests {
             Arc::new(SharedLibrary::default()),
             Location::new(None),
             Arc::new(Mutex::new(Snapshot::default())),
-            Imports::new(None),
+            Imports::new(),
             Tools::new(None),
         );
         state.bind(library).unwrap();

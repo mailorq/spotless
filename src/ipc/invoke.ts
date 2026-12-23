@@ -29,6 +29,7 @@ export const COMMAND_ERRORS = [
   "listChanged",
   "playlistFull",
   "playlistName",
+  "logUnavailable",
   "pictureRefused",
 ] as const;
 

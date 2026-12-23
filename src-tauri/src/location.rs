@@ -15,6 +15,7 @@ use tauri::{AppHandle, State, WebviewWindow};
 use crate::commands::AppState;
 use crate::dialogs;
 use crate::ipc::{self, CommandError};
+use crate::journal;
 use crate::slot::Slot;
 
 const SETTINGS_FILE: &str = "settings.json";
@@ -65,11 +66,17 @@ fn read_settings(file: &Path) -> Recorded {
     let bytes = match fs::read(file) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Recorded::Nothing,
-        Err(_) => return Recorded::Unreadable,
+        Err(error) => {
+            journal::failed("the settings could not be read", &error);
+            return Recorded::Unreadable;
+        }
     };
     match serde_json::from_slice::<Settings>(&bytes) {
         Ok(settings) if settings.library.is_absolute() => Recorded::Library(settings.library),
-        _ => Recorded::Damaged,
+        _ => {
+            journal::warn("the settings name no library");
+            Recorded::Damaged
+        }
     }
 }
 
@@ -233,17 +240,17 @@ pub fn open_failure(error: &StorageError) -> CommandError {
 /// folder holds now, not when it was offered, so a library an earlier attempt created is opened.
 fn open_or_create(root: &Path) -> Result<Library, CommandError> {
     let state = Library::inspect(root).map_err(|error| {
-        eprintln!("the folder could not be read: {error}");
+        journal::failed("the folder could not be read", &error);
         CommandError::FolderUnavailable
     })?;
     match state {
         FolderState::Library => Library::open(root).map_err(|error| {
-            eprintln!("the library could not be opened: {error}");
+            journal::failed("the library could not be opened", &error);
             open_failure(&error)
         }),
         FolderState::Taken => Err(CommandError::FolderTaken),
         FolderState::Free => Library::create(root).map_err(|error| {
-            eprintln!("the library could not be created: {error}");
+            journal::failed("the library could not be created", &error);
             match error {
                 StorageError::DirectoryNotEmpty => CommandError::FolderTaken,
                 error if error.is_disk_full() => CommandError::NoSpace,
@@ -316,12 +323,12 @@ fn start(paths: Option<&Paths>) -> Result<Library, Missing> {
         Ok(library) => {
             // The library still opens; the next start asks again.
             if let Err(error) = record(paths, &root) {
-                eprintln!("the settings could not be written: {error}");
+                journal::failed("the settings could not be written", &error);
             }
             Ok(library)
         }
         Err(error) => {
-            eprintln!("the library could not be opened: {error}");
+            journal::failed("the library could not be opened", &error);
             Err(Missing::Failed {
                 root: Some(root),
                 error: open_failure(&error),
@@ -518,7 +525,7 @@ pub async fn library_use(
         .await
         .map_err(|_| CommandError::LibraryUnavailable)??;
     let recorded = record(&paths, &place.root).map_err(|error| {
-        eprintln!("the settings could not be written: {error}");
+        journal::failed("the settings could not be written", &error);
         CommandError::StorageFailed
     });
     if open.is_some() {

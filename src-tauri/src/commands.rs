@@ -15,6 +15,7 @@ use crate::ipc::{
     self, AlbumItem, ArtistItem, CommandError, Group, Groups, ListSource, ListStart, Repeat,
     Snapshot, TrackDetails, TrackSummary,
 };
+use crate::journal;
 use crate::location::{Location, SharedLibrary};
 use crate::tools::Tools;
 
@@ -58,7 +59,8 @@ impl AppState {
     pub(crate) fn bind(&self, library: Library) -> Result<(), CommandError> {
         let library = Arc::new(library);
         self.library.set(Arc::clone(&library))?;
-        self.imports.attach(&library);
+        // Fails while ffmpeg is not found; import asks again.
+        let _ = self.imports.ingest(&library);
         Ok(())
     }
 
@@ -95,10 +97,10 @@ impl AppState {
     pub(crate) fn shutdown(&self) {
         // Waited for, so that it removes its partial files.
         if !self.tools.running.stop(IMPORT_SHUTDOWN_TIMEOUT) {
-            eprintln!("the installation of ffmpeg did not stop in time");
+            journal::warn("the installation of ffmpeg did not stop in time");
         }
         if !self.imports.stop(IMPORT_SHUTDOWN_TIMEOUT) {
-            eprintln!("the import did not stop in time");
+            journal::warn("the import did not stop in time");
         }
         let player = self
             .player
@@ -108,12 +110,12 @@ impl AppState {
         if let Some(mut player) = player
             && !player.shutdown(PLAYER_SHUTDOWN_TIMEOUT)
         {
-            eprintln!("the player did not stop in time");
+            journal::warn("the player did not stop in time");
         }
         if let Some(library) = self.library.opened()
             && let Err(error) = library.checkpoint()
         {
-            eprintln!("the library could not be checkpointed: {error}");
+            journal::failed("the library could not be checkpointed", &error);
         }
     }
 }
@@ -505,7 +507,7 @@ mod tests {
             Arc::new(SharedLibrary::default()),
             Location::new(None),
             Arc::new(Mutex::new(Snapshot::default())),
-            Imports::new(None),
+            Imports::new(),
             Tools::new(None),
         );
         let slow = state.begin_play();

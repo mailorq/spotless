@@ -164,10 +164,27 @@ function toolsMissing(): boolean {
   return state === "missing" && offer !== null;
 }
 
+/** The offer is on the screen and nothing was started from it. */
+function offering(): boolean {
+  const { visible, phase } = useToolsStore.getState();
+  return visible && (phase.step === "offer" || phase.step === "declined");
+}
+
+/** Looks again for tools that were missing, and puts the import in the place of the offer. */
+async function importWhenBack() {
+  // During an installation the answer would come only after it.
+  if (!offering()) return;
+  await useToolsStore.getState().check();
+  if (useToolsStore.getState().state !== "ready" || !offering()) return;
+  useToolsStore.setState({ visible: false, phase: OFFER, error: null });
+  openImport();
+}
+
 /** What the import buttons do: without the tools the way leads through the offer to install them. */
 export function openImport() {
   if (toolsMissing()) {
     useToolsStore.getState().show();
+    void importWhenBack();
     return;
   }
   // A success nobody opened the window for is old news once the import opens.
@@ -185,6 +202,20 @@ export async function offerTools(): Promise<boolean> {
   if (useToolsStore.getState().phase.step === "done") useToolsStore.setState({ phase: OFFER });
   useToolsStore.getState().show();
   return true;
+}
+
+/**
+ * Picks the folder to import. Without a working ffmpeg the offer to install it takes the place of
+ * the import, also when ffmpeg stopped working since the import opened.
+ */
+export async function chooseFolder(): Promise<void> {
+  await useImportStore.getState().choose();
+  const { visible, error } = useImportStore.getState();
+  if (!visible || error !== "importUnavailable") return;
+  if (!toolsMissing()) await useToolsStore.getState().check();
+  if (!toolsMissing()) return;
+  useImportStore.setState({ visible: false, error: null });
+  await offerTools();
 }
 
 /** Asks what there is and follows the installation for the lifetime of the window. */

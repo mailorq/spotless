@@ -54,6 +54,7 @@ const COMMANDS: &[&str] = &[
     "tools_download",
     "tools_pick_archive",
     "tools_cancel",
+    "log_open_folder",
 ];
 
 fn main() {

@@ -12,6 +12,10 @@ use zip::ZipArchive;
 
 use crate::builds::Build;
 
+/// Added to the name of the tool folder for the one the new files are written to and for the
+/// old one while it is replaced.
+const STAGING: &str = ".new";
+const PREVIOUS: &str = ".old";
 /// How long a rename of a tool folder is tried while a file in it is open.
 const RENAME_PATIENCE: Duration = Duration::from_secs(10);
 const RENAME_RETRY: Duration = Duration::from_millis(100);
@@ -59,7 +63,7 @@ pub fn install(
     }
     source.rewind().map_err(io_error(archive))?;
 
-    let staging = sibling(dir, ".new");
+    let staging = sibling(dir, STAGING);
     remove_folder(&staging)?;
     fs::create_dir_all(&staging).map_err(io_error(&staging))?;
     let result = unpack(source, archive, build, &staging, cancel)
@@ -129,6 +133,13 @@ fn copy_hashed(
     }
 }
 
+/// Removes what an installation into `dir` leaves beside it when its process is killed. The
+/// caller keeps installations of the folder from running meanwhile.
+pub fn remove_leftovers(dir: &Path) -> Result<(), InstallError> {
+    let staging = remove_folder(&sibling(dir, STAGING));
+    remove_folder(&sibling(dir, PREVIOUS)).and(staging)
+}
+
 fn sibling(dir: &Path, suffix: &str) -> PathBuf {
     let mut path = dir.as_os_str().to_owned();
     path.push(suffix);
@@ -143,7 +154,7 @@ fn replace(
     cancel: &Cancel,
     patience: Duration,
 ) -> Result<(), InstallError> {
-    let previous = sibling(dir, ".old");
+    let previous = sibling(dir, PREVIOUS);
     remove_folder(&previous)?;
     let had_previous = is_folder(dir)?;
     if had_previous {

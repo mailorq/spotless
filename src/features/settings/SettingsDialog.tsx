@@ -4,9 +4,9 @@ import { useT } from "../../i18n";
 import { useLocationStore } from "../../state/location";
 import { Dialog } from "../../ui/Dialog";
 import { Icon } from "../../ui/Icon";
-import { AppearanceSection, ImportSection, LibrarySection } from "./SettingsSections";
+import { AppearanceSection, ImportSection, LibrarySection, LogSection } from "./SettingsSections";
 
-/** Theme, the folder of the library and how imports keep the audio. */
+/** Theme, the folder of the library, how imports keep the audio and the log. */
 export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { t } = useT();
 
@@ -47,6 +47,7 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () =
       <AppearanceSection />
       <LibrarySection />
       <ImportSection />
+      <LogSection />
     </Dialog>
   );
 }
