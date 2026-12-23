@@ -29,6 +29,7 @@ export const COMMAND_ERRORS = [
   "listChanged",
   "playlistFull",
   "playlistName",
+  "pictureRefused",
 ] as const;
 
 export type CommandError = (typeof COMMAND_ERRORS)[number];

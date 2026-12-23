@@ -175,6 +175,18 @@ export function openImport() {
   useImportStore.getState().show();
 }
 
+/**
+ * Leads to the offer after a command found no ffmpeg, which can have gone since the last look.
+ * False when there is none to offer.
+ */
+export async function offerTools(): Promise<boolean> {
+  if (!toolsMissing()) await useToolsStore.getState().check();
+  if (!toolsMissing()) return false;
+  if (useToolsStore.getState().phase.step === "done") useToolsStore.setState({ phase: OFFER });
+  useToolsStore.getState().show();
+  return true;
+}
+
 /** Asks what there is and follows the installation for the lifetime of the window. */
 export function connectTools(): Promise<() => void> {
   const { check, onProgress } = useToolsStore.getState();

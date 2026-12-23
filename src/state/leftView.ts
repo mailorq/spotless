@@ -1,5 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { type ListedTrack, type ListPlace, TOP, useBrowseStore, useTrackList, type View, viewKey } from "./browse";
+import {
+  type ListedTrack,
+  type ListPlace,
+  TOP,
+  useBrowseStore,
+  useTrackList,
+  type View,
+  viewKey,
+  withCount,
+} from "./browse";
 import { libraryVersion } from "./changes";
 import { usePlaylists } from "./library";
 import type { LoadedRows } from "./paged";
@@ -34,9 +43,9 @@ export function leaveView(view: View): LeftView {
   };
 }
 
-/** A playlist can be renamed or deleted while it is not open. */
+/** A playlist can be changed or deleted, and a group can grow, while it is not open. */
 function asItIsNow(view: View): View {
-  if (view.kind !== "playlist") return view;
+  if (view.kind !== "playlist") return withCount(view);
   const { items, complete } = usePlaylists.getState();
   const playlist = items.find(({ id }) => id === view.playlist.id);
   if (playlist) return { kind: "playlist", playlist };

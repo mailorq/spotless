@@ -26,7 +26,7 @@ pub use media::{AudioContainer, AudioProperties};
 pub use model::{
     AddedTracks, AlbumRef, AlbumSummary, AlbumUpdate, ArtistSummary, Duplicates, MAX_TRACK_ARTISTS,
     NewAlbum, NewTrack, Playlist, PlaylistItem, PlaylistTrack, TagUpdate, TextKind, Track,
-    TrackList, normalize_playlist_name, storable_text,
+    TrackList, UngroupedTracks, normalize_playlist_name, storable_text,
 };
 pub use player::{PlaybackStatus, RepeatMode, Volume};
 pub use search::{FoldedText, MAX_QUERY_CHARS, Relevance, SearchQuery, WordSet};

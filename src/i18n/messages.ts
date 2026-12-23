@@ -29,6 +29,7 @@ const en = {
   "library.emptyHint":
     "Import a folder with music. Spotless checks every file and keeps its own copy; the folder stays as it is.",
   "library.viewEmpty": "There are no tracks here.",
+  "library.noAlbum": "No album",
   "playlist.empty": "This playlist is empty",
   "playlist.emptyHint":
     "Select tracks anywhere in your library, open their menu and choose “Add to playlist…”. They play in the order you put them in.",
@@ -79,6 +80,9 @@ const en = {
   "menu.addToPlaylist": "Add to playlist…",
   "menu.removeFromPlaylist": "Remove from this playlist",
   "menu.rename": "Rename…",
+  "menu.chooseCover": "Choose cover…",
+  "menu.changeCover": "Change cover…",
+  "menu.removeCover": "Remove cover",
   "menu.delete": "Delete…",
   "playlist.new": "New playlist",
   "playlist.name": "Name",
@@ -91,6 +95,8 @@ const en = {
   "playlist.deleteText": "Only the playlist goes. Its tracks stay in your library.",
   "playlist.deleteConfirm": "Delete playlist",
   "playlist.deleted": "Playlist “{name}” is deleted",
+  "playlist.coverChosen": "Playlist “{name}” has a new cover",
+  "playlist.coverRemoved": "The cover of playlist “{name}” is removed",
   "playlist.add": "Add to playlist",
   "playlist.find": "Find a playlist",
   "playlist.noMatch": "No playlist has this in its name.",
@@ -106,11 +112,17 @@ const en = {
   "details.title": "Track details",
   "details.artists": "Artists",
   "details.album": "Album",
+  "details.albumArtist": "Album artist",
   "details.disc": "Disc",
   "details.track": "Track number",
   "details.duration": "Duration",
   "details.format": "Format",
   "details.container": "File type",
+  "details.channels": "Channels",
+  "details.mono": "Mono",
+  "details.stereo": "Stereo",
+  "details.size": "Size",
+  "details.added": "Date added",
   "track.unknownArtist": "Unknown artist",
   "track.unknownTitle": "Unknown track",
   "player.label": "Player",
@@ -322,6 +334,8 @@ const en = {
   "error.listChanged": "The list has changed and was loaded again. Try once more.",
   "error.playlistFull": "A playlist holds up to 100,000 tracks, and there is not enough room for these.",
   "error.playlistName": "This name cannot be used. Give the playlist a name of up to 200 characters.",
+  "error.pictureRefused":
+    "This picture cannot be used. Choose a still PNG, JPEG or WebP picture of up to 32 MB and 25 megapixels.",
 } as const;
 
 export type MessageKey = keyof typeof en;
@@ -335,6 +349,7 @@ export interface PluralMessages {
   "artists.count": Plural;
   "playlists.count": Plural;
   "selection.count": Plural;
+  "channels.count": Plural;
   "menu.labelMany": Plural;
   "playlist.newWith": Plural;
   "playlist.duplicatesAll": Plural;
@@ -356,6 +371,7 @@ const enPlurals: PluralMessages = {
   "artists.count": { one: "{count} artist", other: "{count} artists" },
   "playlists.count": { one: "{count} playlist", other: "{count} playlists" },
   "selection.count": { one: "{count} track selected", other: "{count} tracks selected" },
+  "channels.count": { one: "{count} channel", other: "{count} channels" },
   "menu.labelMany": { one: "Actions for {count} track", other: "Actions for {count} tracks" },
   "playlist.newWith": { one: "{count} track goes into it.", other: "{count} tracks go into it." },
   "playlist.duplicatesAll": {

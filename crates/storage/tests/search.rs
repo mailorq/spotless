@@ -31,6 +31,7 @@ fn import(
         track_number: None,
         disc_number: None,
         duration_ms: None,
+        cover: None,
         audio: AudioProperties {
             container: AudioContainer::Flac,
             codec: "flac".into(),
@@ -194,6 +195,7 @@ fn a_search_follows_changes_of_the_library() {
         }),
         track_number: None,
         disc_number: None,
+        cover: None,
     };
     library.update_tags(&[(id, update)], &|| false).unwrap();
     assert_eq!(titles(&library, "untitled"), [""; 0]);
@@ -218,6 +220,7 @@ fn a_search_finds_what_was_committed_before_it_while_others_read_the_names() {
             album: None,
             track_number: None,
             disc_number: None,
+            cover: None,
         };
         library.update_tags(&[(id, update)], &|| false).unwrap();
     };

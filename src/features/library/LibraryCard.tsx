@@ -4,6 +4,7 @@ import { useT } from "../../i18n";
 import type { PlaylistCard } from "../../ipc/playlists";
 import { usePlaylistDialogs } from "../../state/playlistDialogs";
 import { Cover, initialOf } from "../../ui/Cover";
+import { GROUP_TITLE, GroupCover } from "./GroupCover";
 import type { PanelRow } from "./panelRows";
 
 interface LibraryCardProps {
@@ -25,7 +26,7 @@ interface LibraryCardProps {
 }
 
 function useDescription(row: PanelRow): { title: string; caption: string } {
-  const { t } = useT();
+  const { t, tn } = useT();
   switch (row.kind) {
     case "all":
       return { title: t("nav.allTracks"), caption: t("nav.allTracksCaption") };
@@ -38,12 +39,14 @@ function useDescription(row: PanelRow): { title: string; caption: string } {
       };
     case "artist":
       return { title: row.artist.name, caption: t("card.artist") };
+    case "group":
+      return { title: t(GROUP_TITLE[row.group]), caption: tn("tracks.count", row.trackCount) };
     default:
       return { title: "", caption: "" };
   }
 }
 
-/** A playlist, an album or an artist to open, or the offer to load a list of them again. */
+/** A playlist, an album, an artist or a group of tracks to open, or the offer to load a list again. */
 export function LibraryCard({
   row,
   index,
@@ -106,11 +109,14 @@ export function LibraryCard({
       }}
     >
       {row.kind === "all" && <Cover seed="all" size="card" glyph="note" accent />}
-      {row.kind === "playlist" && <Cover seed={row.playlist.id} size="card" glyph="playlist" />}
-      {row.kind === "album" && <Cover seed={row.album.id} size="card" />}
+      {row.kind === "playlist" && (
+        <Cover seed={row.playlist.id} size="card" cover={row.playlist.cover} glyph="playlist" />
+      )}
+      {row.kind === "album" && <Cover seed={row.album.id} size="card" cover={row.album.cover} />}
       {row.kind === "artist" && (
         <Cover seed={row.artist.id} size="card" round letter={initialOf(row.artist.name, locale)} />
       )}
+      {row.kind === "group" && <GroupCover group={row.group} size="card" />}
       {row.kind === "pending" && <span className="card__retry" aria-hidden="true" />}
       <span className={collapsed ? "visually-hidden" : "card__text"}>
         {row.kind === "pending" ? (

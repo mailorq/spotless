@@ -25,6 +25,18 @@ export interface TrackSummary {
   bitrateKbps: number | null;
   sampleRateHz: number | null;
   lossless: boolean;
+  /** The picture of the file, otherwise the cover of its album. */
+  cover: string | null;
+}
+
+/** What the details of a track show besides its row. */
+export interface TrackFacts {
+  track: TrackSummary;
+  albumArtist: string | null;
+  year: number | null;
+  channels: number | null;
+  sizeBytes: number;
+  addedAtMs: number;
 }
 
 export interface AlbumItem {
@@ -33,6 +45,8 @@ export interface AlbumItem {
   artist: string | null;
   year: number | null;
   trackCount: number;
+  /** That of its first track with a picture. */
+  cover: string | null;
 }
 
 export interface ArtistItem {
@@ -40,6 +54,12 @@ export interface ArtistItem {
   name: string;
   trackCount: number;
 }
+
+/** The tracks that no album and no artist lists. */
+export type Group = "noAlbum" | "noArtist";
+
+/** How many tracks each group has. */
+export type GroupCounts = Record<Group, number>;
 
 export interface Found<T> {
   /** The best matches, at most as many as were asked for. */
@@ -71,6 +91,12 @@ export const library = {
   /** The tracks an artist is credited on, in the order they were added. */
   artistTracks: (artist: string, limit: number, offset: number) =>
     call<TrackSummary[]>("library_artist_tracks", { artist, limit, offset }),
+  groups: () => call<GroupCounts>("library_groups"),
+  /** The tracks of a group in the order they were added. */
+  groupTracks: (group: Group, limit: number, offset: number) =>
+    call<TrackSummary[]>("library_group_tracks", { group, limit, offset }),
+  /** Fails with `listChanged` when the track is gone. */
+  trackFacts: (track: string) => call<TrackFacts>("library_track_details", { track }),
   /**
    * The best `limit` albums, artists and playlists for what the user typed. Two searches may be
    * answered in either order.

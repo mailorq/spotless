@@ -22,6 +22,8 @@ describe("playlist commands", () => {
     await playlists.remove("pl-1", [4, 7]);
     await playlists.move("pl-1", [4, 7], 9);
     await playlists.move("pl-1", [4], null);
+    await playlists.chooseCover("pl-1");
+    await playlists.removeCover("pl-1");
     expect(invokeMock.mock.calls).toEqual([
       ["playlist_list", { limit: 500, offset: 0 }],
       ["playlist_tracks", { playlist: "pl-1", limit: 500, offset: 1000 }],
@@ -32,6 +34,8 @@ describe("playlist commands", () => {
       ["playlist_remove", { playlist: "pl-1", items: [4, 7] }],
       ["playlist_move", { playlist: "pl-1", items: [4, 7], before: 9 }],
       ["playlist_move", { playlist: "pl-1", items: [4], before: null }],
+      ["playlist_choose_cover", { playlist: "pl-1" }],
+      ["playlist_remove_cover", { playlist: "pl-1" }],
     ]);
   });
 
@@ -40,5 +44,7 @@ describe("playlist commands", () => {
       invokeMock.mockRejectedValueOnce(code);
       await expect(playlists.create("Road", [])).rejects.toBe(code);
     }
+    invokeMock.mockRejectedValueOnce("pictureRefused");
+    await expect(playlists.chooseCover("pl-1")).rejects.toBe("pictureRefused");
   });
 });

@@ -222,6 +222,22 @@ impl Pool {
         Ok(outcome)
     }
 
+    /// Moves a staged copy to `target` outside the pool, over a file that is there.
+    pub(crate) fn place(&self, mut staged: StagedFile, target: &Path) -> Result<()> {
+        let source = staged
+            .path
+            .take()
+            .ok_or(StorageError::CorruptValue("staged file"))?;
+        if let Err(error) = fs::rename(&source, target) {
+            staged.path = Some(source);
+            return Err(io_error(target)(error));
+        }
+        if let Some(directory) = target.parent() {
+            sync_directory(directory);
+        }
+        Ok(())
+    }
+
     pub(crate) fn file_state(
         &self,
         hash: &ContentHash,
@@ -330,12 +346,17 @@ fn write_and_hash(path: &Path, reader: &mut dyn Read) -> Result<(ContentHash, u6
     Ok((ContentHash::from_bytes(*hasher.finalize().as_bytes()), size))
 }
 
-fn remove_if_present(path: &Path) -> Result<()> {
+pub(crate) fn remove_if_present(path: &Path) -> Result<()> {
     match fs::remove_file(path) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
         Err(source) => Err(io_error(path)(source)),
     }
+}
+
+/// The hash a file has in the library.
+pub fn content_hash(path: &Path) -> Result<ContentHash> {
+    Ok(hash_file(path)?.0)
 }
 
 pub(crate) fn hash_file(path: &Path) -> Result<(ContentHash, u64)> {
@@ -345,7 +366,7 @@ pub(crate) fn hash_file(path: &Path) -> Result<(ContentHash, u64)> {
     Ok((ContentHash::from_bytes(*hasher.finalize().as_bytes()), size))
 }
 
-fn file_state(path: &Path) -> Result<FileState> {
+pub(crate) fn file_state(path: &Path) -> Result<FileState> {
     match fs::symlink_metadata(path) {
         Ok(metadata) if metadata.is_file() && !is_reparse_point(&metadata) => Ok(FileState::File {
             size_bytes: metadata.len(),
@@ -354,6 +375,11 @@ fn file_state(path: &Path) -> Result<FileState> {
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(FileState::Missing),
         Err(source) => Err(io_error(path)(source)),
     }
+}
+
+pub(crate) fn is_plain_directory(path: &Path) -> bool {
+    fs::symlink_metadata(path)
+        .is_ok_and(|metadata| metadata.is_dir() && !is_reparse_point(&metadata))
 }
 
 pub(crate) fn ensure_plain_directory(path: &Path) -> Result<()> {

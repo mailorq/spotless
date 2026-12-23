@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The field and the results together, with the view they replace.
+import { mockConvertFileSrc } from "@tauri-apps/api/mocks";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { Notices } from "../../app/Notices";
 import { OpenView } from "../../app/OpenView";
@@ -133,6 +134,21 @@ describe("searching the library", () => {
     expect(names(cardsOf("Playlists"))).toEqual(["Playlist pl0, Playlist", "Playlist pl1, Playlist"]);
     expect(screen.getByRole("grid", { name: "Results for “blue”" })).toHaveAttribute("aria-rowcount", "41");
     expect(rows()[0]).toHaveTextContent("Track t0");
+  });
+
+  it("shows the covers of what was found", async () => {
+    mockConvertFileSrc("windows");
+    vi.mocked(library.search).mockResolvedValue({
+      trackCount: 1,
+      albums: { items: [album("al0", { cover: "c1" })], total: 1 },
+      artists: { items: [artist("ar0")], total: 1 },
+      playlists: { items: [playlist("pl0", { cover: "c2" })], total: 1 },
+    });
+    await search("blue");
+    const picture = (kind: string) => cardsOf(kind)[0]!.querySelector("img")?.getAttribute("src");
+    expect(picture("Albums")).toBe("http://cover.localhost/c1-small");
+    expect(picture("Artists")).toBeUndefined();
+    expect(picture("Playlists")).toBe("http://cover.localhost/c2-small");
   });
 
   it("keeps the old results until the new ones arrive", async () => {

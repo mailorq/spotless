@@ -20,6 +20,7 @@ export function track(id: string, overrides: Partial<TrackSummary> = {}): TrackS
     bitrateKbps: null,
     sampleRateHz: 44_100,
     lossless: true,
+    cover: null,
     ...overrides,
   };
 }
@@ -30,7 +31,7 @@ export function tracks(count: number, from = 0): TrackSummary[] {
 }
 
 export function playlist(id: string, overrides: Partial<PlaylistCard> = {}): PlaylistCard {
-  return { id, name: `Playlist ${id}`, trackCount: 3, ...overrides };
+  return { id, name: `Playlist ${id}`, trackCount: 3, cover: null, ownCover: false, ...overrides };
 }
 
 /** Playlist entries numbered from 1 in the order of the tracks, as the playlist command answers. */
@@ -44,7 +45,7 @@ export function listed(items: readonly TrackSummary[]): ListedTrack[] {
 }
 
 export function album(id: string, overrides: Partial<AlbumItem> = {}): AlbumItem {
-  return { id, title: `Album ${id}`, artist: "Artist", year: 2001, trackCount: 10, ...overrides };
+  return { id, title: `Album ${id}`, artist: "Artist", year: 2001, trackCount: 10, cover: null, ...overrides };
 }
 
 export function artist(id: string, overrides: Partial<ArtistItem> = {}): ArtistItem {

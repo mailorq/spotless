@@ -5,6 +5,8 @@ import { createPortal } from "react-dom";
 export interface MenuItem {
   key: string;
   label: string;
+  /** Stays in the menu and can be reached, but does nothing. */
+  disabled?: boolean;
   onSelect: () => void;
 }
 
@@ -94,7 +96,9 @@ export function Menu({ label, title, items, x, y, onClose }: MenuProps) {
           role="menuitem"
           tabIndex={-1}
           className="menu__item"
+          aria-disabled={item.disabled || undefined}
           onClick={() => {
+            if (item.disabled) return;
             onClose(true);
             item.onSelect();
           }}

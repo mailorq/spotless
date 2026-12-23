@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { create } from "zustand";
 import { commandError, type CommandError } from "../ipc/invoke";
 import {
   type AddOutcome,
@@ -15,10 +16,11 @@ import {
   useBrowseStore,
   useTrackList,
 } from "./browse";
-import { changesFollow, inTurn } from "./changes";
+import { changesFollow, inTurn, libraryChanged } from "./changes";
 import { usePlaylists } from "./library";
 import { useNoticeStore } from "./notices";
 import { moveRows, type Place } from "./reorder";
+import { offerTools } from "./tools";
 
 /** A move that waits for the changes before it. */
 interface UnsentMove {
@@ -48,6 +50,23 @@ function editCard(id: string, change: (card: PlaylistCard) => PlaylistCard) {
   if (open?.id === id && !list.items.some((card) => card.id === id)) updateOpenPlaylist(change(open));
   list.edit((cards) => cards.map((card) => (card.id === id ? change(card) : card)));
 }
+
+/** A playlist without a chosen cover shows that of its first track, so the open one follows its rows. */
+function followFirstTrack() {
+  const open = openPlaylist();
+  if (open === null || open.ownCover) return;
+  const { items, complete } = useTrackList.getState();
+  const [first] = items;
+  // The row that comes first is still on its way.
+  if (first === undefined && !complete) return;
+  const cover = first?.track.cover ?? null;
+  if (cover !== open.cover) editCard(open.id, (card) => ({ ...card, cover }));
+}
+
+useTrackList.subscribe((list, before) => {
+  // Rows that come together with their view can be older than the card, and are read again then.
+  if (list.source === before.source && list.items !== before.items) followFirstTrack();
+});
 
 /** Takes a playlist that is gone off the screen. */
 function forget(id: string) {
@@ -133,15 +152,76 @@ export function addToPlaylist(id: string, trackIds: string[], duplicates: OnDupl
     fits(trackIds);
     const outcome = await playlists.add(id, trackIds, duplicates);
     if (outcome.added > 0) {
+      const wasEmpty = usePlaylists.getState().items.some((card) => card.id === id && card.trackCount === 0);
       editCard(id, (card) => ({ ...card, trackCount: card.trackCount + outcome.added }));
       if (isOpen(id)) {
         // A row moved to the end meanwhile will be behind the added ones, not among the loaded rows.
         if (changesFollow()) void useTrackList.getState().refresh();
         else useTrackList.getState().edit((rows) => rows, true);
       }
+      // It has a first track now, and with it a cover.
+      if (wasEmpty) void usePlaylists.getState().refresh();
     }
     return outcome;
   });
+}
+
+/** One cover is changed at a time: the system shows one file dialog, and a picture takes a moment to convert. */
+export const useCoverChange = create<{ running: boolean }>(() => ({ running: false }));
+
+/** Runs the only change of a cover there is. Null when another one runs, and when nothing was changed. */
+async function changeCover(change: () => Promise<PlaylistCard | null>): Promise<PlaylistCard | null> {
+  if (useCoverChange.getState().running) return null;
+  useCoverChange.setState({ running: true });
+  try {
+    return await change();
+  } catch (reason) {
+    const code = commandError(reason);
+    if (code !== "importUnavailable" || !(await offerTools())) useNoticeStore.getState().fail(code);
+    return null;
+  } finally {
+    useCoverChange.setState({ running: false });
+  }
+}
+
+/** Whether the playlist was deleted: a list that is loaded to its end does not have it. */
+function isGone(id: string): boolean {
+  const { items, complete } = usePlaylists.getState();
+  return complete && !items.some((card) => card.id === id);
+}
+
+function showCover({ id, cover, ownCover }: PlaylistCard) {
+  // Its name and count can be older than the changes that were shown while this one waited.
+  editCard(id, (card) => ({ ...card, cover, ownCover }));
+  followFirstTrack();
+}
+
+/**
+ * Lets the user pick a picture for the cover. Not sent in turn with the other changes: they, and
+ * every list that is read, would wait for as long as the file dialog is open.
+ */
+export function choosePlaylistCover(id: string): Promise<PlaylistCard | null> {
+  return changeCover(async () => {
+    const chosen = await playlists.chooseCover(id).catch((reason) => {
+      followRefusal(id, commandError(reason));
+      throw reason;
+    });
+    if (chosen === null || isGone(id)) return null;
+    showCover(chosen);
+    libraryChanged();
+    return chosen;
+  });
+}
+
+/** Takes the chosen cover away; the playlist shows that of its first track again. */
+export function removePlaylistCover(id: string): Promise<PlaylistCard | null> {
+  return changeCover(() =>
+    send(id, async () => {
+      const card = await playlists.removeCover(id);
+      showCover(card);
+      return card;
+    }),
+  );
 }
 
 /** Loads a playlist again whose rows show a change that was not made. */

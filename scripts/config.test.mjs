@@ -21,7 +21,7 @@ const PRODUCTION_CSP = [
   "default-src 'self'",
   "script-src 'self'",
   "style-src 'self'",
-  "img-src 'self' data:",
+  "img-src 'self' data: cover: http://cover.localhost",
   "connect-src 'self' ipc: http://ipc.localhost",
   "base-uri 'none'",
   "form-action 'none'",
@@ -33,7 +33,7 @@ const DEVELOPMENT_CSP = [
   "default-src 'self'",
   "script-src 'self'",
   "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data:",
+  "img-src 'self' data: cover: http://cover.localhost",
   "connect-src 'self' ipc: http://ipc.localhost ws://127.0.0.1:1420",
   "base-uri 'none'",
   "form-action 'none'",
@@ -173,9 +173,13 @@ describe("license metadata", () => {
     expect(tauriConfig.bundle.license).toBe(workspaceLicense);
   });
 
-  it("ships the license and the disclaimer with the bundle", () => {
+  it("ships the license, the disclaimer and the picture of the media overlay with the bundle", () => {
     expect(tauriConfig.bundle.licenseFile).toBe("../LICENSE");
-    expect(tauriConfig.bundle.resources).toEqual({ "../LICENSE": "LICENSE", "../DISCLAIMER.md": "DISCLAIMER.md" });
+    expect(tauriConfig.bundle.resources).toEqual({
+      "icons/128x128@2x.png": "icon.png",
+      "../LICENSE": "LICENSE",
+      "../DISCLAIMER.md": "DISCLAIMER.md",
+    });
   });
 
   it("adds the generated third-party notice only through the release configuration", () => {

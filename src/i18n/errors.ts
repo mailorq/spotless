@@ -30,6 +30,7 @@ export const ERROR_MESSAGE: Record<CommandError, MessageKey> = {
   listChanged: "error.listChanged",
   playlistFull: "error.playlistFull",
   playlistName: "error.playlistName",
+  pictureRefused: "error.pictureRefused",
 };
 
 /** The same for actions on tracks and playlists, where a refused argument is not about a folder. */

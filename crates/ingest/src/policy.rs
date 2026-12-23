@@ -22,6 +22,8 @@ pub struct Limits {
     /// Embedded pictures besides the audio stream. ffprobe and ffmpeg decode every picture
     /// before the rules see them and keep them all in memory at once.
     pub max_covers: usize,
+    /// The size of a picture a cover is made from.
+    pub max_picture_bytes: u64,
     pub probe_timeout: Duration,
     /// Remuxing and transcoding get at least this long, and more for long files.
     pub min_process_timeout: Duration,
@@ -42,6 +44,7 @@ impl Default for Limits {
             max_kbps: 768 * 8 * 64,
             max_cover_pixels: 25_000_000,
             max_covers: 3,
+            max_picture_bytes: 32 << 20,
             probe_timeout: Duration::from_secs(30),
             min_process_timeout: Duration::from_secs(60),
             min_speed: 5,
@@ -73,6 +76,8 @@ pub(crate) struct Plan {
     pub(crate) sample_rate: u32,
     pub(crate) channels: u32,
     pub(crate) bits: Option<u32>,
+    /// The streams of the embedded pictures.
+    pub(crate) pictures: Vec<u32>,
 }
 
 const PCM: [&str; 6] = [
@@ -141,7 +146,7 @@ pub(crate) fn plan(
     if others.len() > limits.max_covers {
         return Err(Rejection::ExtraStreams);
     }
-    for other in others {
+    for other in &others {
         let cover = other.kind == StreamKind::Video
             && other.attached_picture
             && COVER_CODECS.contains(&other.codec.as_str());
@@ -210,6 +215,7 @@ pub(crate) fn plan(
         sample_rate,
         channels,
         bits: stream.bits,
+        pictures: others.iter().map(|picture| picture.index).collect(),
     })
 }
 
@@ -376,7 +382,7 @@ mod tests {
             Err(Rejection::MultipleAudioStreams)
         );
         let plan = decide(SourceFormat::Mp3, vec![audio("mp3"), cover(3000, 3000)]).unwrap();
-        assert_eq!(plan.stream, 0);
+        assert_eq!((plan.stream, plan.pictures), (0, vec![1]));
 
         let mut video = cover(1920, 1080);
         video.attached_picture = false;

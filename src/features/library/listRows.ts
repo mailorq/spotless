@@ -11,8 +11,7 @@ export function expectedTracks(view: View): number | null {
   if (view.kind === "playlist") return view.playlist.trackCount;
   if (view.kind === "album") return view.album.trackCount;
   if (view.kind === "artist") return view.artist.trackCount;
-  if (view.kind === "search") return view.trackCount;
-  return null;
+  return view.kind === "all" ? null : view.trackCount;
 }
 
 /**

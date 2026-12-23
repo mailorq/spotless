@@ -114,7 +114,7 @@ export function PlaylistPicker({ busy, onPick, onNew }: PlaylistPickerProps) {
                     }
                   }}
                 >
-                  <Cover seed={playlist.id} size="row" glyph="playlist" />
+                  <Cover seed={playlist.id} size="row" cover={playlist.cover} glyph="playlist" />
                   <span className="card__text">
                     <span className="card__title">{playlist.name}</span>
                     <span className="card__caption">{count}</span>

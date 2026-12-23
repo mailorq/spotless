@@ -3,28 +3,42 @@ use std::collections::HashSet;
 
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use spotless_core::{
-    AddedTracks, Duplicates, Playlist, PlaylistId, PlaylistItem, PlaylistItemId, PlaylistTrack,
-    TrackId,
+    AddedTracks, ContentHash, Duplicates, Playlist, PlaylistId, PlaylistItem, PlaylistItemId,
+    PlaylistTrack, TrackId,
 };
 
+use crate::covers;
 use crate::db;
 use crate::error::{Result, StorageError};
-use crate::store::{self, parse_column, sql_index};
+use crate::store::{self, parse_column, parse_optional_column, sql_index};
 
 /// The most entries one playlist holds.
 pub const MAX_PLAYLIST_ITEMS: usize = 100_000;
 
 const PLAYLIST_SELECT: &str = "SELECT p.id, p.name, p.created_at_ms, p.updated_at_ms, \
-     (SELECT count(*) FROM playlist_items i WHERE i.playlist_id = p.id) FROM playlists p";
+     (SELECT count(*) FROM playlist_items i WHERE i.playlist_id = p.id), p.cover_hash \
+     FROM playlists p";
 
+/// The cover is the one the user chose only.
 fn playlist_from_row(row: &Row<'_>) -> rusqlite::Result<Playlist> {
+    let cover: Option<ContentHash> = parse_optional_column(row, 5)?;
     Ok(Playlist {
         id: parse_column(row, 0)?,
         name: row.get(1)?,
         created_at_ms: row.get(2)?,
         updated_at_ms: row.get(3)?,
         item_count: row.get(4)?,
+        cover,
+        own_cover: cover.is_some(),
     })
+}
+
+fn with_cover(connection: &Connection, playlist: Playlist) -> Result<Playlist> {
+    if playlist.own_cover {
+        return Ok(playlist);
+    }
+    let cover = covers::of_first_track(connection, &playlist.id.to_string())?;
+    Ok(Playlist { cover, ..playlist })
 }
 
 pub(crate) fn create(
@@ -54,22 +68,49 @@ pub(crate) fn rename(
     get(transaction, id)?.ok_or(StorageError::NotFound("playlist"))
 }
 
-pub(crate) fn delete(transaction: &Transaction<'_>, id: PlaylistId) -> Result<()> {
-    let changed = transaction.execute("DELETE FROM playlists WHERE id = ?1", [id.to_string()])?;
-    if changed == 0 {
-        return Err(StorageError::NotFound("playlist"));
-    }
-    Ok(())
+/// Returns the cover the user had chosen for it.
+pub(crate) fn delete(transaction: &Transaction<'_>, id: PlaylistId) -> Result<Option<ContentHash>> {
+    let cover = chosen_cover(transaction, id)?;
+    transaction.execute("DELETE FROM playlists WHERE id = ?1", [id.to_string()])?;
+    Ok(cover)
+}
+
+fn chosen_cover(connection: &Connection, id: PlaylistId) -> Result<Option<ContentHash>> {
+    connection
+        .query_row(
+            "SELECT cover_hash FROM playlists WHERE id = ?1",
+            [id.to_string()],
+            |row| parse_optional_column(row, 0),
+        )
+        .optional()?
+        .ok_or(StorageError::NotFound("playlist"))
+}
+
+/// Sets the cover the user chose, or takes it away; returns the one it had before.
+pub(crate) fn set_cover(
+    transaction: &Transaction<'_>,
+    id: PlaylistId,
+    cover: Option<&ContentHash>,
+) -> Result<Option<ContentHash>> {
+    let before = chosen_cover(transaction, id)?;
+    transaction.execute(
+        "UPDATE playlists SET cover_hash = ?2, updated_at_ms = ?3 WHERE id = ?1",
+        params![id.to_string(), cover.map(ContentHash::to_hex), db::now_ms()],
+    )?;
+    Ok(before)
 }
 
 pub(crate) fn get(connection: &Connection, id: PlaylistId) -> Result<Option<Playlist>> {
-    Ok(connection
+    let playlist = connection
         .query_row(
             &format!("{PLAYLIST_SELECT} WHERE p.id = ?1"),
             [id.to_string()],
             playlist_from_row,
         )
-        .optional()?)
+        .optional()?;
+    playlist
+        .map(|playlist| with_cover(connection, playlist))
+        .transpose()
 }
 
 /// Playlists in the order they were created.
@@ -77,10 +118,13 @@ pub(crate) fn list(connection: &Connection, limit: u32, offset: u32) -> Result<V
     let mut statement = connection.prepare_cached(&format!(
         "{PLAYLIST_SELECT} ORDER BY p.created_at_ms, p.id LIMIT ?1 OFFSET ?2"
     ))?;
-    let playlists = statement
+    let playlists: Vec<Playlist> = statement
         .query_map([limit, offset], playlist_from_row)?
         .collect::<rusqlite::Result<_>>()?;
-    Ok(playlists)
+    playlists
+        .into_iter()
+        .map(|playlist| with_cover(connection, playlist))
+        .collect()
 }
 
 fn ensure_playlist(connection: &Connection, id: &str) -> Result<()> {

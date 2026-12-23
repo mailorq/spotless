@@ -111,14 +111,58 @@ pub(crate) fn probe(
     limits: &Limits,
     cancel: &Cancel,
 ) -> Result<Probe, IngestError> {
+    let tag_keys = spotless_metadata::TAG_KEYS.join(",");
+    let entries = format!("{ENTRIES}:format_tags={tag_keys}:stream_tags={tag_keys}");
+    let options = ["-show_entries", &entries];
+    show(ffprobe, path, format, &options, temp, limits, cancel)
+}
+
+/// The stream of the picture the file marks as its front cover. ffmpeg gives the kind of a
+/// picture as the tag `comment`; asked for the audio as well, that could be a long text.
+pub(crate) fn front_cover(
+    ffprobe: &Tool,
+    path: &Path,
+    format: SourceFormat,
+    temp: &Path,
+    limits: &Limits,
+    cancel: &Cancel,
+) -> Result<Option<u32>, IngestError> {
+    let options = [
+        "-select_streams",
+        "v",
+        "-show_entries",
+        "stream=index:stream_tags=comment",
+    ];
+    let pictures = show(ffprobe, path, format, &options, temp, limits, cancel)?;
+    Ok(front_cover_of(&pictures))
+}
+
+fn front_cover_of(pictures: &Probe) -> Option<u32> {
+    let front = |(key, value): &(String, String)| {
+        key.eq_ignore_ascii_case("comment") && value == "Cover (front)"
+    };
+    pictures
+        .streams
+        .iter()
+        .find(|stream| stream.tags.iter().any(front))
+        .map(|stream| stream.index)
+}
+
+fn show(
+    ffprobe: &Tool,
+    path: &Path,
+    format: SourceFormat,
+    options: &[&str],
+    temp: &Path,
+    limits: &Limits,
+    cancel: &Cancel,
+) -> Result<Probe, IngestError> {
     let mut args: Vec<OsString> = ["-hide_banner", "-loglevel", "error"]
         .iter()
         .map(OsString::from)
         .collect();
     args.extend(input_args(path, format, limits));
-    let tag_keys = spotless_metadata::TAG_KEYS.join(",");
-    let entries = format!("{ENTRIES}:format_tags={tag_keys}:stream_tags={tag_keys}");
-    args.extend(["-of", "json", "-show_entries", &entries].map(OsString::from));
+    args.extend(["-of", "json"].iter().chain(options).map(OsString::from));
     let args: Vec<&OsStr> = args.iter().map(OsString::as_os_str).collect();
     let run_limits = RunLimits {
         timeout: limits.probe_timeout,
@@ -295,6 +339,23 @@ mod tests {
         assert!(!stream.attached_picture);
         assert_eq!((probe.duration, probe.bit_rate), (None, None));
         assert_eq!(parse(b"{}").unwrap().streams, Vec::new());
+    }
+
+    #[test]
+    fn the_front_cover_is_known_by_its_kind() {
+        let front = |json: &str| front_cover_of(&parse(json.as_bytes()).unwrap());
+        assert_eq!(
+            front(
+                r#"{"streams": [{"index": 1, "tags": {"comment": "Cover (back)"}}, {"index": 2},
+                    {"index": 3, "tags": {"comment": "Cover (front)"}}]}"#
+            ),
+            Some(3)
+        );
+        assert_eq!(
+            front(r#"{"streams": [{"index": 1, "tags": {"title": "Cover (front)"}}]}"#),
+            None
+        );
+        assert_eq!(front("{}"), None);
     }
 
     #[test]

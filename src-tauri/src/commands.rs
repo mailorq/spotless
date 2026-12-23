@@ -12,8 +12,8 @@ use tauri::State;
 
 use crate::import::Imports;
 use crate::ipc::{
-    self, AlbumItem, ArtistItem, CommandError, ListSource, ListStart, Repeat, Snapshot,
-    TrackSummary,
+    self, AlbumItem, ArtistItem, CommandError, Group, Groups, ListSource, ListStart, Repeat,
+    Snapshot, TrackDetails, TrackSummary,
 };
 use crate::location::{Location, SharedLibrary};
 use crate::tools::Tools;
@@ -346,6 +346,49 @@ pub fn library_artist_tracks(
     Ok(tracks.iter().map(ipc::track_summary).collect())
 }
 
+/// Runs on the async runtime, like `library_tracks`.
+#[tauri::command(async)]
+pub fn library_groups(state: State<'_, AppState>) -> Result<Groups, CommandError> {
+    let tracks = library(&state)?
+        .ungrouped_tracks()
+        .map_err(|_| CommandError::StorageFailed)?;
+    Ok(tracks.into())
+}
+
+/// Runs on the async runtime, like `library_tracks`.
+#[tauri::command(async)]
+pub fn library_group_tracks(
+    state: State<'_, AppState>,
+    group: Group,
+    limit: u32,
+    offset: u32,
+) -> Result<Vec<TrackSummary>, CommandError> {
+    let limit = ipc::page(limit)?;
+    let library = library(&state)?;
+    let tracks = match group {
+        Group::NoAlbum => library.tracks_without_album(limit, offset),
+        Group::NoArtist => library.tracks_without_artist(limit, offset),
+    };
+    let tracks = tracks.map_err(|_| CommandError::StorageFailed)?;
+    Ok(tracks.iter().map(ipc::track_summary).collect())
+}
+
+/// Runs on the async runtime, like `library_tracks`.
+#[tauri::command(async)]
+pub fn library_track_details(
+    state: State<'_, AppState>,
+    track: String,
+) -> Result<TrackDetails, CommandError> {
+    let track: TrackId = track.parse().map_err(|_| CommandError::InvalidInput)?;
+    let track = library(&state)?
+        .track(track)
+        .map_err(|_| CommandError::StorageFailed)?;
+    track
+        .as_ref()
+        .map(ipc::track_details)
+        .ok_or(CommandError::ListChanged)
+}
+
 #[cfg(test)]
 mod tests {
     use spotless_core::{AudioContainer, AudioProperties, NewTrack};
@@ -360,6 +403,7 @@ mod tests {
             track_number: None,
             disc_number: None,
             duration_ms: None,
+            cover: None,
             audio: AudioProperties {
                 container: AudioContainer::Flac,
                 codec: "flac".into(),

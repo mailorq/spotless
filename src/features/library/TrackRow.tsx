@@ -99,7 +99,7 @@ export const TrackRow = memo(function TrackRow({
       )}
       <span role="gridcell" className="tracks__main">
         <span className="tracks__cover">
-          <Cover seed={track.albumId ?? track.id} size="row" />
+          <Cover seed={track.albumId ?? track.id} size="row" cover={track.cover} />
           <button
             type="button"
             tabIndex={-1}

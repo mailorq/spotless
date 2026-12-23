@@ -13,6 +13,7 @@ fn track(container: AudioContainer) -> NewTrack {
         track_number: None,
         disc_number: None,
         duration_ms: None,
+        cover: None,
         audio: AudioProperties {
             container,
             codec: container.extension().into(),

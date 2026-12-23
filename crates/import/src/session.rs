@@ -6,12 +6,15 @@ use std::sync::{Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use spotless_core::{AlbumUpdate, NewAlbum, NewTrack, TagUpdate, TextKind, TrackId, storable_text};
+use spotless_core::{
+    AlbumUpdate, ContentHash, NewAlbum, NewTrack, TagUpdate, TextKind, TrackId, storable_text,
+};
 use spotless_ingest::{Ingest, IngestError, Ingested, Rejection, StorageMode};
 use spotless_sidecar::Cancel;
 use spotless_storage::{Library, StorageError};
 
 use crate::compilation::{Member, shared_albums};
+use crate::cover::Covers;
 use crate::folder_playlist::listening_order;
 use crate::scan::Candidate;
 
@@ -97,6 +100,7 @@ pub fn import(
     cancel: &Cancel,
     progress: &(dyn Fn(Progress) + Sync),
 ) -> ImportReport {
+    let covers = Covers::new(ingest, library, cancel);
     let next = AtomicUsize::new(0);
     let stopping = AtomicBool::new(false);
     let report = Mutex::new(ImportReport {
@@ -117,7 +121,7 @@ pub fn import(
             let Some(candidate) = candidates.get(index) else {
                 return;
             };
-            let mut outcome = import_one(candidate, ingest, library, mode, cancel);
+            let mut outcome = import_one(candidate, ingest, library, &covers, mode, cancel);
             if let Outcome::Imported(file) | Outcome::Duplicate(file) = &mut outcome {
                 file.index = index;
             }
@@ -149,6 +153,7 @@ pub fn import(
     if report.stopped.is_none() {
         apply_tags(library, seen, cancel, &mut report);
     }
+    covers.discard_unused();
     report.refused.sort_by(|a, b| a.0.cmp(&b.0));
     report.failed.sort_by(|a, b| a.0.cmp(&b.0));
     progress(report.progress);
@@ -223,6 +228,7 @@ fn apply_tags(library: &Library, mut seen: Vec<Seen>, cancel: &Cancel, report: &
                 album: merge_albums(file.tags.album.clone(), tags.album),
                 track_number: file.tags.track_number.or(tags.track_number),
                 disc_number: file.tags.disc_number.or(tags.disc_number),
+                cover: file.tags.cover.or(tags.cover),
             });
         // A copy elsewhere knows less of the album than the folder does. A new track holds
         // the year of whichever copy was stored first, so the folder's lack of one is
@@ -318,6 +324,7 @@ fn import_one(
     candidate: &Candidate,
     ingest: &Ingest,
     library: &Library,
+    covers: &Covers,
     mode: StorageMode,
     cancel: &Cancel,
 ) -> Outcome {
@@ -333,14 +340,19 @@ fn import_one(
         Err(IngestError::Tool(_)) => return Outcome::Failed(Failure::Tool),
         Err(IngestError::Io { .. }) => return Outcome::Failed(Failure::Io),
     };
-    let track = new_track(&ingested, &candidate.relative);
+    let cover = match ingested.picture().map(|picture| covers.keep(picture)) {
+        Some(Ok(cover)) => cover,
+        Some(Err(stop)) => return Outcome::Stopped(stop),
+        None => None,
+    };
+    let track = new_track(&ingested, &candidate.relative, cover);
     let seen = |track_id, created| {
         Box::new(Seen {
             stand_in: track.title.clone(),
             index: 0,
             track: track_id,
             created,
-            tags: stated_tags(&ingested),
+            tags: stated_tags(&ingested, cover),
             member: member(&ingested, &candidate.relative, track_id),
             relative: candidate.relative.clone(),
         })
@@ -354,7 +366,7 @@ fn import_one(
 }
 
 /// The tags the file states, without the stand-ins of `new_track`.
-fn stated_tags(ingested: &Ingested) -> TagUpdate {
+fn stated_tags(ingested: &Ingested, cover: Option<ContentHash>) -> TagUpdate {
     let tags = &ingested.tags;
     TagUpdate {
         title: tags.title.clone(),
@@ -366,6 +378,7 @@ fn stated_tags(ingested: &Ingested) -> TagUpdate {
         }),
         track_number: tags.track_number,
         disc_number: tags.disc_number,
+        cover,
     }
 }
 
@@ -406,7 +419,11 @@ fn member(ingested: &Ingested, relative: &Path, content: TrackId) -> Option<Memb
 
 /// The metadata of a checked file: its tags, with the file name as the title where the tags
 /// have none.
-pub(crate) fn new_track(ingested: &Ingested, relative: &Path) -> NewTrack {
+pub(crate) fn new_track(
+    ingested: &Ingested,
+    relative: &Path,
+    cover: Option<ContentHash>,
+) -> NewTrack {
     let tags = &ingested.tags;
     let title = tags
         .title
@@ -433,6 +450,7 @@ pub(crate) fn new_track(ingested: &Ingested, relative: &Path) -> NewTrack {
         track_number: tags.track_number,
         disc_number: tags.disc_number,
         duration_ms: u64::try_from(ingested.duration.as_millis()).ok(),
+        cover,
         audio: ingested.audio.clone(),
     }
 }

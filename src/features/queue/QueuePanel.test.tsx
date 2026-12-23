@@ -34,6 +34,7 @@ describe("QueuePanel", () => {
             bitrateKbps: 192,
             sampleRateHz: 44100,
             lossless: false,
+            cover: null,
           },
         ],
       ]),

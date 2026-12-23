@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { mockConvertFileSrc } from "@tauri-apps/api/mocks";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { library } from "../../ipc/library";
 import { type PlaylistCard, playlists } from "../../ipc/playlists";
@@ -184,6 +185,13 @@ describe("deleting a playlist", () => {
 
 describe("adding to a playlist", () => {
   const add = (...trackIds: string[]): PlaylistDialog => ({ kind: "add", trackIds });
+
+  it("shows the cover of each playlist", async () => {
+    mockConvertFileSrc("windows");
+    await show(add("a"), [playlist("pl1", { cover: "c1" }), playlist("pl2")]);
+    const pictures = screen.getAllByRole("option").map((option) => option.querySelector("img")?.getAttribute("src"));
+    expect(pictures).toEqual(["http://cover.localhost/c1-small", undefined]);
+  });
 
   it("adds to the chosen playlist and says so; the view stays", async () => {
     vi.mocked(playlists.add).mockResolvedValue({ added: 3, duplicates: 0 });

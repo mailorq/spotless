@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { mockConvertFileSrc } from "@tauri-apps/api/mocks";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { useLocaleStore } from "../../i18n";
 import { player, type PlayerState } from "../../ipc/player";
@@ -36,6 +37,7 @@ function renderBar() {
 describe("PlayerBar", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockConvertFileSrc("windows");
     for (const command of [
       player.toggle,
       player.next,
@@ -68,6 +70,7 @@ describe("PlayerBar", () => {
             bitrateKbps: null,
             sampleRateHz: 44100,
             lossless: true,
+            cover: "c1",
           },
         ],
       ]),
@@ -75,8 +78,9 @@ describe("PlayerBar", () => {
   });
 
   it("shows the current track and sends the transport commands", () => {
-    renderBar();
+    const { container } = renderBar();
     expect(screen.getByText("Morning")).toBeInTheDocument();
+    expect(container.querySelector(".cover img")).toHaveAttribute("src", "http://cover.localhost/c1-small");
     expect(screen.getByText("A, B")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Pause" }));
     fireEvent.click(screen.getByRole("button", { name: "Next track" }));

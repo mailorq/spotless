@@ -1,18 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { mockConvertFileSrc } from "@tauri-apps/api/mocks";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { useLocaleStore } from "../../i18n";
 import { library } from "../../ipc/library";
+import { playlists } from "../../ipc/playlists";
 import { useBrowseStore } from "../../state/browse";
-import { useAlbums, useArtists, usePlaylists } from "../../state/library";
+import { useAlbums, useArtists, useGroups, usePlaylists } from "../../state/library";
 import { usePlaylistDialogs } from "../../state/playlistDialogs";
 import { album, artist, pagesOf, playlist, settle } from "../../test-fixtures";
 import { LibraryPanel } from "./LibraryPanel";
 
 vi.mock("../../ipc/library", () => ({
   MAX_PAGE: 500,
-  library: { tracks: vi.fn(), albumTracks: vi.fn(), artistTracks: vi.fn() },
+  library: { tracks: vi.fn(), albumTracks: vi.fn(), artistTracks: vi.fn(), groupTracks: vi.fn() },
 }));
-vi.mock("../../ipc/playlists", () => ({ playlists: { tracks: vi.fn(() => Promise.resolve([])) } }));
+vi.mock("../../ipc/playlists", () => ({
+  playlists: { tracks: vi.fn(() => Promise.resolve([])), chooseCover: vi.fn(), removeCover: vi.fn() },
+}));
 
 const flush = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
 
@@ -43,6 +47,8 @@ describe("LibraryPanel", () => {
     vi.mocked(library.tracks).mockResolvedValue([]);
     vi.mocked(library.albumTracks).mockResolvedValue([]);
     vi.mocked(library.artistTracks).mockResolvedValue([]);
+    vi.mocked(library.groupTracks).mockResolvedValue([]);
+    useGroups.setState({ counts: null });
     useBrowseStore.setState({ view: { kind: "all" } });
     usePlaylists.setState({ items: [], complete: true, error: null });
     usePlaylistDialogs.setState({ dialog: null });
@@ -119,7 +125,11 @@ describe("LibraryPanel", () => {
 
     fireEvent.contextMenu(card);
     const menu = screen.getByRole("menu", { name: "Actions for Road" });
-    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Rename…", "Delete…"]);
+    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
+      "Rename…",
+      "Choose cover…",
+      "Delete…",
+    ]);
     fireEvent.click(within(menu).getByRole("menuitem", { name: "Rename…" }));
     expect(dialog()).toEqual({ kind: "rename", playlist: road });
     expect(document.activeElement).toBe(card);
@@ -135,6 +145,116 @@ describe("LibraryPanel", () => {
     expect(dialog()).toEqual({ kind: "rename", playlist: road });
     fireEvent.keyDown(card, { key: "Delete" });
     expect(dialog()).toEqual({ kind: "delete", playlist: road, from: "panel" });
+  });
+
+  it("shows the covers of playlists and albums, and artists by their initial", async () => {
+    mockConvertFileSrc("windows");
+    await withLists([album("al1", { cover: "c2" }), album("al2")], [artist("ar1")], [playlist("pl1", { cover: "c1" })]);
+    render(<LibraryPanel collapsed={false} />);
+    const pictures = () => options().map((option) => option.querySelector("img")?.getAttribute("src") ?? null);
+    expect(pictures()).toEqual([
+      null,
+      "http://cover.localhost/c1-small",
+      "http://cover.localhost/c2-small",
+      null,
+      null,
+    ]);
+    act(() => usePlaylists.getState().edit((cards) => cards.map((card) => ({ ...card, cover: "c3" }))));
+    expect(pictures()[1]).toBe("http://cover.localhost/c3-small");
+  });
+
+  it("changes the cover of a playlist from its menu and returns to its card", async () => {
+    mockConvertFileSrc("windows");
+    vi.mocked(playlists.chooseCover).mockResolvedValue(playlist("pl1", { cover: "picked", ownCover: true }));
+    await withLists([], [], [playlist("pl1", { name: "Road" })]);
+    render(<LibraryPanel collapsed />);
+    const card = screen.getByRole("option", { name: "Road, Playlist" });
+    fireEvent.keyDown(card, { key: "ContextMenu" });
+    await act(async () => fireEvent.click(screen.getByRole("menuitem", { name: "Choose cover…" })));
+    expect(playlists.chooseCover).toHaveBeenCalledExactlyOnceWith("pl1");
+    expect(card.querySelector("img")).toHaveAttribute("src", "http://cover.localhost/picked-small");
+    expect(document.activeElement).toBe(card);
+    fireEvent.keyDown(card, { key: "ContextMenu" });
+    expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
+      "Rename…",
+      "Change cover…",
+      "Remove cover",
+      "Delete…",
+    ]);
+  });
+
+  it("ends the albums and the artists with the tracks that have none", async () => {
+    await withLists([album("al1")], [artist("ar1")]);
+    act(() => useGroups.setState({ counts: { noAlbum: 12, noArtist: 1 } }));
+    const { container, rerender } = render(<LibraryPanel collapsed={false} />);
+    const names = () => options().map((option) => option.getAttribute("aria-label"));
+    expect(names()).toEqual([
+      "All tracks, In the order they were added",
+      "Album al1, Album • Artist",
+      "No album, 12 tracks",
+      "Artist ar1, Artist",
+      "Unknown artist, 1 track",
+    ]);
+    expect(options().map((option) => option.getAttribute("aria-posinset"))).toEqual(["1", "2", "3", "4", "5"]);
+    expect(options()[4]).toHaveAttribute("aria-setsize", "5");
+    rerender(<LibraryPanel collapsed />);
+    expect(options()[2]).toHaveAttribute("title", "No album\n12 tracks");
+
+    // A library whose files have no tags at all has these cards only.
+    await withLists([], []);
+    expect(names().slice(1)).toEqual(["No album, 12 tracks", "Unknown artist, 1 track"]);
+    expect(container.querySelectorAll(".panel__heading")).toHaveLength(2);
+    act(() => useGroups.setState({ counts: { noAlbum: 0, noArtist: 0 } }));
+    expect(names()).toHaveLength(1);
+    expect(container.querySelectorAll(".panel__heading")).toHaveLength(0);
+    act(() => useGroups.setState({ counts: null }));
+    expect(names()).toHaveLength(1);
+  });
+
+  it("holds a group back until its list is loaded to the end", async () => {
+    await withLists(Array.from({ length: 501 }, (_, index) => album(`al${index}`)), [artist("ar1")]);
+    act(() => useGroups.setState({ counts: { noAlbum: 2, noArtist: 2 } }));
+    render(<LibraryPanel collapsed={false} />);
+    const list = screen.getByRole("listbox");
+    const scrollTo = async (row: number) => {
+      await act(async () => {
+        list.scrollTop = row * 64;
+        list.dispatchEvent(new Event("scroll"));
+      });
+      await flush();
+    };
+    await act(async () => {
+      useAlbums.setState({ loading: true });
+    });
+    await scrollTo(501);
+    expect(screen.queryByRole("option", { name: /No album/ })).not.toBeInTheDocument();
+    act(() => useAlbums.setState({ loading: false }));
+    await flush();
+    await scrollTo(510);
+    expect(screen.getByRole("option", { name: "No album, 2 tracks" })).toBeInTheDocument();
+  });
+
+  it("opens a group with a click and with the keyboard and marks it", async () => {
+    await withLists([album("al1")], []);
+    act(() => useGroups.setState({ counts: { noAlbum: 12, noArtist: 1 } }));
+    const onNavigate = vi.fn();
+    render(<LibraryPanel collapsed={false} onNavigate={onNavigate} />);
+    const noAlbum = screen.getByRole("option", { name: /No album/ });
+    fireEvent.click(noAlbum);
+    expect(useBrowseStore.getState().view).toEqual({ kind: "noAlbum", trackCount: 12 });
+    expect(library.groupTracks).toHaveBeenLastCalledWith("noAlbum", 500, 0);
+    expect(noAlbum).toHaveAttribute("aria-selected", "true");
+
+    act(() => noAlbum.focus());
+    fireEvent.keyDown(noAlbum, { key: "ArrowDown" });
+    expect(document.activeElement).toHaveTextContent("Unknown artist");
+    fireEvent.keyDown(document.activeElement!, { key: "Enter" });
+    expect(useBrowseStore.getState().view).toEqual({ kind: "noArtist", trackCount: 1 });
+    expect(noAlbum).toHaveAttribute("aria-selected", "false");
+    expect(onNavigate).toHaveBeenCalledTimes(2);
+    fireEvent.contextMenu(noAlbum);
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    await settle();
   });
 
   it("leaves these keys and the menu alone on albums", async () => {

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Values exchanged with the webview. The webview is untrusted: every input is validated here,
 //! and errors cross the boundary as stable codes that the interface translates.
+mod library;
 mod playlists;
 mod search;
 
@@ -8,17 +9,19 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use spotless_audio::{MAX_QUEUE_LEN, PlaybackError, PlayerState, QueueEntry, QueueView};
-use spotless_core::{
-    AlbumSummary, ArtistSummary, PlaybackStatus, RepeatMode, Track, TrackId, Volume,
-};
+use spotless_core::{PlaybackStatus, RepeatMode, TrackId, Volume};
 use spotless_import::{Failure, ImportReport, Progress, Scan, Stop};
 use spotless_ingest::{Rejection, SourceFormat, StorageMode};
 use spotless_sidecar::Build;
 
+pub use library::{
+    AlbumItem, ArtistItem, Group, Groups, TrackDetails, TrackSummary, album_item, artist_item,
+    track_details, track_summary,
+};
 pub use playlists::{
     AddOutcome, FolderPlaylist, ListSource, ListStart, OnDuplicates, PlaylistCard, PlaylistEntry,
-    add_outcome, folder_playlist, playlist_card, playlist_entry, playlist_error, playlist_items,
-    track_list, tracks_to_add,
+    add_outcome, cover_error, folder_playlist, playlist_card, playlist_entry, playlist_error,
+    playlist_items, track_list, tracks_to_add,
 };
 pub use search::{SearchResults, search_query, search_results};
 
@@ -69,6 +72,8 @@ pub enum CommandError {
     PlaylistFull,
     /// The name is empty, too long or has characters that cannot be shown.
     PlaylistName,
+    /// The picked file is no picture a cover can be made from.
+    PictureRefused,
 }
 
 /// Where the library is, or why none is open.
@@ -252,24 +257,6 @@ pub struct Position {
     pub duration_ms: Option<u64>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TrackSummary {
-    pub id: String,
-    pub title: String,
-    pub artists: Vec<String>,
-    pub album: Option<String>,
-    pub album_id: Option<String>,
-    pub track_number: Option<u32>,
-    pub disc_number: Option<u32>,
-    pub duration_ms: Option<u64>,
-    pub container: &'static str,
-    pub codec: String,
-    pub bitrate_kbps: Option<u32>,
-    pub sample_rate_hz: Option<u32>,
-    pub lossless: bool,
-}
-
 /// What the interface asks for after it starts, before the first event arrives.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -319,24 +306,6 @@ pub fn queue(view: &QueueView) -> Queue {
     }
 }
 
-pub fn track_summary(track: &Track) -> TrackSummary {
-    TrackSummary {
-        id: track.id.to_string(),
-        title: track.title.clone(),
-        artists: track.artists.clone(),
-        album: track.album.as_ref().map(|album| album.title.clone()),
-        album_id: track.album.as_ref().map(|album| album.id.to_string()),
-        track_number: track.track_number,
-        disc_number: track.disc_number,
-        duration_ms: track.duration_ms,
-        container: track.audio.container.extension(),
-        codec: track.audio.codec.clone(),
-        bitrate_kbps: track.audio.bitrate_kbps,
-        sample_rate_hz: track.audio.sample_rate_hz,
-        lossless: track.audio.lossless,
-    }
-}
-
 pub fn track_ids(ids: &[String]) -> Result<Vec<TrackId>, CommandError> {
     if ids.len() > MAX_QUEUE_LEN {
         return Err(CommandError::InvalidInput);
@@ -348,42 +317,6 @@ pub fn track_ids(ids: &[String]) -> Result<Vec<TrackId>, CommandError> {
 
 pub fn volume(level: f32) -> Result<Volume, CommandError> {
     Volume::new(level).map_err(|_| CommandError::InvalidInput)
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AlbumItem {
-    pub id: String,
-    pub title: String,
-    pub artist: Option<String>,
-    pub year: Option<i32>,
-    pub track_count: u32,
-}
-
-pub fn album_item(album: &AlbumSummary) -> AlbumItem {
-    AlbumItem {
-        id: album.id.to_string(),
-        title: album.title.clone(),
-        artist: album.artist.clone(),
-        year: album.year,
-        track_count: album.track_count,
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ArtistItem {
-    pub id: String,
-    pub name: String,
-    pub track_count: u32,
-}
-
-pub fn artist_item(artist: &ArtistSummary) -> ArtistItem {
-    ArtistItem {
-        id: artist.id.to_string(),
-        name: artist.name.clone(),
-        track_count: artist.track_count,
-    }
 }
 
 /// A folder the user picked. Its path stays on this side; the webview refers to it by id.

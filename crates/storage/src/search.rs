@@ -2,18 +2,17 @@
 //! Finds tracks, albums, artists and playlists by their names.
 use std::collections::HashMap;
 use std::hash::Hash;
-use std::str::FromStr;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use rusqlite::{Connection, Row};
 use spotless_core::{
-    AlbumId, AlbumSummary, ArtistId, ArtistSummary, DomainError, FoldedText, Playlist, PlaylistId,
-    Relevance, SearchQuery, Track, TrackId, WordSet,
+    AlbumId, AlbumSummary, ArtistId, ArtistSummary, FoldedText, Playlist, PlaylistId, Relevance,
+    SearchQuery, Track, TrackId, WordSet,
 };
 
 use crate::error::Result;
 use crate::playlists;
-use crate::store::{self, Store, parse_column};
+use crate::store::{self, Store, parse_column, parse_optional_column};
 
 /// The best matches of one kind and the number of all of them.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -98,7 +97,7 @@ impl Names {
             connection,
             "SELECT id, title, album_artist_id FROM albums",
             |row| {
-                let artist: Option<ArtistId> = parse_optional(row, 2)?;
+                let artist: Option<ArtistId> = parse_optional_column(row, 2)?;
                 Ok(AlbumNames {
                     id: parse_column(row, 0)?,
                     title: folded(row, 1)?,
@@ -112,7 +111,7 @@ impl Names {
             connection,
             "SELECT id, title, album_id FROM tracks ORDER BY added_at_ms, id",
             |row| {
-                let album: Option<AlbumId> = parse_optional(row, 2)?;
+                let album: Option<AlbumId> = parse_optional_column(row, 2)?;
                 Ok(TrackNames {
                     id: parse_column(row, 0)?,
                     title: folded(row, 1)?,
@@ -275,14 +274,4 @@ fn places<I: Eq + Hash>(ids: impl Iterator<Item = I>) -> HashMap<I, usize> {
 
 fn folded(row: &Row<'_>, index: usize) -> rusqlite::Result<FoldedText> {
     Ok(FoldedText::new(row.get_ref(index)?.as_str()?))
-}
-
-fn parse_optional<T: FromStr<Err = DomainError>>(
-    row: &Row<'_>,
-    index: usize,
-) -> rusqlite::Result<Option<T>> {
-    match row.get_ref(index)? {
-        rusqlite::types::ValueRef::Null => Ok(None),
-        _ => parse_column(row, index).map(Some),
-    }
 }

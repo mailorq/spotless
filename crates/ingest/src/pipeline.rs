@@ -14,13 +14,13 @@ use crate::detect::{SourceFormat, detect};
 use crate::error::{IngestError, Rejection, io_error};
 use crate::mp3::{Frames, keep_frames_only};
 use crate::policy::{Limits, Plan, StorageMode, lossless, plan, source_format};
-use crate::probe::{file_url, input_args, probe, run_error};
+use crate::probe::{file_url, front_cover, input_args, probe, run_error};
 use crate::quarantine::{JobDir, Quarantine};
 
 /// How much the measured length may fall short of a length the container records before
 /// the file counts as cut: encoder delay and padding account for a few frames.
 const TRUNCATION_TOLERANCE: Duration = Duration::from_millis(500);
-const MAX_PROCESS_ERRORS: usize = 64 << 10;
+pub(crate) const MAX_PROCESS_ERRORS: usize = 64 << 10;
 /// What ffmpeg logs when reading an input fails before its end.
 const DEMUX_ERROR: &[u8] = b"Error during demuxing";
 /// What ffmpeg logs when it leaves its output alone, as `-n` does with an existing file.
@@ -37,6 +37,7 @@ const COPY_CHUNK: usize = 1 << 16;
 pub struct Ingested {
     job: JobDir,
     path: PathBuf,
+    picture: Option<PathBuf>,
     pub audio: AudioProperties,
     /// The length measured from the stream itself.
     pub duration: Duration,
@@ -51,6 +52,12 @@ impl Ingested {
         &self.path
     }
 
+    /// The embedded picture as it was in the source, the front cover where the source names
+    /// one. It is unchecked: a cover made from it is what the library keeps.
+    pub fn picture(&self) -> Option<&Path> {
+        self.picture.as_deref()
+    }
+
     pub fn work_dir(&self) -> &Path {
         self.job.path()
     }
@@ -58,11 +65,11 @@ impl Ingested {
 
 /// Checks files from untrusted sources and turns accepted ones into clean pool files.
 pub struct Ingest {
-    tools: Toolset,
+    pub(crate) tools: Toolset,
     quarantine: Quarantine,
     check: Arc<dyn AudioCheck>,
-    limits: Limits,
-    permits: Permits,
+    pub(crate) limits: Limits,
+    pub(crate) permits: Permits,
 }
 
 impl Ingest {
@@ -97,12 +104,9 @@ impl Ingest {
         cancel: &Cancel,
     ) -> Result<Ingested, IngestError> {
         let _permit = self.permits.acquire(cancel)?;
-        let job = self
-            .quarantine
-            .job()
-            .map_err(io_error(PathBuf::from("quarantine")))?;
+        let job = self.job()?;
         let input = job.path().join("input");
-        let input_len = self.copy_in(source, &input, cancel)?;
+        let input_len = self.copy_in(source, &input, self.limits.max_bytes, cancel)?;
 
         let detected = File::open(&input)
             .and_then(|mut file| detect(&mut file))
@@ -142,13 +146,27 @@ impl Ingest {
         let output = job
             .path()
             .join(format!("output.{}", plan.output.extension()));
-        // The result and, later, its copy in the pool must both fit.
+        let picture = self
+            .cover_stream(&plan, &input, detected.format, job.path(), cancel)?
+            .map(|stream| (stream, job.path().join("picture")));
+        // The result and, later, its copy in the pool must both fit. A picture is no larger
+        // than the file it is in.
         let budget = self.output_budget(&plan, input_len);
+        let picture_len = picture.as_ref().map_or(0, |_| input_len);
+        let needed = budget.saturating_mul(2).saturating_add(picture_len);
         let parent = job.path();
-        if fs4::available_space(parent).map_err(io_error(parent))? < budget.saturating_mul(2) {
+        if fs4::available_space(parent).map_err(io_error(parent))? < needed {
             return Err(IngestError::NoSpace);
         }
-        let demux_failed = self.convert(&input, detected.format, &output, &plan, budget, cancel)?;
+        let conversion = Conversion {
+            input: &input,
+            format: detected.format,
+            output: &output,
+            plan: &plan,
+            budget,
+            picture: picture.as_ref().map(|(stream, path)| (*stream, &**path)),
+        };
+        let demux_failed = self.convert(&conversion, cancel)?;
 
         // The result is checked as if it had arrived from outside: one plain stream in the
         // expected container that needs no further conversion.
@@ -259,6 +277,9 @@ impl Ingest {
         Ok(Ingested {
             job,
             path: output,
+            picture: picture
+                .map(|(_, path)| path)
+                .filter(|path| self.usable_picture(path)),
             audio,
             duration: decoded.duration,
             transcoded: plan.transcode,
@@ -266,10 +287,57 @@ impl Ingest {
         })
     }
 
-    /// Copies the source into the work directory, stopping at the size limit, and returns
-    /// the copied length. The copy is what every later step reads, so a source that changes
-    /// meanwhile changes nothing.
-    fn copy_in(&self, source: &Path, target: &Path, cancel: &Cancel) -> Result<u64, IngestError> {
+    pub(crate) fn job(&self) -> Result<JobDir, IngestError> {
+        self.quarantine
+            .job()
+            .map_err(io_error(PathBuf::from("quarantine")))
+    }
+
+    /// The stream of the picture to make a cover from: the front cover, or else the first.
+    fn cover_stream(
+        &self,
+        plan: &Plan,
+        input: &Path,
+        format: SourceFormat,
+        temp: &Path,
+        cancel: &Cancel,
+    ) -> Result<Option<u32>, IngestError> {
+        let first = plan.pictures.first().copied();
+        if plan.pictures.len() < 2 {
+            return Ok(first);
+        }
+        let named = front_cover(
+            &self.tools.ffprobe,
+            input,
+            format,
+            temp,
+            &self.limits,
+            cancel,
+        );
+        match named {
+            Err(IngestError::Rejected(_)) => Ok(first),
+            named => Ok(named?
+                .filter(|stream| plan.pictures.contains(stream))
+                .or(first)),
+        }
+    }
+
+    fn usable_picture(&self, path: &Path) -> bool {
+        fs::symlink_metadata(path).is_ok_and(|picture| {
+            picture.is_file() && (1..=self.limits.max_picture_bytes).contains(&picture.len())
+        })
+    }
+
+    /// Copies the source into the work directory, refusing one of more than `max_bytes`, and
+    /// returns the copied length. The copy is what every later step reads, so a source that
+    /// changes meanwhile changes nothing.
+    pub(crate) fn copy_in(
+        &self,
+        source: &Path,
+        target: &Path,
+        max_bytes: u64,
+        cancel: &Cancel,
+    ) -> Result<u64, IngestError> {
         // Opening a FIFO for reading waits for a writer, so anything but a regular file is
         // refused before it is opened.
         if !fs::metadata(source).map_err(io_error(source))?.is_file() {
@@ -280,7 +348,7 @@ impl Ingest {
         if !metadata.is_file() {
             return Err(Rejection::Unreadable.into());
         }
-        if metadata.len() > self.limits.max_bytes {
+        if metadata.len() > max_bytes {
             return Err(Rejection::TooLarge.into());
         }
         let needed = metadata.len().saturating_mul(2);
@@ -306,7 +374,7 @@ impl Ingest {
                 Err(error) => return Err(io_error(source)(error)),
             };
             copied += read as u64;
-            if copied > self.limits.max_bytes {
+            if copied > max_bytes {
                 return Err(Rejection::TooLarge.into());
             }
             writer
@@ -387,37 +455,28 @@ impl Ingest {
     }
 
     /// Writes the result and returns whether ffmpeg stopped reading the input on an error.
-    fn convert(
-        &self,
-        input: &Path,
-        format: SourceFormat,
-        output: &Path,
-        plan: &Plan,
-        budget: u64,
-        cancel: &Cancel,
-    ) -> Result<bool, IngestError> {
+    fn convert(&self, conversion: &Conversion, cancel: &Cancel) -> Result<bool, IngestError> {
         // ffmpeg leaves an existing output alone under `-n` and still exits with 0, so a file
         // placed there beforehand would be taken for the result.
-        if fs::symlink_metadata(output).is_ok() {
-            return Err(io_error(output)(io::ErrorKind::AlreadyExists.into()));
+        for output in conversion.outputs() {
+            if fs::symlink_metadata(output).is_ok() {
+                return Err(io_error(output)(io::ErrorKind::AlreadyExists.into()));
+            }
         }
-        let args = self.conversion_args(input, format, output, plan, budget);
-        self.run_conversion(&args, output, plan, budget, cancel)
+        self.run_conversion(conversion, cancel)
     }
 
-    fn conversion_args(
-        &self,
-        input: &Path,
-        format: SourceFormat,
-        output: &Path,
-        plan: &Plan,
-        budget: u64,
-    ) -> Vec<OsString> {
+    fn conversion_args(&self, conversion: &Conversion) -> Vec<OsString> {
+        let Conversion { plan, .. } = *conversion;
         let mut args: Vec<OsString> = ["-nostdin", "-hide_banner", "-loglevel", "error", "-n"]
             .iter()
             .map(OsString::from)
             .collect();
-        args.extend(input_args(input, format, &self.limits));
+        args.extend(input_args(
+            conversion.input,
+            conversion.format,
+            &self.limits,
+        ));
         args.extend(
             [
                 "-map".to_owned(),
@@ -435,21 +494,32 @@ impl Ingest {
         args.extend(codec_args(plan).into_iter().map(OsString::from));
         // ffmpeg stops writing once the output passes this size.
         args.push("-fs".into());
-        args.push(budget.to_string().into());
+        args.push(conversion.budget.to_string().into());
         args.push("-f".into());
         args.push(muxer(plan.output).into());
-        args.push(file_url(output));
+        args.push(file_url(conversion.output));
+        // The packet of the picture is written as it is, so nothing decodes it here.
+        if let Some((stream, path)) = conversion.picture {
+            args.extend(["-map".into(), format!("0:{stream}").into()]);
+            let copy = ["-c", "copy", "-frames:v", "1", "-f", "rawvideo"];
+            args.extend(copy.map(OsString::from));
+            args.push(file_url(path));
+        }
         args
     }
 
     fn run_conversion(
         &self,
-        args: &[OsString],
-        output: &Path,
-        plan: &Plan,
-        budget: u64,
+        conversion: &Conversion,
         cancel: &Cancel,
     ) -> Result<bool, IngestError> {
+        let Conversion {
+            output,
+            plan,
+            budget,
+            ..
+        } = *conversion;
+        let args = self.conversion_args(conversion);
         let temp = output.parent().unwrap_or(output);
         let args: Vec<&OsStr> = args.iter().map(OsString::as_os_str).collect();
         let result = run(
@@ -480,6 +550,26 @@ impl Ingest {
             return Err(IngestError::NoSpace);
         }
         Err(Rejection::Unreadable.into())
+    }
+}
+
+/// One run of ffmpeg that writes the result and, next to it, the embedded picture.
+#[derive(Clone, Copy)]
+struct Conversion<'a> {
+    input: &'a Path,
+    format: SourceFormat,
+    output: &'a Path,
+    plan: &'a Plan,
+    /// The size the result may reach.
+    budget: u64,
+    /// The stream of the picture and where it goes.
+    picture: Option<(u32, &'a Path)>,
+}
+
+impl<'a> Conversion<'a> {
+    fn outputs(&self) -> impl Iterator<Item = &'a Path> {
+        let picture = self.picture.map(|(_, path)| path);
+        [Some(self.output), picture].into_iter().flatten()
     }
 }
 
@@ -525,12 +615,12 @@ fn muxer(container: AudioContainer) -> &'static str {
 }
 
 /// A counting semaphore that gives up when the import is cancelled.
-struct Permits {
+pub(crate) struct Permits {
     free: Mutex<usize>,
     released: Condvar,
 }
 
-struct Permit<'a>(&'a Permits);
+pub(crate) struct Permit<'a>(&'a Permits);
 
 impl Permits {
     fn new(count: usize) -> Self {
@@ -540,7 +630,7 @@ impl Permits {
         }
     }
 
-    fn acquire(&self, cancel: &Cancel) -> Result<Permit<'_>, IngestError> {
+    pub(crate) fn acquire(&self, cancel: &Cancel) -> Result<Permit<'_>, IngestError> {
         let mut free = self.free.lock().unwrap_or_else(PoisonError::into_inner);
         loop {
             if cancel.is_cancelled() {
@@ -676,15 +766,17 @@ mod tests {
             sample_rate: 44_100,
             channels: 1,
             bits: Some(16),
+            pictures: Vec::new(),
         };
-        let result = ingest.convert(
-            &input,
-            SourceFormat::Wav,
-            &output,
-            &plan,
-            1 << 20,
-            &Cancel::new(),
-        );
+        let conversion = Conversion {
+            input: &input,
+            format: SourceFormat::Wav,
+            output: &output,
+            plan: &plan,
+            budget: 1 << 20,
+            picture: None,
+        };
+        let result = ingest.convert(&conversion, &Cancel::new());
         assert!(
             matches!(&result, Err(IngestError::Io { source, .. }) if source.kind() == io::ErrorKind::AlreadyExists),
             "{result:?}"
@@ -746,15 +838,23 @@ mod tests {
             sample_rate: 8_000,
             channels: 1,
             bits: Some(16),
+            pictures: Vec::new(),
         };
-        let args = ingest.conversion_args(&input, SourceFormat::Wav, &output, &plan, 1 << 20);
-        let converted = ingest.run_conversion(&args, &output, &plan, 1 << 20, &Cancel::new());
+        let conversion = Conversion {
+            input: &input,
+            format: SourceFormat::Wav,
+            output: &output,
+            plan: &plan,
+            budget: 1 << 20,
+            picture: None,
+        };
+        let converted = ingest.run_conversion(&conversion, &Cancel::new());
         assert!(matches!(converted, Ok(false)), "{converted:?}");
 
         // The file shows up after the check in `convert` and before ffmpeg opens its output.
         fs::remove_file(&output).unwrap();
         fs::write(&output, b"planted").unwrap();
-        let result = ingest.run_conversion(&args, &output, &plan, 1 << 20, &Cancel::new());
+        let result = ingest.run_conversion(&conversion, &Cancel::new());
         assert!(
             matches!(&result, Err(IngestError::Io { source, .. }) if source.kind() == io::ErrorKind::AlreadyExists),
             "{result:?}"

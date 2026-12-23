@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { library } from "../ipc/library";
 import { type PlaylistCard, type PlaylistEntry, playlists } from "../ipc/playlists";
+import { installer } from "../ipc/tools";
 import { deferred, entries, pagesOf, playlist, track, tracks } from "../test-fixtures";
 import { useBrowseStore, useTrackList } from "./browse";
 import { changesSettled } from "./changes";
@@ -8,12 +9,15 @@ import { useAlbums, useArtists, usePlaylists } from "./library";
 import { useNoticeStore } from "./notices";
 import {
   addToPlaylist,
+  choosePlaylistCover,
   createPlaylist,
   deletePlaylist,
   moveInPlaylist,
   removeFromPlaylist,
+  removePlaylistCover,
   renamePlaylist,
 } from "./playlists";
+import { useToolsStore } from "./tools";
 
 vi.mock("../ipc/library", () => ({
   MAX_PAGE: 500,
@@ -31,8 +35,11 @@ vi.mock("../ipc/playlists", () => ({
     add: vi.fn(),
     remove: vi.fn(),
     move: vi.fn(),
+    chooseCover: vi.fn(),
+    removeCover: vi.fn(),
   },
 }));
+vi.mock("../ipc/tools", () => ({ installer: { status: vi.fn() }, listenToTools: vi.fn() }));
 
 /** What the backend holds: the playlists and the entries of the open one, `pl1`. */
 let cards: PlaylistCard[];
@@ -374,5 +381,208 @@ describe("playlist changes", () => {
     await idle();
     expect(playlists.tracks).toHaveBeenCalledTimes(1);
     expect(notice()).toBeNull();
+  });
+});
+
+describe("the cover of a playlist", () => {
+  /** Chosen for `pl1`; the backend answers with that of the first track while there is none. */
+  let chosen: string | null;
+  const answered = (id: string) => cards.find((card) => card.id === id)!;
+  const firstCard = () => usePlaylists.getState().items[0];
+  const covers = () => usePlaylists.getState().items.map((card) => card.cover);
+  const openCover = () => {
+    const now = view();
+    return now.kind === "playlist" ? now.playlist.cover : undefined;
+  };
+  const withCover = (id: string) => track(id, { cover: `cover-${id}` });
+
+  beforeEach(async () => {
+    vi.resetAllMocks();
+    useNoticeStore.setState({ notice: null });
+    useToolsStore.setState({ state: "ready", offer: null, visible: false, phase: { step: "offer" } });
+    chosen = null;
+    vi.mocked(library.tracks).mockImplementation(pagesOf(tracks(2)));
+    vi.mocked(playlists.list).mockImplementation(async (limit, offset) => {
+      const cover = chosen ?? stored[0]?.track.cover ?? null;
+      cards = cards.map((card) => (card.id === "pl1" ? { ...card, cover, ownCover: chosen !== null } : card));
+      return cards.slice(offset, offset + limit);
+    });
+    vi.mocked(playlists.tracks).mockImplementation(async (_, limit, offset) => stored.slice(offset, offset + limit));
+    vi.mocked(playlists.move).mockImplementation(async (_, items, before) => {
+      storedMove(items, before);
+      return null;
+    });
+    vi.mocked(playlists.remove).mockImplementation(async (_, items) => {
+      stored = stored.filter((entry) => !items.includes(entry.item));
+      return null;
+    });
+    vi.mocked(playlists.chooseCover).mockImplementation(async (id) => {
+      chosen = "picked";
+      return { ...answered(id), cover: chosen, ownCover: true };
+    });
+    vi.mocked(playlists.removeCover).mockImplementation(async (id) => {
+      chosen = null;
+      return { ...answered(id), cover: stored[0]?.track.cover ?? null, ownCover: false };
+    });
+    await openWith(entries(["a", "b", "c"].map(withCover)));
+  });
+
+  it("follows the first track at once when rows are moved or removed", async () => {
+    expect(openCover()).toBe("cover-a");
+    const [a, b] = rows();
+    void moveInPlaylist("pl1", [b!], { before: a! });
+    expect(openCover()).toBe("cover-b");
+    expect(covers()[0]).toBe("cover-b");
+    void removeFromPlaylist("pl1", rows().slice(0, 2));
+    expect(openCover()).toBe("cover-c");
+    void removeFromPlaylist("pl1", rows());
+    expect(openCover()).toBeNull();
+    expect(covers()[0]).toBeNull();
+    await idle();
+    expect(covers()[0]).toBeNull();
+  });
+
+  it("comes back with the rows when they could not be removed", async () => {
+    vi.mocked(playlists.remove).mockRejectedValueOnce("storageFailed");
+    void removeFromPlaylist("pl1", [rows()[0]!]);
+    expect(openCover()).toBe("cover-b");
+    await idle();
+    expect(openCover()).toBe("cover-a");
+    expect(covers()[0]).toBe("cover-a");
+  });
+
+  it("waits for the rows that follow when every loaded one is removed", async () => {
+    await openWith(entries(tracks(501).map(({ id }) => withCover(id))));
+    void removeFromPlaylist("pl1", rows());
+    expect(openCover()).toBe("cover-t0");
+    await idle();
+    expect(openCover()).toBe("cover-t500");
+    expect(covers()[0]).toBe("cover-t500");
+  });
+
+  it("appears with the first tracks of an empty playlist, open or not", async () => {
+    await openWith([]);
+    expect(openCover()).toBeNull();
+    vi.mocked(playlists.add).mockImplementation(async (_, ids) => {
+      stored = entries(ids.map(withCover));
+      return { added: ids.length, skipped: 0 } as never;
+    });
+    await addToPlaylist("pl1", ["b"], "ask");
+    await idle();
+    expect(openCover()).toBe("cover-b");
+
+    await openWith([]);
+    useBrowseStore.getState().open({ kind: "all" });
+    await addToPlaylist("pl1", ["c"], "ask");
+    await idle();
+    expect(covers()[0]).toBe("cover-c");
+  });
+
+  it("stays when the user chose it, whatever the first track is", async () => {
+    await expect(choosePlaylistCover("pl1")).resolves.toMatchObject({ cover: "picked" });
+    expect(openCover()).toBe("picked");
+    expect(firstCard()).toMatchObject({ cover: "picked", ownCover: true });
+    void removeFromPlaylist("pl1", [rows()[0]!]);
+    expect(openCover()).toBe("picked");
+    await idle();
+    expect(openCover()).toBe("picked");
+  });
+
+  it("is that of the first row on the screen again after it was removed", async () => {
+    await choosePlaylistCover("pl1");
+    const removed = removePlaylistCover("pl1");
+    const [a, b] = rows();
+    // Shown before the answer, which was given for the order before the move.
+    void moveInPlaylist("pl1", [b!], { before: a! });
+    await expect(removed).resolves.toMatchObject({ cover: "cover-a" });
+    expect(firstCard()).toMatchObject({ cover: "cover-b", ownCover: false });
+    await idle();
+    expect(openCover()).toBe("cover-b");
+  });
+
+  it("changes for a playlist that is not open, with the name and the count the list has", async () => {
+    useBrowseStore.getState().open({ kind: "all" });
+    const answer = deferred<PlaylistCard | null>();
+    vi.mocked(playlists.chooseCover).mockReturnValueOnce(answer.promise);
+    const choosing = choosePlaylistCover("pl1");
+    cards = [{ ...answered("pl1"), name: "Night" }, playlist("pl2")];
+    vi.mocked(playlists.rename).mockResolvedValue(answered("pl1"));
+    // The file dialog is open, and the rest of the window still works.
+    await renamePlaylist("pl1", "Night");
+    chosen = "picked";
+    answer.resolve(playlist("pl1", { name: "Before", trackCount: 9, cover: "picked", ownCover: true }));
+    await choosing;
+    expect(firstCard()).toEqual(playlist("pl1", { name: "Night", cover: "picked", ownCover: true }));
+    await idle();
+  });
+
+  it("is changed one at a time", async () => {
+    const answer = deferred<PlaylistCard | null>();
+    vi.mocked(playlists.chooseCover).mockReturnValueOnce(answer.promise);
+    const first = choosePlaylistCover("pl1");
+    await expect(choosePlaylistCover("pl1")).resolves.toBeNull();
+    await expect(choosePlaylistCover("pl2")).resolves.toBeNull();
+    await expect(removePlaylistCover("pl1")).resolves.toBeNull();
+    expect(playlists.chooseCover).toHaveBeenCalledOnce();
+    expect(playlists.removeCover).not.toHaveBeenCalled();
+    answer.resolve(null);
+    await expect(first).resolves.toBeNull();
+    expect(openCover()).toBe("cover-a");
+
+    vi.mocked(playlists.chooseCover).mockRejectedValueOnce("noSpace");
+    await choosePlaylistCover("pl1");
+    await expect(choosePlaylistCover("pl1")).resolves.toMatchObject({ cover: "picked" });
+  });
+
+  it("does not bring a playlist back that was deleted before the answer", async () => {
+    const answer = deferred<PlaylistCard | null>();
+    vi.mocked(playlists.chooseCover).mockReturnValueOnce(answer.promise);
+    vi.mocked(playlists.delete).mockResolvedValue(null);
+    const choosing = choosePlaylistCover("pl1");
+    await deletePlaylist("pl1");
+    answer.resolve(playlist("pl1", { cover: "picked", ownCover: true }));
+    await expect(choosing).resolves.toBeNull();
+    expect(names()).toEqual(["Playlist pl2 3"]);
+    expect(view()).toEqual({ kind: "all" });
+    cards = cards.slice(1);
+    await idle();
+  });
+
+  it("says why a picture was refused and leaves the cover as it is", async () => {
+    for (const code of ["pictureRefused", "noSpace", "storageFailed"] as const) {
+      vi.mocked(playlists.chooseCover).mockRejectedValueOnce(code);
+      await expect(choosePlaylistCover("pl1")).resolves.toBeNull();
+      expect(notice()).toMatchObject({ error: code });
+      expect(openCover()).toBe("cover-a");
+    }
+    vi.mocked(playlists.removeCover).mockRejectedValueOnce("storageFailed");
+    await removePlaylistCover("pl1");
+    expect(notice()).toMatchObject({ error: "storageFailed" });
+  });
+
+  it("takes a playlist off the screen that turned out to be gone", async () => {
+    vi.mocked(playlists.chooseCover).mockRejectedValueOnce("playlistMissing");
+    cards = cards.slice(1);
+    await choosePlaylistCover("pl1");
+    await idle();
+    expect(view()).toEqual({ kind: "all" });
+    expect(names()).toEqual(["Playlist pl2 3"]);
+    expect(notice()).toMatchObject({ error: "playlistMissing" });
+  });
+
+  it("leads to the installation of ffmpeg when that is missing, and says so where there is none", async () => {
+    const offer = { source: "s", url: "u", downloadBytes: 1, installedBytes: 2, license: "l" };
+    vi.mocked(playlists.chooseCover).mockRejectedValue("importUnavailable");
+    vi.mocked(installer.status).mockResolvedValue({ state: "missing", offer });
+    await choosePlaylistCover("pl1");
+    expect(useToolsStore.getState().visible).toBe(true);
+    expect(notice()).toBeNull();
+
+    useToolsStore.setState({ visible: false });
+    vi.mocked(installer.status).mockResolvedValue({ state: "unsupported", offer: null });
+    useToolsStore.setState({ state: "unsupported", offer: null });
+    await choosePlaylistCover("pl1");
+    expect(useToolsStore.getState().visible).toBe(false);
+    expect(notice()).toMatchObject({ error: "importUnavailable" });
   });
 });

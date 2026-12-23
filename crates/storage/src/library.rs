@@ -10,9 +10,10 @@ use spotless_core::{
     AddedTracks, AlbumId, AlbumSummary, ArtistId, ArtistSummary, AudioContainer, ContentHash,
     DomainError, Duplicates, Job, JobCounts, JobId, JobOutcome, NewJob, NewTrack, Playlist,
     PlaylistId, PlaylistItem, PlaylistItemId, PlaylistTrack, SearchQuery, TagUpdate, Track,
-    TrackId, TrackList, normalize_playlist_name,
+    TrackId, TrackList, UngroupedTracks, normalize_playlist_name,
 };
 
+use crate::covers::{self, CoverSize, Covers, HeldCover, HeldCovers};
 use crate::db;
 use crate::error::{Result, StorageError, io_error};
 use crate::jobs::{self, Enqueued, RecoveredJobs};
@@ -20,14 +21,21 @@ use crate::lock::LibraryLock;
 use crate::playlists;
 use crate::pool::{CommitOutcome, Existing, FileState, Pool, StagedFile};
 use crate::search::{self, NameCache, SearchResults};
-use crate::store::{self, PooledFile, Store};
+use crate::store::{self, PooledFile, Store, TagChange};
 
 const DATABASE_FILE: &str = "library.db";
 const LOCK_FILE: &str = "library.lock";
 const BACKUPS_DIR: &str = "backups";
 const QUARANTINE_DIR: &str = "quarantine";
 /// Directories the library creates itself; `create` accepts them while they are empty.
-const OWN_DIRECTORIES: [&str; 5] = ["tracks", "staging", "pending", BACKUPS_DIR, QUARANTINE_DIR];
+const OWN_DIRECTORIES: [&str; 6] = [
+    "tracks",
+    "covers",
+    "staging",
+    "pending",
+    BACKUPS_DIR,
+    QUARANTINE_DIR,
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ImportOutcome {
@@ -90,9 +98,11 @@ pub struct Library {
     store: Store,
     names: NameCache,
     pool: Pool,
-    /// Imports take it shared from recording a pending file until its row is committed;
-    /// deletions and garbage collection take it exclusively.
+    covers: Covers,
+    /// Imports take it shared from recording a pending file until its row is committed, and so
+    /// does what refers to a cover; deletions and garbage collection take it exclusively.
     maintenance: RwLock<()>,
+    held_covers: HeldCovers,
     report: OpenReport,
     _lock: LibraryLock,
 }
@@ -126,15 +136,15 @@ impl Library {
         ensure_creatable(&root)?;
         let database = root.join(DATABASE_FILE);
         let created = (|| {
-            let pool = Pool::open(&root)?;
+            let files = (Pool::open(&root)?, Covers::open(&root)?);
             let mut writer = db::create_writer(&database)?;
             db::migrate(&mut writer, db::MIGRATIONS, &root.join(BACKUPS_DIR))?;
             db::verify_schema(&writer, db::MIGRATIONS)?;
             db::ensure_writable(&mut writer)?;
-            Ok((pool, writer))
+            Ok((files, writer))
         })();
         match created {
-            Ok((pool, writer)) => Self::assemble(root, lock, pool, writer, None),
+            Ok((files, writer)) => Self::assemble(root, lock, files, writer, None),
             Err(error) => {
                 for suffix in ["", "-wal", "-shm", "-journal"] {
                     let _ = fs::remove_file(root.join(format!("{DATABASE_FILE}{suffix}")));
@@ -200,11 +210,11 @@ impl Library {
                 return Err(StorageError::DatabaseCorrupt);
             }
             db::ensure_writable(&mut writer)?;
-            let pool = Pool::open(&root)?;
-            Ok((pool, writer, backup))
+            let files = (Pool::open(&root)?, Covers::open(&root)?);
+            Ok((files, writer, backup))
         })();
         match opened {
-            Ok((pool, writer, backup)) => Self::assemble(root, lock, pool, writer, backup),
+            Ok((files, writer, backup)) => Self::assemble(root, lock, files, writer, backup),
             Err(error) => {
                 drop(lock);
                 if !had_lock_file {
@@ -218,7 +228,7 @@ impl Library {
     fn assemble(
         root: PathBuf,
         lock: LibraryLock,
-        pool: Pool,
+        (pool, covers): (Pool, Covers),
         writer: rusqlite::Connection,
         migration_backup: Option<PathBuf>,
     ) -> Result<Self> {
@@ -228,7 +238,9 @@ impl Library {
             store: Store::new(writer, database),
             names: NameCache::default(),
             pool,
+            covers,
             maintenance: RwLock::new(()),
+            held_covers: HeldCovers::default(),
             report: OpenReport {
                 migration_backup,
                 ..OpenReport::default()
@@ -303,13 +315,14 @@ impl Library {
     /// any byte is written. A track with identical content is reused, and a missing or damaged
     /// file of that track is repaired from the new copy.
     pub fn import(&self, reader: &mut dyn Read, track: &NewTrack) -> Result<ImportOutcome> {
-        let track = track.normalized()?;
+        let mut track = track.normalized()?;
         let container = track.audio.container;
         let mut staged = self.pool.stage(reader)?;
         let _shared = self
             .maintenance
             .read()
             .unwrap_or_else(PoisonError::into_inner);
+        track.cover = track.cover.filter(|cover| self.covers.holds(cover));
 
         let existing = self
             .store
@@ -450,6 +463,84 @@ impl Library {
             TrackList::Artist(artist) => store.read(|db| store::artist_track_ids(db, artist)),
             TrackList::Playlist(playlist) => store.read(|db| playlists::track_ids(db, playlist)),
             TrackList::Search(query) => Ok(self.names.get(store)?.tracks(&query)),
+            TrackList::NoAlbum => store.read(store::ids_without_album),
+            TrackList::NoArtist => store.read(store::ids_without_artist),
+        }
+    }
+
+    /// The tracks that belong to no album, in the order they were added.
+    pub fn tracks_without_album(&self, limit: u32, offset: u32) -> Result<Vec<Track>> {
+        self.store
+            .read(|connection| store::tracks_without_album(connection, limit, offset))
+    }
+
+    /// The tracks that name no artist, in the order they were added.
+    pub fn tracks_without_artist(&self, limit: u32, offset: u32) -> Result<Vec<Track>> {
+        self.store
+            .read(|connection| store::tracks_without_artist(connection, limit, offset))
+    }
+
+    pub fn ungrouped_tracks(&self) -> Result<UngroupedTracks> {
+        self.store.read(store::count_ungrouped)
+    }
+
+    /// Whether both files of the cover made from the picture with this hash are there and whole.
+    pub fn has_cover(&self, picture: &ContentHash) -> bool {
+        [CoverSize::Full, CoverSize::Small]
+            .iter()
+            .all(|size| self.cover_file(picture, *size).is_some())
+    }
+
+    /// Stores the two files of the cover made from `picture`. It stays without a reference
+    /// until a track or a playlist gets it.
+    pub fn add_cover(&self, picture: &ContentHash, full: &Path, small: &Path) -> Result<()> {
+        self.covers.store(&self.pool, picture, full, small)
+    }
+
+    /// Where the file of a cover is; `None` for one that is missing, damaged or a link.
+    pub fn cover_file(&self, picture: &ContentHash, size: CoverSize) -> Option<PathBuf> {
+        self.covers.whole_file(picture, size)
+    }
+
+    /// The JPEG file of a cover; `None` for the same files as in `cover_file`.
+    pub fn read_cover(&self, picture: &ContentHash, size: CoverSize) -> Option<Vec<u8>> {
+        self.covers.read(picture, size)
+    }
+
+    /// Keeps the files of a cover, stored already or about to be, until the returned value is
+    /// dropped: for a change that will refer to it later. Whoever held it then calls
+    /// `discard_unused_covers`.
+    pub fn hold_cover(&self, picture: &ContentHash) -> HeldCover<'_> {
+        // A removal that found the cover free ends first.
+        let _shared = self
+            .maintenance
+            .read()
+            .unwrap_or_else(PoisonError::into_inner);
+        self.held_covers.hold(picture)
+    }
+
+    /// Removes those of `covers` that no track and no playlist got and nobody holds.
+    pub fn discard_unused_covers(&self, covers: impl IntoIterator<Item = ContentHash>) {
+        let _exclusive = self
+            .maintenance
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        self.discard_covers(covers);
+    }
+
+    /// Removes the files of covers that nothing refers to any more. The caller holds
+    /// `maintenance` exclusively. A file that cannot be removed stays without a reference.
+    fn discard_covers(&self, covers: impl IntoIterator<Item = ContentHash>) {
+        for cover in covers {
+            if self.held_covers.contains(&cover) {
+                continue;
+            }
+            let in_use = self
+                .store
+                .read(|connection| covers::in_use(connection, &cover));
+            if matches!(in_use, Ok(false)) {
+                let _ = self.covers.remove(&cover);
+            }
         }
     }
 
@@ -488,23 +579,43 @@ impl Library {
         updates: &[(TrackId, TagUpdate)],
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Vec<bool>> {
-        let updates = updates
+        let mut updates = updates
             .iter()
             .map(|(id, update)| Ok((*id, update.normalized()?)))
             .collect::<Result<Vec<_>>>()?;
-        self.store.write(|transaction| {
-            let mut changed = Vec::with_capacity(updates.len());
+        let shared = self
+            .maintenance
+            .read()
+            .unwrap_or_else(PoisonError::into_inner);
+        for (_, update) in &mut updates {
+            update.cover = update.cover.filter(|cover| self.covers.holds(cover));
+        }
+        let changes = self.store.write(|transaction| {
+            let mut changes = Vec::with_capacity(updates.len());
             for (id, update) in &updates {
                 if cancelled() {
                     return Err(StorageError::Cancelled);
                 }
-                changed.push(match store::update_tags(transaction, *id, update) {
-                    Err(StorageError::NotFound(_)) => false,
+                changes.push(match store::update_tags(transaction, *id, update) {
+                    Err(StorageError::NotFound(_)) => TagChange::default(),
                     result => result?,
                 });
             }
-            Ok(changed)
-        })
+            Ok(changes)
+        })?;
+        drop(shared);
+        let replaced: HashSet<ContentHash> = changes
+            .iter()
+            .filter_map(|change| change.replaced_cover)
+            .collect();
+        if !replaced.is_empty() {
+            let _exclusive = self
+                .maintenance
+                .write()
+                .unwrap_or_else(PoisonError::into_inner);
+            self.discard_covers(replaced);
+        }
+        Ok(changes.iter().map(|change| change.changed).collect())
     }
 
     /// Removes the track from the library and from every playlist, then its file.
@@ -535,7 +646,8 @@ impl Library {
                 return Err(error);
             }
         };
-        if deleted == store::DeletedFile::InUse {
+        self.discard_covers(deleted.cover);
+        if deleted.file == store::DeletedFile::InUse {
             let _ = self.pool.unmark_pending(&hash, container);
             return Ok(DeleteOutcome {
                 file_removed: false,
@@ -570,8 +682,37 @@ impl Library {
 
     /// Deletes the playlist. Its tracks stay in the library.
     pub fn delete_playlist(&self, id: PlaylistId) -> Result<()> {
-        self.store
-            .write(|transaction| playlists::delete(transaction, id))
+        let _exclusive = self
+            .maintenance
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        let cover = self
+            .store
+            .write(|transaction| playlists::delete(transaction, id))?;
+        self.discard_covers(cover);
+        Ok(())
+    }
+
+    /// Gives the playlist a stored cover, or takes the one the user chose away.
+    pub fn set_playlist_cover(
+        &self,
+        id: PlaylistId,
+        cover: Option<&ContentHash>,
+    ) -> Result<Playlist> {
+        let _exclusive = self
+            .maintenance
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        if cover.is_some_and(|cover| !self.covers.holds(cover)) {
+            return Err(StorageError::NotFound("cover"));
+        }
+        let (before, playlist) = self.store.write(|transaction| {
+            let before = playlists::set_cover(transaction, id, cover)?;
+            let playlist = playlists::get(transaction, id)?;
+            Ok((before, playlist.ok_or(StorageError::NotFound("playlist"))?))
+        })?;
+        self.discard_covers(before);
+        Ok(playlist)
     }
 
     pub fn playlist(&self, id: PlaylistId) -> Result<Option<Playlist>> {
@@ -918,6 +1059,7 @@ mod tests {
             track_number: None,
             disc_number: None,
             duration_ms: None,
+            cover: None,
             audio: AudioProperties {
                 container,
                 codec: "codec".into(),
