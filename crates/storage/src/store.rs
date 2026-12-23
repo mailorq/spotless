@@ -526,6 +526,15 @@ pub(crate) fn get_track(connection: &Connection, id: TrackId) -> Result<Option<T
     Ok(track)
 }
 
+pub(crate) fn tracks_by_id(connection: &Connection, ids: &[TrackId]) -> Result<Vec<Track>> {
+    let mut tracks: Vec<Track> = ids
+        .iter()
+        .filter_map(|id| stored_track(connection, *id).transpose())
+        .collect::<Result<_>>()?;
+    covers::fill_from_albums(connection, &mut tracks)?;
+    Ok(tracks)
+}
+
 /// The track with the cover of its own picture only.
 fn stored_track(connection: &Connection, id: TrackId) -> Result<Option<Track>> {
     let track = connection

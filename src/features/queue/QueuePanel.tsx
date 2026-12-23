@@ -3,10 +3,8 @@ import { useT } from "../../i18n";
 import { player, type Entry } from "../../ipc/player";
 import { useLibraryStore } from "../../state/library";
 import { usePlayerStore } from "../../state/player";
+import { VISIBLE_UPCOMING } from "../../state/playerTracks";
 import { Icon } from "../../ui/Icon";
-
-/** Rows rendered at once; the rest is summarized until the list is virtualized. */
-export const VISIBLE_UPCOMING = 200;
 
 function useTitle() {
   const { t } = useT();
@@ -14,7 +12,7 @@ function useTitle() {
   return (entry: Entry) => {
     const track = byId.get(entry.trackId);
     return {
-      title: track?.title ?? t("track.unknownTitle"),
+      title: track?.title || t("track.unknownTitle"),
       artist: track && track.artists.length > 0 ? track.artists.join(", ") : t("track.unknownArtist"),
     };
   };

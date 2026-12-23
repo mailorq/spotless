@@ -154,6 +154,8 @@ fn an_album_shows_the_first_cover_in_its_order_and_lends_it_to_its_tracks() {
     let added = [Some(early), Some(late), Some(late), Some(early), None];
     assert_eq!(shown(library.tracks(10, 0).unwrap()), added);
     assert_eq!(shown(library.artist_tracks(artist, 10, 0).unwrap()), added);
+    let ids = [plain, third, without_number, second, alone];
+    assert_eq!(shown(library.tracks_by_id(&ids).unwrap()), added);
     assert_eq!(
         shown(library.album_tracks(album, 10, 0).unwrap()),
         [Some(early), Some(early), Some(late), Some(late)]

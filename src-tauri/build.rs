@@ -21,6 +21,7 @@ const COMMANDS: &[&str] = &[
     "player_move",
     "player_clear",
     "library_tracks",
+    "library_tracks_by_id",
     "library_albums",
     "library_artists",
     "library_album_tracks",

@@ -204,6 +204,7 @@ pub fn run() {
             commands::player_move,
             commands::player_clear,
             commands::library_tracks,
+            commands::library_tracks_by_id,
             commands::library_albums,
             commands::library_artists,
             commands::library_album_tracks,

@@ -706,6 +706,21 @@ fn paging_returns_tracks_and_their_artists_in_insertion_order() {
     assert_eq!(page[1].artists, vec!["Artist 2"]);
 }
 
+#[test]
+fn tracks_are_read_by_id_in_the_order_asked_for_without_those_that_are_gone() {
+    let (_dir, library) = create();
+    let [a, gone, c] = ["A", "Gone", "C"].map(|title| import(&library, title.as_bytes(), title));
+    library.delete_track(gone).unwrap();
+
+    let tracks = library
+        .tracks_by_id(&[c, gone, TrackId::generate(), a])
+        .unwrap();
+    let one = |id| library.track(id).unwrap().unwrap();
+    assert_eq!(tracks, vec![one(c), one(a)]);
+    assert_eq!(tracks[0].artists, vec!["Artist"]);
+    assert!(library.tracks_by_id(&[]).unwrap().is_empty());
+}
+
 #[cfg(windows)]
 mod windows {
     use std::os::windows::fs::OpenOptionsExt;
