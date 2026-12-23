@@ -164,10 +164,27 @@ function toolsMissing(): boolean {
   return state === "missing" && offer !== null;
 }
 
+/** The offer is on the screen and nothing was started from it. */
+function offering(): boolean {
+  const { visible, phase } = useToolsStore.getState();
+  return visible && (phase.step === "offer" || phase.step === "declined");
+}
+
+/** Looks again for tools that were missing, and puts the import in the place of the offer. */
+async function importWhenBack() {
+  // During an installation the answer would come only after it.
+  if (!offering()) return;
+  await useToolsStore.getState().check();
+  if (useToolsStore.getState().state !== "ready" || !offering()) return;
+  useToolsStore.setState({ visible: false, phase: OFFER, error: null });
+  openImport();
+}
+
 /** What the import buttons do: without the tools the way leads through the offer to install them. */
 export function openImport() {
   if (toolsMissing()) {
     useToolsStore.getState().show();
+    void importWhenBack();
     return;
   }
   // A success nobody opened the window for is old news once the import opens.

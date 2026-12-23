@@ -80,6 +80,7 @@ const dismissed = () => localStorage.getItem("spotless.toolsOffer") === "dismiss
 describe("ffmpeg window", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(installer.status).mockResolvedValue({ state: "missing", offer });
     localStorage.clear();
     useLocaleStore.setState({ locale: "en" });
     useToolsStore.setState({
