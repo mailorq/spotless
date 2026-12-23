@@ -165,9 +165,8 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     .inspect_err(|error| eprintln!("the player could not be started: {error}"))
     .ok();
     let tools = Tools::new(data_dir.as_deref());
-    let imports = Imports::new(tools.find());
     let opened = location.start();
-    let state = AppState::new(player, library, location, snapshot, imports, tools);
+    let state = AppState::new(player, library, location, snapshot, Imports::new(), tools);
     match opened {
         Ok(opened) => {
             // A new state has no library yet, so binding cannot fail.
@@ -176,6 +175,8 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         Err(missing) => state.library.miss(missing),
     }
     app.manage(state);
+    let app = app.handle().clone();
+    tauri::async_runtime::spawn(async move { tools::look(&app).await });
     Ok(())
 }
 
@@ -305,7 +306,7 @@ mod tests {
             Arc::new(SharedLibrary::default()),
             Location::new(None),
             Arc::new(Mutex::new(Snapshot::default())),
-            Imports::new(None),
+            Imports::new(),
             Tools::new(None),
         );
         state.bind(library).unwrap();

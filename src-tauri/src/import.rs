@@ -2,10 +2,11 @@
 //! Import of folders the user picks. The path of a picked folder stays on this side; the
 //! webview refers to it by an id, so it can never point the import at a path of its own.
 use std::collections::HashMap;
+use std::fmt::Display;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Duration;
 
@@ -22,6 +23,7 @@ use crate::commands::AppState;
 use crate::dialogs;
 use crate::ipc::{self, CommandError};
 use crate::slot::{Running, Slot};
+use crate::tools;
 
 /// Files checked at once, each with its own ffmpeg and ffprobe processes.
 const MAX_WORKERS: usize = 4;
@@ -38,13 +40,33 @@ fn folder_name(path: &Path) -> String {
         .into_owned()
 }
 
+/// What files are checked with: nothing until ffmpeg and ffprobe are found.
+#[derive(Default)]
+struct Checks {
+    /// The tools until the first use, which needs the quarantine of an open library.
+    tools: Option<Toolset>,
+    ingest: Option<Arc<Ingest>>,
+}
+
+fn quarantine(library: &Library) -> Result<Quarantine, CommandError> {
+    let failed = |error: &dyn Display| {
+        eprintln!("the quarantine could not be opened: {error}");
+        CommandError::StorageFailed
+    };
+    let dir = library.quarantine_dir().map_err(|error| failed(&error))?;
+    Quarantine::open(dir).map_err(|error| failed(&error))
+}
+
+/// What checks files for the open library, once there is an answer whether ffmpeg is there.
+/// Without it nothing can be imported, so a folder or picture is not even picked.
+pub async fn checker(app: &AppHandle, state: &AppState) -> Result<Arc<Ingest>, CommandError> {
+    let library = state.library.get()?;
+    tools::look(app).await;
+    state.imports.ingest(library)
+}
+
 pub struct Imports {
-    /// Where files are checked; unknown until a library is open.
-    quarantine: OnceLock<PathBuf>,
-    /// Tools found before a library opened, enabled once one does.
-    waiting: Mutex<Option<Toolset>>,
-    /// Set once ffmpeg and ffprobe are there, at the start or when they get installed.
-    ingest: OnceLock<Arc<Ingest>>,
+    checks: Mutex<Checks>,
     workers: usize,
     folders: Mutex<HashMap<u64, Folder>>,
     next_id: AtomicU64,
@@ -55,14 +77,12 @@ pub struct Imports {
 }
 
 impl Imports {
-    pub fn new(tools: Option<Toolset>) -> Self {
+    pub fn new() -> Self {
         let workers = thread::available_parallelism()
             .map_or(1, usize::from)
             .clamp(1, MAX_WORKERS);
         Self {
-            quarantine: OnceLock::new(),
-            waiting: Mutex::new(tools),
-            ingest: OnceLock::new(),
+            checks: Mutex::default(),
             workers,
             folders: Mutex::new(HashMap::new()),
             next_id: AtomicU64::new(1),
@@ -71,48 +91,43 @@ impl Imports {
         }
     }
 
-    /// Checks files in the quarantine of `library` from now on, with the tools found earlier.
-    pub fn attach(&self, library: &Library) {
-        match library.quarantine_dir() {
-            Ok(dir) => {
-                let _ = self.quarantine.set(dir);
-            }
-            Err(error) => {
-                eprintln!("the quarantine could not be opened: {error}");
-                return;
-            }
-        }
-        let waiting = self
-            .waiting
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
-        if let Some(tools) = waiting {
-            // The reason is logged; import then stays unavailable.
-            let _ = self.enable(tools);
-        }
+    fn checks(&self) -> MutexGuard<'_, Checks> {
+        self.checks.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Lets import use `tools` from now on. Fails when there is no place to check files.
-    pub fn enable(&self, tools: Toolset) -> Result<(), CommandError> {
-        let Some(dir) = self.quarantine.get() else {
-            return Err(CommandError::LibraryUnavailable);
+    /// Lets import use `tools` from now on.
+    pub fn equip(&self, tools: Toolset) {
+        *self.checks() = Checks {
+            tools: Some(tools),
+            ingest: None,
         };
-        if self.ingest.get().is_some() {
-            return Ok(());
+    }
+
+    pub fn has_tools(&self) -> bool {
+        let checks = self.checks();
+        checks.tools.is_some() || checks.ingest.is_some()
+    }
+
+    /// Checks files in the quarantine of `library`, the only library this process opens.
+    pub fn ingest(&self, library: &Library) -> Result<Arc<Ingest>, CommandError> {
+        let mut checks = self.checks();
+        if let Some(ingest) = &checks.ingest {
+            return Ok(Arc::clone(ingest));
         }
-        let quarantine = Quarantine::open(dir.clone()).map_err(|error| {
-            eprintln!("the quarantine could not be opened: {error}");
-            CommandError::StorageFailed
-        })?;
-        let _ = self.ingest.set(Arc::new(Ingest::new(
+        if checks.tools.is_none() {
+            return Err(CommandError::ImportUnavailable);
+        }
+        let quarantine = quarantine(library)?;
+        let tools = checks.tools.take().ok_or(CommandError::ImportUnavailable)?;
+        let ingest = Arc::new(Ingest::new(
             tools,
             quarantine,
             Arc::new(DecodeCheck),
             Limits::default(),
             self.workers,
-        )));
-        Ok(())
+        ));
+        checks.ingest = Some(Arc::clone(&ingest));
+        Ok(ingest)
     }
 
     /// Keeps `path` as the folder to scan and import and returns its id. Only the latest
@@ -134,18 +149,6 @@ impl Imports {
             .ok_or(CommandError::InvalidInput)
     }
 
-    /// Without ffmpeg and ffprobe nothing can be imported, so a folder is not even picked.
-    fn ensure_available(&self) -> Result<(), CommandError> {
-        self.ingest().map(drop)
-    }
-
-    pub(crate) fn ingest(&self) -> Result<Arc<Ingest>, CommandError> {
-        self.ingest
-            .get()
-            .cloned()
-            .ok_or(CommandError::ImportUnavailable)
-    }
-
     /// Cancels what runs and waits up to `timeout` for each to end, which also stops its ffmpeg
     /// and ffprobe processes: the exit of the application does not wait for other threads.
     /// Returns whether all ended in time.
@@ -162,10 +165,11 @@ impl Imports {
 
 #[tauri::command]
 pub async fn import_choose_folder(
+    app: AppHandle,
     window: WebviewWindow,
     state: State<'_, AppState>,
 ) -> Result<Option<ipc::FolderChoice>, CommandError> {
-    state.imports.ensure_available()?;
+    checker(&app, &state).await?;
     let picked = dialogs::pick(&window, |dialog| dialog.pick_folder())
         .await
         .map_err(|_| CommandError::FolderUnavailable)?;
@@ -179,11 +183,12 @@ pub async fn import_choose_folder(
 
 #[tauri::command]
 pub async fn import_scan(
+    app: AppHandle,
     state: State<'_, AppState>,
     folder: u64,
 ) -> Result<ipc::ScanPreview, CommandError> {
     let imports = &state.imports;
-    imports.ensure_available()?;
+    checker(&app, &state).await?;
     let path = imports.folder_path(folder)?;
     let library = state.library.get()?.root().to_path_buf();
     let running = imports.begin()?;
@@ -227,7 +232,7 @@ pub fn import_start(
 ) -> Result<(), CommandError> {
     let library = Arc::clone(state.library.get()?);
     let imports = &state.imports;
-    let ingest = imports.ingest()?;
+    let ingest = imports.ingest(&library)?;
     let (name, scanned) = imports
         .folders
         .lock()
@@ -307,16 +312,8 @@ mod tests {
     }
 
     #[test]
-    fn without_ffmpeg_no_folder_is_picked_or_scanned() {
-        assert!(matches!(
-            Imports::new(None).ensure_available(),
-            Err(CommandError::ImportUnavailable)
-        ));
-    }
-
-    #[test]
     fn only_the_latest_folder_choice_is_kept() {
-        let imports = Imports::new(None);
+        let imports = Imports::new();
         let first = imports.remember(PathBuf::from("one"));
         let second = imports.remember(PathBuf::from("two"));
         assert_ne!(first, second);
@@ -327,7 +324,7 @@ mod tests {
         assert_eq!(imports.folder_path(second).unwrap(), PathBuf::from("two"));
     }
 
-    fn tools_in(dir: &std::path::Path) -> Toolset {
+    fn tools_in(dir: &Path) -> Toolset {
         for kind in [ToolKind::Ffmpeg, ToolKind::Ffprobe] {
             std::fs::write(dir.join(kind.file_name()), b"tool").unwrap();
         }
@@ -335,46 +332,51 @@ mod tests {
     }
 
     #[test]
-    fn tools_do_not_enable_import_without_a_place_to_check_files() {
+    fn import_needs_ffmpeg_until_it_is_found() {
         let dir = tempfile::tempdir().unwrap();
-        assert_eq!(
-            Imports::new(None).enable(tools_in(dir.path())),
-            Err(CommandError::LibraryUnavailable)
-        );
-
         let library = Library::create(dir.path().join("library")).unwrap();
-        let imports = Imports::new(None);
-        imports.attach(&library);
-        let quarantine = library.quarantine_dir().unwrap();
-        std::fs::remove_dir_all(&quarantine).unwrap();
-        std::fs::write(&quarantine, b"").unwrap();
+        let imports = Imports::new();
         assert_eq!(
-            imports.enable(tools_in(dir.path())),
-            Err(CommandError::StorageFailed)
+            imports.ingest(&library).err(),
+            Some(CommandError::ImportUnavailable)
         );
-        assert!(imports.ensure_available().is_err());
+        assert!(!imports.has_tools());
+
+        imports.equip(tools_in(dir.path()));
+        assert!(imports.has_tools());
+        let first = imports.ingest(&library).unwrap();
+        assert!(Arc::ptr_eq(&first, &imports.ingest(&library).unwrap()));
+        assert!(imports.has_tools());
     }
 
     #[test]
-    fn tools_found_before_the_library_are_used_once_it_opens() {
+    fn a_library_without_a_place_to_check_files_is_not_blamed_on_ffmpeg() {
         let dir = tempfile::tempdir().unwrap();
-        let tools = tempfile::tempdir().unwrap();
-        let imports = Imports::new(Some(tools_in(tools.path())));
-        assert!(imports.ensure_available().is_err());
-        imports.attach(&Library::create(dir.path().join("library")).unwrap());
-        assert!(imports.ensure_available().is_ok());
+        let library = Library::create(dir.path().join("library")).unwrap();
+        let quarantine = library.quarantine_dir().unwrap();
+        std::fs::remove_dir_all(&quarantine).unwrap();
+        std::fs::write(&quarantine, b"").unwrap();
+        let imports = Imports::new();
+        imports.equip(tools_in(dir.path()));
+        assert_eq!(
+            imports.ingest(&library).err(),
+            Some(CommandError::StorageFailed)
+        );
+
+        std::fs::remove_file(&quarantine).unwrap();
+        assert!(imports.ingest(&library).is_ok());
     }
 
     #[test]
     fn one_scan_or_import_runs_at_a_time() {
-        let imports = Imports::new(None);
+        let imports = Imports::new();
         let _running = imports.begin().unwrap();
         assert!(matches!(imports.begin(), Err(CommandError::ImportRunning)));
     }
 
     #[test]
     fn the_exit_stops_an_import_and_the_making_of_a_cover() {
-        let imports = Imports::new(None);
+        let imports = Imports::new();
         let workers = [imports.begin().unwrap(), imports.cover.begin().unwrap()].map(|running| {
             thread::spawn(move || {
                 while !running.cancel.is_cancelled() {

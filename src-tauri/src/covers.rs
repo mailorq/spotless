@@ -7,10 +7,13 @@ use spotless_import::choose_playlist_cover;
 use spotless_storage::{CoverSize, Library};
 use tauri::http::header::{CACHE_CONTROL, CONTENT_TYPE, HeaderValue, X_CONTENT_TYPE_OPTIONS};
 use tauri::http::{Method, Request, Response, StatusCode};
-use tauri::{Manager, Runtime, State, UriSchemeContext, UriSchemeResponder, WebviewWindow};
+use tauri::{
+    AppHandle, Manager, Runtime, State, UriSchemeContext, UriSchemeResponder, WebviewWindow,
+};
 
 use crate::commands::{AppState, library};
 use crate::dialogs;
+use crate::import::checker;
 use crate::ipc::{self, CommandError, PlaylistCard};
 
 /// The scheme of the addresses `convertFileSrc(name, "cover")` makes.
@@ -66,13 +69,14 @@ fn requested(path: &str) -> Option<(ContentHash, CoverSize)> {
 /// closed the dialog. The path of the file stays on this side.
 #[tauri::command]
 pub async fn playlist_choose_cover(
+    app: AppHandle,
     window: WebviewWindow,
     state: State<'_, AppState>,
     playlist: String,
 ) -> Result<Option<PlaylistCard>, CommandError> {
     let playlist: PlaylistId = playlist.parse().map_err(|_| CommandError::InvalidInput)?;
     let library = Arc::clone(state.library.get()?);
-    let ingest = state.imports.ingest()?;
+    let ingest = checker(&app, &state).await?;
     let picked = dialogs::pick(&window, |dialog| {
         dialog
             .add_filter("PNG, JPEG, WebP", &["png", "jpg", "jpeg", "webp"])

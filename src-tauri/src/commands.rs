@@ -58,7 +58,8 @@ impl AppState {
     pub(crate) fn bind(&self, library: Library) -> Result<(), CommandError> {
         let library = Arc::new(library);
         self.library.set(Arc::clone(&library))?;
-        self.imports.attach(&library);
+        // Fails while ffmpeg is not found; import asks again.
+        let _ = self.imports.ingest(&library);
         Ok(())
     }
 
@@ -505,7 +506,7 @@ mod tests {
             Arc::new(SharedLibrary::default()),
             Location::new(None),
             Arc::new(Mutex::new(Snapshot::default())),
-            Imports::new(None),
+            Imports::new(),
             Tools::new(None),
         );
         let slow = state.begin_play();
