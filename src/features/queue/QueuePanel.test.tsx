@@ -91,6 +91,14 @@ describe("QueuePanel", () => {
     expect(screen.getAllByRole("listitem")).toHaveLength(VISIBLE_UPCOMING);
     expect(screen.getByText("and 700 more tracks")).toBeInTheDocument();
   });
+
+  it("says that a track has no title rather than leaving its row blank", () => {
+    useLibraryStore.setState({ byId: new Map([["t1", track("t1", { title: "" })]]) });
+    usePlayerStore.setState({ state: null, queue: { current: entries(1)[0]!, upcoming: [], upcomingTotal: 0 } });
+    render(<QueuePanel />);
+    expect(screen.getByText("Unknown track")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Remove Unknown track from the queue" })).toBeInTheDocument();
+  });
 });
 
 describe("the queue past the loaded pages of a list", () => {

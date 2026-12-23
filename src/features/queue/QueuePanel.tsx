@@ -12,7 +12,7 @@ function useTitle() {
   return (entry: Entry) => {
     const track = byId.get(entry.trackId);
     return {
-      title: track?.title ?? t("track.unknownTitle"),
+      title: track?.title || t("track.unknownTitle"),
       artist: track && track.artists.length > 0 ? track.artists.join(", ") : t("track.unknownArtist"),
     };
   };
