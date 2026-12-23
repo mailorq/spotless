@@ -2,7 +2,7 @@
 //! Import of folders the user picks. The path of a picked folder stays on this side; the
 //! webview refers to it by an id, so it can never point the import at a path of its own.
 use std::collections::HashMap;
-use std::fmt::Display;
+use std::error::Error;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -22,6 +22,7 @@ use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 use crate::commands::AppState;
 use crate::dialogs;
 use crate::ipc::{self, CommandError};
+use crate::journal;
 use crate::slot::{Running, Slot};
 use crate::tools;
 
@@ -49,8 +50,8 @@ struct Checks {
 }
 
 fn quarantine(library: &Library) -> Result<Quarantine, CommandError> {
-    let failed = |error: &dyn Display| {
-        eprintln!("the quarantine could not be opened: {error}");
+    let failed = |error: &(dyn Error + 'static)| {
+        journal::failed("the quarantine could not be opened", error);
         CommandError::StorageFailed
     };
     let dir = library.quarantine_dir().map_err(|error| failed(&error))?;
@@ -277,11 +278,38 @@ pub fn import_start(
         {
             app.state::<AppState>().imports.drop_tools();
         }
+        if let Ok((report, _)) = &report {
+            journal::note(&summary(report));
+        }
         let last = *last.lock().unwrap_or_else(PoisonError::into_inner);
         let _ = app.emit("import://finished", finished(report, last, playlist));
         let _ = app.emit("library://changed", ());
     });
     Ok(())
+}
+
+/// How the import ended, in numbers: the names of files stay out of the log.
+fn summary(report: &ImportReport) -> String {
+    let done = &report.progress;
+    let because = |kind| {
+        let same = |(_, failure): &&(PathBuf, Failure)| *failure == kind;
+        report.failed.iter().filter(same).count()
+    };
+    let end = match report.stopped {
+        Some(stop) => format!("stopped ({stop:?})"),
+        None => "ended".to_owned(),
+    };
+    format!(
+        "an import of {} files {end}: {} new, {} known, {} refused, {} failed (tool {}, file {}, library {})",
+        done.total,
+        done.imported,
+        done.duplicates,
+        done.refused,
+        done.failed,
+        because(Failure::Tool),
+        because(Failure::Io),
+        because(Failure::Storage),
+    )
 }
 
 fn a_tool_failed(report: &ImportReport) -> bool {
@@ -312,6 +340,7 @@ pub fn import_cancel(state: State<'_, AppState>) {
 
 #[cfg(test)]
 mod tests {
+    use spotless_import::Stop;
     use spotless_sidecar::ToolKind;
 
     use super::*;
@@ -330,6 +359,33 @@ mod tests {
         assert_eq!(report.progress, ipc::ImportProgress::from(last));
         let report = finished(Ok((ImportReport::default(), None)), last, false);
         assert_eq!((report.stopped, report.playlist), (None, None));
+    }
+
+    #[test]
+    fn an_import_is_logged_in_numbers_only() {
+        let report = ImportReport {
+            progress: Progress {
+                total: 9,
+                done: 4,
+                imported: 1,
+                duplicates: 0,
+                refused: 1,
+                failed: 2,
+                updated: 0,
+            },
+            failed: vec![
+                (PathBuf::from("Maria/a.mp3"), Failure::Tool),
+                (PathBuf::from("Maria/b.mp3"), Failure::Io),
+            ],
+            stopped: Some(Stop::NoSpace),
+            ..ImportReport::default()
+        };
+        assert_eq!(
+            summary(&report),
+            "an import of 9 files stopped (NoSpace): 1 new, 0 known, 1 refused, 2 failed (tool 1, file 1, library 0)"
+        );
+        let summary = summary(&ImportReport::default());
+        assert!(summary.starts_with("an import of 0 files ended: "));
     }
 
     #[test]

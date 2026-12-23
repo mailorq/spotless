@@ -60,6 +60,7 @@
     "allow-tools-status",
     "allow-tools-download",
     "allow-tools-pick-archive",
-    "allow-tools-cancel"
+    "allow-tools-cancel",
+    "allow-log-open-folder"
   ]
 }

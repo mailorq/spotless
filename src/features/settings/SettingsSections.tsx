@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { useEffect, useId, useRef } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { THEMES, type Theme, useThemeStore } from "../../app/theme";
 import { useT } from "../../i18n";
 import { ERROR_MESSAGE } from "../../i18n/errors";
 import type { MessageKey } from "../../i18n/messages";
+import { openLogFolder } from "../../ipc/log";
 import { useImportStore } from "../../state/import";
 import { useLocationStore } from "../../state/location";
 import { Icon } from "../../ui/Icon";
@@ -167,6 +168,43 @@ export function ImportSection() {
         {t("settings.import")}
       </h3>
       <StorageChoice value={storage} onChange={setStorage} note={t("settings.storage.note")} />
+    </section>
+  );
+}
+
+/** What a user who reports a problem can send. */
+export function LogSection() {
+  const { t } = useT();
+  const id = useId();
+  const [failed, setFailed] = useState(false);
+
+  const open = async () => {
+    setFailed(false);
+    try {
+      await openLogFolder();
+    } catch {
+      setFailed(true);
+    }
+  };
+
+  return (
+    <section className="settings__section" aria-labelledby={id}>
+      <h3 id={id} className="settings__heading">
+        {t("settings.log")}
+      </h3>
+      <p id={`${id}-text`} className="dialog__text">
+        {t("settings.log.text")}
+      </p>
+      <button type="button" className="button" aria-describedby={`${id}-text`} onClick={() => void open()}>
+        <Icon name="folderPlain" />
+        {t("settings.log.open")}
+      </button>
+      {failed && (
+        <div className="notice notice--error" role="alert">
+          <Icon name="warning" />
+          <p>{t("error.logUnavailable")}</p>
+        </div>
+      )}
     </section>
   );
 }

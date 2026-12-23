@@ -18,6 +18,7 @@ use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 use crate::commands::AppState;
 use crate::dialogs;
 use crate::ipc::{self, CommandError};
+use crate::journal;
 use crate::slot::Slot;
 
 /// A folder with ffmpeg and ffprobe for development builds, which use them without a hash
@@ -71,7 +72,7 @@ impl Tools {
             None => Toolset::installed(&self.folders.as_ref()?.installed, self.build?),
         };
         found
-            .inspect_err(|error| eprintln!("ffmpeg and ffprobe are not available: {error}"))
+            .inspect_err(|error| journal::failed("ffmpeg and ffprobe are not available", error))
             .ok()
     }
 
@@ -86,10 +87,10 @@ impl Tools {
         if let Err(error) = fs::remove_file(folders.download.join(PARTIAL_ARCHIVE))
             && error.kind() != ErrorKind::NotFound
         {
-            eprintln!("an unfinished download could not be removed: {error}");
+            journal::failed("an unfinished download could not be removed", &error);
         }
         if let Err(error) = remove_leftovers(&folders.installed) {
-            eprintln!("an unfinished installation could not be removed: {error}");
+            journal::failed("an unfinished installation could not be removed", &error);
         }
     }
 
@@ -160,7 +161,7 @@ fn write_error(error: &io::Error) -> CommandError {
 }
 
 fn net_error(error: NetError) -> CommandError {
-    eprintln!("ffmpeg could not be downloaded: {error}");
+    journal::failed("ffmpeg could not be downloaded", &error);
     match error {
         NetError::Write(source) => write_error(&source),
         _ => CommandError::DownloadFailed,
@@ -168,7 +169,7 @@ fn net_error(error: NetError) -> CommandError {
 }
 
 fn install_error(error: InstallError) -> CommandError {
-    eprintln!("ffmpeg could not be installed: {error}");
+    journal::failed("ffmpeg could not be installed", &error);
     match error {
         InstallError::WrongArchive => CommandError::WrongArchive,
         InstallError::Cancelled => CommandError::ToolsCancelled,
@@ -213,7 +214,7 @@ fn install_archive(
 ) -> Result<Toolset, CommandError> {
     install(archive, build, folder, cancel).map_err(install_error)?;
     Toolset::installed(folder, build).map_err(|error| {
-        eprintln!("the installed ffmpeg cannot be used: {error}");
+        journal::failed("the installed ffmpeg cannot be used", &error);
         CommandError::InstallFailed
     })
 }

@@ -14,6 +14,7 @@ Importing needs `ffmpeg` and `ffprobe`, which are not in the installer. On Windo
 - Playlists keep the order you give them, by dragging or with Alt and the arrow keys. The import of a folder can make a playlist of it in the order of its files.
 - The search finds tracks, albums, artists and playlists while you type. Case, accents and quotation marks do not matter, and the words can be in any order. Ctrl+F leads to it.
 - The library is a SQLite database plus a file pool. A track in many playlists is stored once. Keep the library on a local disk: network shares and cloud-synchronized folders are not supported.
+- Errors are written to a log on your computer, without names of files, folders or tracks. The settings open its folder, so that you can add it to a problem report.
 - No telemetry, no accounts, no server component. This describes the application's own code; the operating system's web component (WebView2 on Windows, WebKit elsewhere) is outside the project's control.
 - The application brings no music itself and downloads none. Other places to bring audio from can be added as [track sources](docs/extending.md).
 
@@ -34,7 +35,7 @@ Tauri v2, Rust workspace, React and TypeScript frontend. `ffmpeg` and `ffprobe` 
 | `crates/storage` | SQLite library database, content-addressed file pool, playlists, job table, library lock |
 | `crates/net` | Checked https client: the download of ffmpeg, and track sources |
 | `crates/jobs` | Background job runner, unused by the application |
-| `src-tauri` | Tauri adapter: commands, events, window, navigation guard, media keys (Windows) |
+| `src-tauri` | Tauri adapter: commands, events, window, navigation guard, media keys (Windows), log |
 | `src` | React frontend: lists, playlists, search, queue, player bar, settings, import and ffmpeg dialogs, themes, translations |
 | `docs/decisions` | Decision records with sources |
 

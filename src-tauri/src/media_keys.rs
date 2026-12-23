@@ -183,7 +183,8 @@ mod platform {
                     no_cover: app.path().resource_dir().ok().map(|dir| dir.join(NO_COVER)),
                 }),
                 Err(error) => {
-                    eprintln!("media keys are unavailable: {error}");
+                    // The window and the media controls name system errors only, no path.
+                    crate::journal::warn(&format!("media keys are unavailable: {error}"));
                     None
                 }
             }

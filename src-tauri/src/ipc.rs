@@ -72,6 +72,8 @@ pub enum CommandError {
     PlaylistFull,
     /// The name is empty, too long or has characters that cannot be shown.
     PlaylistName,
+    /// The folder of the log is missing or did not open.
+    LogUnavailable,
     /// The picked file is no picture a cover can be made from.
     PictureRefused,
 }

@@ -63,6 +63,14 @@ impl StorageError {
             _ => false,
         }
     }
+
+    /// The extended result code when SQLite failed. Its text may hold a path or a stored value.
+    pub fn sqlite_code(&self) -> Option<i32> {
+        match self {
+            Self::Sqlite(rusqlite::Error::SqliteFailure(error, _)) => Some(error.extended_code),
+            _ => None,
+        }
+    }
 }
 
 pub(crate) fn io_error(path: &Path) -> impl FnOnce(io::Error) -> StorageError + '_ {
@@ -87,6 +95,8 @@ mod tests {
             None,
         ));
         assert!(database.is_disk_full());
+        assert_eq!(database.sqlite_code(), Some(rusqlite::ffi::SQLITE_FULL));
+        assert_eq!(pool.sqlite_code(), None);
         assert!(!io_error(Path::new("x"))(io::ErrorKind::NotFound.into()).is_disk_full());
         assert!(!StorageError::LibraryLocked.is_disk_full());
     }
