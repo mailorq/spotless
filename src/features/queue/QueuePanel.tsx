@@ -3,10 +3,8 @@ import { useT } from "../../i18n";
 import { player, type Entry } from "../../ipc/player";
 import { useLibraryStore } from "../../state/library";
 import { usePlayerStore } from "../../state/player";
+import { VISIBLE_UPCOMING } from "../../state/playerTracks";
 import { Icon } from "../../ui/Icon";
-
-/** Rows rendered at once; the rest is summarized until the list is virtualized. */
-export const VISIBLE_UPCOMING = 200;
 
 function useTitle() {
   const { t } = useT();
