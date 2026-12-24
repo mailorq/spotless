@@ -154,7 +154,7 @@ export function Shell() {
         />
       </nav>
       {drawerOpen && <div className="scrim" aria-hidden="true" onClick={closeDrawer} />}
-      <main id="main" className="shell__main" aria-labelledby="view-title" tabIndex={-1}>
+      <main id="main" className="shell__main" aria-labelledby="view-title empty-title" tabIndex={-1}>
         <OpenView />
       </main>
       {queueOpen && <QueuePanel onDismiss={layout === "wide" ? undefined : closeQueue} />}

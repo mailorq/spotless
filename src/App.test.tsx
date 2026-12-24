@@ -170,7 +170,7 @@ describe("App", () => {
     await flush();
     const order = [
       screen.getByRole("navigation", { name: "Library" }),
-      screen.getByRole("main"),
+      screen.getByRole("main", { name: "Your library is empty" }),
       screen.getByRole("complementary", { name: "Queue" }),
       screen.getByRole("region", { name: "Player" }),
     ];
@@ -384,7 +384,7 @@ describe("App", () => {
     act(() => card.focus());
     fireEvent.keyDown(card, { key: "Enter" });
     await flush();
-    expect(screen.getByRole("main", { name: "One" })).toHaveFocus();
+    expect(screen.getByRole("main", { name: /^One/ })).toHaveFocus();
   });
 
   it("toggles playback with the space key outside of controls", async () => {
