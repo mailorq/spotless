@@ -152,6 +152,7 @@ const en = {
   "queue.next": "Next up",
   "queue.empty": "The queue is empty",
   "queue.remove": "Remove {title} from the queue",
+  "queue.hint": "The up and down arrow keys, Home and End move between the tracks.",
   "settings.open": "Settings",
   "settings.title": "Settings",
   "settings.appearance": "Appearance",

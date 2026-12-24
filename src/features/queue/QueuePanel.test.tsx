@@ -128,6 +128,7 @@ describe("the keyboard in the queue", () => {
     await queue(entries(4));
     render(<Queue />);
     expect(buttons().map((button) => button.tabIndex)).toEqual([0, -1, -1, -1]);
+    expect(screen.getByRole("complementary", { name: "Queue" })).toHaveAccessibleDescription(/arrow keys/);
     act(() => buttons()[0]!.focus());
     press("ArrowDown");
     expect(focused()).toBe(1);

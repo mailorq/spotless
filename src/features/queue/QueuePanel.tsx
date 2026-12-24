@@ -65,6 +65,7 @@ export function QueuePanel({ onDismiss }: { onDismiss?: () => void }) {
       id="queue-panel"
       className={onDismiss ? "queue queue--overlay" : "queue"}
       aria-labelledby="queue-title"
+      aria-describedby={rows.length > 1 ? "queue-hint" : undefined}
       tabIndex={-1}
       onKeyDown={(event) => {
         if (moveBetweenRows(event)) {
@@ -95,6 +96,9 @@ export function QueuePanel({ onDismiss }: { onDismiss?: () => void }) {
         <p className="empty-state">{t("queue.empty")}</p>
       ) : (
         <>
+          <p id="queue-hint" className="visually-hidden">
+            {t("queue.hint")}
+          </p>
           {current && (
             <section aria-labelledby="queue-now">
               <h3 id="queue-now" className="queue__heading">
