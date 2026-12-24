@@ -101,7 +101,10 @@ export function isSelected(row: PanelRow, view: View): boolean {
   }
 }
 
-/** Rows that take the focus and can be chosen: everything but headings and a page on its way. */
+/**
+ * Rows that take the focus. A page on its way is one of them: the offer to load it again turns into
+ * it, and the entries that come take its place together with the focus.
+ */
 export function isOption(row: PanelRow): boolean {
-  return row.kind !== "heading" && !(row.kind === "pending" && !row.failed);
+  return row.kind !== "heading";
 }

@@ -170,7 +170,7 @@ describe("App", () => {
     await flush();
     const order = [
       screen.getByRole("navigation", { name: "Library" }),
-      screen.getByRole("main"),
+      screen.getByRole("main", { name: "Your library is empty" }),
       screen.getByRole("complementary", { name: "Queue" }),
       screen.getByRole("region", { name: "Player" }),
     ];
@@ -363,6 +363,28 @@ describe("App", () => {
     expect(panel).toHaveAttribute("inert");
     expect(document.activeElement).toBe(toggle);
     expect(screen.getByRole("button", { name: "Volume" })).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("gives the focus back to its button when the library of a narrow window is clicked away", async () => {
+    setWidth("narrow");
+    const { container } = render(<App />);
+    await flush();
+    fireEvent.click(screen.getByRole("button", { name: "Show the library" }));
+    fireEvent.click(container.querySelector(".scrim")!);
+    expect(screen.getByRole("button", { name: "Show the library" })).toHaveFocus();
+  });
+
+  it("moves the focus from the library of a narrow window to the view it opened", async () => {
+    setWidth("narrow");
+    vi.mocked(playlists.list).mockImplementation(pagesOf([playlist("pl1", { name: "One" })]));
+    render(<App />);
+    await flush();
+    fireEvent.click(screen.getByRole("button", { name: "Show the library" }));
+    const card = screen.getByRole("option", { name: "One, Playlist" });
+    act(() => card.focus());
+    fireEvent.keyDown(card, { key: "Enter" });
+    await flush();
+    expect(screen.getByRole("main", { name: /^One/ })).toHaveFocus();
   });
 
   it("toggles playback with the space key outside of controls", async () => {

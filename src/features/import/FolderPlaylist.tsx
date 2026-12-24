@@ -14,6 +14,7 @@ export function PlaylistChoice({ folder, disabled }: { folder: string; disabled:
   const { t } = useT();
   const checked = useImportStore((store) => store.playlist);
   const setPlaylist = useImportStore((store) => store.setPlaylist);
+  const labelId = useId();
   const hintId = useId();
   return (
     <label className="choice__option">
@@ -21,11 +22,14 @@ export function PlaylistChoice({ folder, disabled }: { folder: string; disabled:
         type="checkbox"
         checked={checked}
         disabled={disabled}
+        aria-labelledby={labelId}
         aria-describedby={hintId}
         onChange={(event) => setPlaylist(event.target.checked)}
       />
       <span className="choice__text">
-        <span className="choice__label">{t("import.playlist")}</span>
+        <span id={labelId} className="choice__label">
+          {t("import.playlist")}
+        </span>
         <span id={hintId} className="choice__hint">
           {t("import.playlistHint", { folder })}
         </span>

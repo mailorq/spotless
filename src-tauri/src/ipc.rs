@@ -76,6 +76,8 @@ pub enum CommandError {
     LogUnavailable,
     /// The picked file is no picture a cover can be made from.
     PictureRefused,
+    /// The system did not show its file dialog.
+    DialogUnavailable,
 }
 
 /// Where the library is, or why none is open.
@@ -661,6 +663,7 @@ mod tests {
             (CommandError::NetworkFolder, "networkFolder"),
             (CommandError::FolderReserved, "folderReserved"),
             (CommandError::LibraryBusy, "libraryBusy"),
+            (CommandError::DialogUnavailable, "dialogUnavailable"),
         ] {
             assert_eq!(serde_json::to_value(error).unwrap(), code);
         }

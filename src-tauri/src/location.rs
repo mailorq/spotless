@@ -481,9 +481,7 @@ pub async fn library_choose_folder(
     window: WebviewWindow,
     state: State<'_, AppState>,
 ) -> Result<Option<ipc::FolderOffer>, CommandError> {
-    let picked = dialogs::pick(&window, |dialog| dialog.pick_folder())
-        .await
-        .map_err(|_| CommandError::FolderUnavailable)?;
+    let picked = dialogs::pick(&window, |dialog| dialog.pick_folder()).await?;
     let Some(folder) = picked else {
         return Ok(None);
     };

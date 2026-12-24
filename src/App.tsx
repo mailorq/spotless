@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { useEffect } from "react";
+import { useKeptFocus } from "./app/keptFocus";
 import { Shell } from "./app/Shell";
 import { applyTheme, useThemeStore } from "./app/theme";
 import { FirstRun } from "./features/setup/FirstRun";
@@ -25,6 +26,7 @@ function Starting() {
 export function App() {
   const location = useLocationStore((store) => store.location);
   const loadError = useLocationStore((store) => store.loadError);
+  useKeptFocus();
 
   useEffect(() => {
     applyTheme(useThemeStore.getState().theme);

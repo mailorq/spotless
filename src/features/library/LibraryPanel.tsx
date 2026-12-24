@@ -169,13 +169,6 @@ export function LibraryPanel({ collapsed, onNavigate }: LibraryPanelProps) {
                 </div>
               );
             }
-            if (row.kind === "pending" && !row.failed) {
-              return (
-                <div key={item.key} className="panel__pending" style={style} role="presentation">
-                  {!collapsed && t("nav.loading")}
-                </div>
-              );
-            }
             return (
               <LibraryCard
                 key={item.key}

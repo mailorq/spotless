@@ -83,6 +83,23 @@ describe("search", () => {
     vi.useRealTimers();
   });
 
+  it("goes on when the playlist it was made from is deleted before the answer", async () => {
+    vi.mocked(playlists.list).mockResolvedValue([playlist("pl1")]);
+    vi.mocked(playlists.delete).mockResolvedValue(null);
+    await usePlaylists.getState().open(playlists.list);
+    useBrowseStore.setState({ view: { kind: "playlist", playlist: playlist("pl1") } });
+    const answer = deferred<SearchResults>();
+    vi.mocked(library.search).mockReturnValueOnce(answer.promise);
+    await search("one");
+    await deletePlaylist("pl1");
+    expect(view()).toEqual(all);
+    answer.resolve(found(1));
+    await flush();
+    expect(view()).toMatchObject({ kind: "search", query: "one" });
+    clearSearch();
+    expect(view()).toEqual(all);
+  });
+
   describe("typing", () => {
     it("sends only the last of three quick letters, once the typing rests", async () => {
       typeQuery("b");

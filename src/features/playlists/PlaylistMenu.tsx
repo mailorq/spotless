@@ -4,14 +4,14 @@ import type { MessageKey } from "../../i18n/messages";
 import type { PlaylistCard } from "../../ipc/playlists";
 import { usePlaylists } from "../../state/library";
 import { useNoticeStore } from "../../state/notices";
-import { usePlaylistDialogs } from "../../state/playlistDialogs";
+import { type DeletedFrom, usePlaylistDialogs } from "../../state/playlistDialogs";
 import { choosePlaylistCover, removePlaylistCover, useCoverChange } from "../../state/playlists";
 import { Menu, type MenuItem } from "../../ui/Menu";
 
 interface PlaylistMenuProps {
   playlist: PlaylistCard;
   /** Where the menu was opened, which is where the focus belongs after a deletion. */
-  from: "panel" | "view";
+  from: DeletedFrom;
   x: number;
   y: number;
   onClose: (restoreFocus: boolean) => void;

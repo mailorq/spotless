@@ -82,8 +82,7 @@ pub async fn playlist_choose_cover(
             .add_filter("PNG, JPEG, WebP", &["png", "jpg", "jpeg", "webp"])
             .pick_file()
     })
-    .await
-    .map_err(|_| CommandError::PictureRefused)?;
+    .await?;
     let Some(source) = picked else {
         return Ok(None);
     };

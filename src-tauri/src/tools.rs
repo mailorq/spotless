@@ -337,8 +337,7 @@ pub async fn tools_pick_archive(
     let picked = dialogs::pick(&window, |dialog| {
         dialog.add_filter("zip", &["zip"]).pick_file()
     })
-    .await
-    .map_err(|_| CommandError::InstallFailed)?;
+    .await?;
     let Some(archive) = picked else {
         return Ok(false);
     };

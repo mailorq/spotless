@@ -32,6 +32,7 @@ export const ERROR_MESSAGE: Record<CommandError, MessageKey> = {
   playlistName: "error.playlistName",
   logUnavailable: "error.logUnavailable",
   pictureRefused: "error.pictureRefused",
+  dialogUnavailable: "error.dialogUnavailable",
 };
 
 /** The same for actions on tracks and playlists, where a refused argument is not about a folder. */

@@ -119,13 +119,13 @@ describe("import dialog", () => {
     expect(skipped).toHaveTextContent("Could not be read2");
     expect(within(skipped).getByRole("region", { name: "Could not be read" })).toHaveTextContent("Old/locked");
     expect(dialog).toHaveTextContent("only part of it was scanned");
-    expect(within(dialog).getByRole("radio", { name: /Keep the original/ })).toBeChecked();
+    expect(within(dialog).getByRole("radio", { name: "Keep the original" })).toBeChecked();
   });
 
   it("warns about the quality loss of MP3 before the import starts", async () => {
     const dialog = await toPreview();
     expect(dialog).not.toHaveTextContent("MP3 discards part of the sound");
-    const mp3 = within(dialog).getByRole("radio", { name: /Convert to MP3/ });
+    const mp3 = within(dialog).getByRole("radio", { name: "Convert to MP3" });
     fireEvent.click(mp3);
     expect(mp3).toHaveAccessibleDescription(/loses quality.*MP3 discards part of the sound/);
     fireEvent.click(within(dialog).getByRole("button", { name: "Start import" }));
@@ -272,7 +272,7 @@ describe("import dialog", () => {
 
   it("offers to make a playlist of the folder, and only when it is asked for", async () => {
     const dialog = await toPreview();
-    const box = within(dialog).getByRole("checkbox", { name: /Make a playlist from this folder/ });
+    const box = within(dialog).getByRole("checkbox", { name: "Make a playlist from this folder" });
     expect(box).not.toBeChecked();
     expect(box).toHaveAccessibleDescription(/It is called “Records”/);
     fireEvent.click(box);

@@ -3,8 +3,8 @@ import {
   type FocusEvent,
   type KeyboardEvent,
   type Ref,
-  useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -125,7 +125,7 @@ export function FoundCards({ found, expanded, opened, onLeaveTop, onLeaveBottom,
   };
 
   // Other results or another width of the window can take away what has the focus.
-  useEffect(() => {
+  useLayoutEffect(() => {
     const last = focused.current;
     if (last === null || last.element.isConnected || document.activeElement !== document.body) return;
     const section = sections.findIndex(({ kind }) => kind === last.kind);
@@ -174,7 +174,7 @@ export function FoundCards({ found, expanded, opened, onLeaveTop, onLeaveBottom,
       {menu && (
         <PlaylistMenu
           playlist={menu.playlist}
-          from="view"
+          from="results"
           x={menu.x}
           y={menu.y}
           onClose={(restoreFocus) => {

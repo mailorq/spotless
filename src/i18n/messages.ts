@@ -152,6 +152,7 @@ const en = {
   "queue.next": "Next up",
   "queue.empty": "The queue is empty",
   "queue.remove": "Remove {title} from the queue",
+  "queue.hint": "The up and down arrow keys, Home and End move between the tracks.",
   "settings.open": "Settings",
   "settings.title": "Settings",
   "settings.appearance": "Appearance",
@@ -341,6 +342,7 @@ const en = {
   "error.logUnavailable": "The folder of the log could not be opened.",
   "error.pictureRefused":
     "This picture cannot be used. Choose a still PNG, JPEG or WebP picture of up to 32 MB and 25 megapixels.",
+  "error.dialogUnavailable": "The system did not open its file window. Try again.",
 } as const;
 
 export type MessageKey = keyof typeof en;

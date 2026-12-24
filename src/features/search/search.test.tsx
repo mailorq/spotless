@@ -2,6 +2,7 @@
 // The field and the results together, with the view they replace.
 import { mockConvertFileSrc } from "@tauri-apps/api/mocks";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { useKeptFocus } from "../../app/keptFocus";
 import { Notices } from "../../app/Notices";
 import { OpenView } from "../../app/OpenView";
 import { library, type SearchResults, type TrackSummary } from "../../ipc/library";
@@ -15,6 +16,7 @@ import { deletePlaylist } from "../../state/playlists";
 import { clearSearch, PAUSE_MS } from "../../state/search";
 import { selectedRows } from "../../state/selection";
 import { album, artist, deferred, pagesOf, playlist, track, tracks } from "../../test-fixtures";
+import { PlaylistDialogs } from "../playlists/PlaylistDialogs";
 import { SearchField } from "./SearchField";
 
 vi.mock("../../ipc/library", () => ({
@@ -34,6 +36,20 @@ vi.mock("../../ipc/playlists", () => ({
   MAX_PLAYLIST_TRACKS: 100_000,
   playlists: { list: vi.fn(), delete: vi.fn() },
 }));
+
+function Page() {
+  useKeptFocus();
+  return (
+    <>
+      <SearchField />
+      <main id="main" tabIndex={-1}>
+        <OpenView />
+      </main>
+      <PlaylistDialogs />
+      <Notices />
+    </>
+  );
+}
 
 const albums = (count: number) => Array.from({ length: count }, (_, index) => album(`al${index}`));
 
@@ -100,15 +116,7 @@ describe("searching the library", () => {
     void usePlaylists.getState().open(playlists.list);
     void useAlbums.getState().open(library.albums);
     void useArtists.getState().open(library.artists);
-    render(
-      <>
-        <SearchField />
-        <main id="main" tabIndex={-1}>
-          <OpenView />
-        </main>
-        <Notices />
-      </>,
-    );
+    render(<Page />);
     await settle();
   });
 
@@ -530,7 +538,31 @@ describe("searching the library", () => {
     await search("blue");
     act(() => cardsOf("Playlists")[0]!.focus());
     await press("Delete");
-    expect(usePlaylistDialogs.getState().dialog).toMatchObject({ kind: "delete", from: "view" });
+    expect(usePlaylistDialogs.getState().dialog).toMatchObject({ kind: "delete", from: "results" });
+  });
+
+  it("goes on to the next card when the playlist of one was deleted from the results", async () => {
+    vi.mocked(playlists.delete).mockResolvedValue(null);
+    answer(tracks(40), { playlists: 3 });
+    await search("blue");
+    const [first, second] = cardsOf("Playlists");
+    act(() => first!.focus());
+    await press("Delete");
+    // The modal dialog of a browser gives the focus back when it closes; the one of jsdom does not.
+    const close = vi.spyOn(HTMLDialogElement.prototype, "close").mockImplementation(function (this: HTMLDialogElement) {
+      this.removeAttribute("open");
+      first!.focus();
+    });
+    const found = vi.mocked(library.search).getMockImplementation()!;
+    vi.mocked(library.search).mockImplementation(async (query, limit) => {
+      const all = await found(query, limit);
+      return { ...all, playlists: { items: all.playlists.items.slice(1), total: 2 } };
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Delete playlist" }));
+    await settle();
+    expect(names(cardsOf("Playlists"))).toEqual(["Playlist pl1, Playlist", "Playlist pl2, Playlist"]);
+    expect(second).toHaveFocus();
+    close.mockRestore();
   });
 
   it("does not empty the track list between two results", async () => {

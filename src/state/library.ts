@@ -52,5 +52,11 @@ export const usePlaylists = createPagedList<PlaylistCard>(undefined, changesSett
 export const useAlbums = createPagedList<AlbumItem>();
 export const useArtists = createPagedList<ArtistItem>();
 
+/** Whether the playlist was deleted: a list that is loaded to its end does not have it. */
+export function isDeleted(playlist: string): boolean {
+  const { items, complete } = usePlaylists.getState();
+  return complete && !items.some(({ id }) => id === playlist);
+}
+
 /** The counts are null until they are read. */
 export const useGroups = create<{ counts: GroupCounts | null }>(() => ({ counts: null }));

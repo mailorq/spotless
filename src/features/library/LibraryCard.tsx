@@ -2,7 +2,7 @@
 import type { CSSProperties, KeyboardEvent } from "react";
 import { useT } from "../../i18n";
 import type { PlaylistCard } from "../../ipc/playlists";
-import { usePlaylistDialogs } from "../../state/playlistDialogs";
+import { type DeletedFrom, usePlaylistDialogs } from "../../state/playlistDialogs";
 import { Cover, initialOf } from "../../ui/Cover";
 import { GROUP_TITLE, GroupCover } from "./GroupCover";
 import type { PanelRow } from "./panelRows";
@@ -14,7 +14,7 @@ interface LibraryCardProps {
   /** The cover only; the name stays available to assistive technology and as a tooltip. */
   collapsed?: boolean;
   /** Where the card is, which is where the focus goes after its playlist is deleted. */
-  from: "panel" | "view";
+  from: DeletedFrom;
   /** Place among the options, and their number or -1 while it is not known. */
   position: number | undefined;
   setSize: number;
@@ -41,12 +41,14 @@ function useDescription(row: PanelRow): { title: string; caption: string } {
       return { title: row.artist.name, caption: t("card.artist") };
     case "group":
       return { title: t(GROUP_TITLE[row.group]), caption: tn("tracks.count", row.trackCount) };
+    case "pending":
+      return { title: "", caption: t(row.failed ? "nav.failed" : "nav.loading") };
     default:
       return { title: "", caption: "" };
   }
 }
 
-/** A playlist, an album, an artist or a group of tracks to open, or the offer to load a list again. */
+/** A playlist, an album, an artist or a group of tracks to open, or the end of a list that is not loaded. */
 export function LibraryCard({
   row,
   index,
@@ -61,7 +63,7 @@ export function LibraryCard({
   onActivate,
   onMenu,
 }: LibraryCardProps) {
-  const { t, locale } = useT();
+  const { locale } = useT();
   const { title, caption } = useDescription(row);
   const openDialog = usePlaylistDialogs((store) => store.open);
   const playlist = row.kind === "playlist" ? row.playlist : null;
@@ -83,7 +85,7 @@ export function LibraryCard({
     <div
       role="option"
       data-index={index}
-      aria-label={row.kind === "pending" ? t("nav.failed") : `${title}, ${caption}`}
+      aria-label={title === "" ? caption : `${title}, ${caption}`}
       aria-selected={selected}
       aria-posinset={position}
       aria-setsize={setSize}
@@ -91,7 +93,7 @@ export function LibraryCard({
       tabIndex={tabStop ? 0 : -1}
       className={selected ? "card card--selected" : "card"}
       style={style}
-      title={collapsed ? `${title}\n${caption}` : undefined}
+      title={collapsed ? `${title}\n${caption}`.trim() : undefined}
       onFocus={() => onFocus(index)}
       onClick={() => onActivate(row)}
       onKeyDown={(event) => {
@@ -117,10 +119,10 @@ export function LibraryCard({
         <Cover seed={row.artist.id} size="card" round letter={initialOf(row.artist.name, locale)} />
       )}
       {row.kind === "group" && <GroupCover group={row.group} size="card" />}
-      {row.kind === "pending" && <span className="card__retry" aria-hidden="true" />}
+      {row.kind === "pending" && row.failed && <span className="card__retry" aria-hidden="true" />}
       <span className={collapsed ? "visually-hidden" : "card__text"}>
         {row.kind === "pending" ? (
-          <span className="card__caption">{t("nav.failed")}</span>
+          <span className="card__caption">{caption}</span>
         ) : (
           <>
             <span className="card__title">{title}</span>

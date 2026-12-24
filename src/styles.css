@@ -340,6 +340,15 @@ select {
   color: var(--color-accent);
 }
 
+/* The system replaces the accent, and with it the only sign that the button is on. */
+@media (forced-colors: active) {
+  .icon-button[aria-pressed="true"] {
+    background: Highlight;
+    color: HighlightText;
+    forced-color-adjust: none;
+  }
+}
+
 .icon-button:disabled {
   opacity: 0.45;
   cursor: default;
@@ -513,6 +522,12 @@ input[type="checkbox"] {
   transition: transform var(--motion-medium) linear;
 }
 
+@media (forced-colors: active) {
+  .import-button__meter > span {
+    background: Highlight;
+  }
+}
+
 .shell__nav {
   grid-area: nav;
   min-height: 0;
@@ -558,7 +573,8 @@ input[type="checkbox"] {
   background: var(--color-surface);
 }
 
-.shell__main:focus {
+.shell__main:focus,
+.player:focus {
   outline: none;
 }
 
@@ -779,14 +795,6 @@ input[type="checkbox"] {
   flex: 1;
   height: 1px;
   background: var(--color-border);
-}
-
-.panel__pending {
-  display: flex;
-  align-items: center;
-  padding: 0 var(--space-2);
-  color: var(--color-text-muted);
-  font-size: var(--text-sm);
 }
 
 .card {
@@ -1671,6 +1679,16 @@ input[type="checkbox"] {
   background: var(--color-accent);
   transform-origin: left;
   transition: transform var(--motion-medium) linear;
+}
+
+@media (forced-colors: active) {
+  .meter {
+    outline: 1px solid CanvasText;
+  }
+
+  .meter__fill {
+    background: Highlight;
+  }
 }
 
 .meter--busy .meter__fill {
