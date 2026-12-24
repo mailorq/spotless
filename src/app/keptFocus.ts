@@ -16,7 +16,7 @@ function heir(): HTMLElement | null {
     if (lost(element)) continue;
     const stop = element.matches(LISTS) ? element.querySelector<HTMLElement>('[tabindex="0"]') : null;
     if (stop !== null) return stop;
-    if (element instanceof HTMLDialogElement) {
+    if (element instanceof HTMLDialogElement && element.open) {
       return element.querySelector<HTMLElement>("[data-autofocus]") ?? element.querySelector("button");
     }
     if (element instanceof HTMLElement && element.hasAttribute("tabindex")) return element;

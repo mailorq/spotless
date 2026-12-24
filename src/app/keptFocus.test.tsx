@@ -62,6 +62,16 @@ describe("the kept focus", () => {
     expect(byId("done")).toHaveFocus();
   });
 
+  it("does not look for a place in a dialog that has closed", async () => {
+    show(PAGE);
+    byId("stop").focus();
+    await change(() => {
+      byId("dialog").removeAttribute("open");
+      byId("stop").remove();
+    });
+    expect(byId("main")).toHaveFocus();
+  });
+
   it("does not take the focus from where it was moved, nor bring back what the user gave up", async () => {
     show(PAGE);
     byId("retry").focus();
