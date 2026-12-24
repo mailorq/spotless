@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { useKeptFocus } from "../../app/keptFocus";
 import { useLocaleStore } from "../../i18n";
 import { library, listenToLibrary, type TrackSummary } from "../../ipc/library";
 import { player, type Entry } from "../../ipc/player";
@@ -98,6 +99,74 @@ describe("QueuePanel", () => {
     render(<QueuePanel />);
     expect(screen.getByText("Unknown track")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Remove Unknown track from the queue" })).toBeInTheDocument();
+  });
+});
+
+describe("the keyboard in the queue", () => {
+  function Queue() {
+    useKeptFocus();
+    return <QueuePanel />;
+  }
+  const buttons = () => screen.getAllByRole("button", { name: /from the queue/ });
+  const focused = () => buttons().indexOf(document.activeElement as HTMLElement);
+  const press = (key: string) => fireEvent.keyDown(document.activeElement!, { key });
+  /** Plays the first of the entries and leaves the others in the queue. */
+  const queue = ([current, ...upcoming]: Entry[]) =>
+    act(async () =>
+      usePlayerStore.setState({
+        state: null,
+        queue: { current: current ?? null, upcoming, upcomingTotal: upcoming.length },
+      }),
+    );
+
+  beforeEach(() => {
+    useLocaleStore.setState({ locale: "en" });
+    useLibraryStore.setState({ byId: new Map(tracks(9).map((item) => [item.id, item])) });
+  });
+
+  it("has one tab stop and moves between the rows with the arrow keys, Home and End", async () => {
+    await queue(entries(4));
+    render(<Queue />);
+    expect(buttons().map((button) => button.tabIndex)).toEqual([0, -1, -1, -1]);
+    act(() => buttons()[0]!.focus());
+    press("ArrowDown");
+    expect(focused()).toBe(1);
+    expect(buttons().map((button) => button.tabIndex)).toEqual([-1, 0, -1, -1]);
+    press("End");
+    press("ArrowDown");
+    expect(focused()).toBe(3);
+    press("ArrowUp");
+    expect(focused()).toBe(2);
+    press("Home");
+    press("ArrowUp");
+    expect(focused()).toBe(0);
+  });
+
+  it("goes to the row that takes the place of a removed one, then to the panel", async () => {
+    const all = entries(4);
+    await queue(all);
+    render(<Queue />);
+    act(() => buttons()[2]!.focus());
+    await queue([all[0]!, all[1]!, all[3]!]);
+    expect(focused()).toBe(2);
+    expect(document.activeElement).toHaveAccessibleName("Remove Track t4 from the queue");
+    await queue([all[0]!, all[1]!]);
+    expect(document.activeElement).toHaveAccessibleName("Remove Track t2 from the queue");
+    await queue([]);
+    expect(screen.getByRole("complementary", { name: "Queue" })).toHaveFocus();
+  });
+
+  it("stays with its track while the queue plays on, also when that track starts", async () => {
+    const all = entries(5);
+    await queue(all);
+    render(<Queue />);
+    act(() => buttons()[2]!.focus());
+    await queue(all.slice(1));
+    expect(document.activeElement).toHaveAccessibleName("Remove Track t3 from the queue");
+    await queue(all.slice(2));
+    expect(document.activeElement).toHaveAccessibleName("Remove Track t3 from the queue");
+    await queue(all.slice(3));
+    expect(document.activeElement).toHaveAccessibleName("Remove Track t4 from the queue");
   });
 });
 
