@@ -17,8 +17,10 @@ export function StorageChoice({ value, onChange, disabled = false, note }: Stora
   const { t } = useT();
   const id = useId();
   const noteId = `${id}-note`;
-  const originalHint = `${id}-original`;
-  const mp3Hint = `${id}-mp3`;
+  const originalLabel = `${id}-original`;
+  const originalHint = `${id}-original-hint`;
+  const mp3Label = `${id}-mp3`;
+  const mp3Hint = `${id}-mp3-hint`;
   const mp3Warning = `${id}-warning`;
 
   return (
@@ -35,11 +37,14 @@ export function StorageChoice({ value, onChange, disabled = false, note }: Stora
           name={`${id}-storage`}
           value="original"
           checked={value === "original"}
+          aria-labelledby={originalLabel}
           aria-describedby={originalHint}
           onChange={() => onChange("original")}
         />
         <span className="choice__text">
-          <span className="choice__label">{t("import.storage.original")}</span>
+          <span id={originalLabel} className="choice__label">
+            {t("import.storage.original")}
+          </span>
           <span id={originalHint} className="choice__hint">
             {t("import.storage.originalHint")}
           </span>
@@ -51,11 +56,14 @@ export function StorageChoice({ value, onChange, disabled = false, note }: Stora
           name={`${id}-storage`}
           value="mp3"
           checked={value === "mp3"}
+          aria-labelledby={mp3Label}
           aria-describedby={value === "mp3" ? `${mp3Hint} ${mp3Warning}` : mp3Hint}
           onChange={() => onChange("mp3")}
         />
         <span className="choice__text">
-          <span className="choice__label">{t("import.storage.mp3")}</span>
+          <span id={mp3Label} className="choice__label">
+            {t("import.storage.mp3")}
+          </span>
           <span id={mp3Hint} className="choice__hint">
             {t("import.storage.mp3Hint")}
           </span>
