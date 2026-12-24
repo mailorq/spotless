@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { type KeyboardEvent, type Ref, useState } from "react";
+import type { KeyboardEvent, Ref } from "react";
 import { useT } from "../../i18n";
 import type { MessageKey } from "../../i18n/messages";
 import { MAX_PAGE } from "../../ipc/library";
 import type { PlaylistCard } from "../../ipc/playlists";
 import { type CardKind, expandCards } from "../../state/search";
+import { useTabStop } from "../../ui/useTabStop";
 import { LibraryCard } from "../library/LibraryCard";
 import { type PanelRow, rowKey } from "../library/panelRows";
 
@@ -45,11 +46,7 @@ export function FoundSection({
   ref,
 }: FoundSectionProps) {
   const { t, num } = useT();
-  const [stop, setStop] = useState(opened);
-  const tabStop = Math.max(
-    0,
-    cards.findIndex((card) => rowKey(card) === stop),
-  );
+  const [stop, moveStop] = useTabStop(cards.map(rowKey), opened);
   const headingId = `found-${kind}`;
   const moreId = `found-${kind}-more`;
 
@@ -96,8 +93,8 @@ export function FoundSection({
             selected={false}
             position={index + 1}
             setSize={total}
-            tabStop={index === tabStop}
-            onFocus={() => setStop(rowKey(card))}
+            tabStop={index === stop}
+            onFocus={() => moveStop(rowKey(card), index)}
             onActivate={onActivate}
             onMenu={onMenu}
           />
