@@ -340,6 +340,15 @@ select {
   color: var(--color-accent);
 }
 
+/* The system replaces the accent, and with it the only sign that the button is on. */
+@media (forced-colors: active) {
+  .icon-button[aria-pressed="true"] {
+    background: Highlight;
+    color: HighlightText;
+    forced-color-adjust: none;
+  }
+}
+
 .icon-button:disabled {
   opacity: 0.45;
   cursor: default;
@@ -511,6 +520,12 @@ input[type="checkbox"] {
   background: var(--color-accent);
   transform-origin: left;
   transition: transform var(--motion-medium) linear;
+}
+
+@media (forced-colors: active) {
+  .import-button__meter > span {
+    background: Highlight;
+  }
 }
 
 .shell__nav {
@@ -1663,6 +1678,16 @@ input[type="checkbox"] {
   background: var(--color-accent);
   transform-origin: left;
   transition: transform var(--motion-medium) linear;
+}
+
+@media (forced-colors: active) {
+  .meter {
+    outline: 1px solid CanvasText;
+  }
+
+  .meter__fill {
+    background: Highlight;
+  }
 }
 
 .meter--busy .meter__fill {
