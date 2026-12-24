@@ -32,12 +32,12 @@ function ViewTracks({ view }: { view: View }) {
   const total = complete ? tracks.length : expectedTracks(view);
 
   return (
-    <section className="view" aria-labelledby="view-title">
+    <div className="view">
       <ViewHeader view={view} count={total} onPlay={empty ? null : () => void playView(view, null)} />
       {empty && !known && firstPage}
       {empty && known && (view.kind === "playlist" ? <EmptyPlaylist /> : <p className="state">{t("library.viewEmpty")}</p>)}
       {!empty && <TrackGrid view={view} total={total} />}
       {error !== null && !empty && <LoadFailed onRetry={retry} />}
-    </section>
+    </div>
   );
 }

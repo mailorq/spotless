@@ -117,7 +117,7 @@ export function SearchView({ view }: { view: SearchedView }) {
   );
 
   return (
-    <section className="view" aria-labelledby="view-title">
+    <div className="view">
       {tracks.length > 0 ? (
         <TrackGrid
           ref={gridRef}
@@ -134,6 +134,6 @@ export function SearchView({ view }: { view: SearchedView }) {
       {found !== null && failed && (
         <LoadFailed message={error === null ? undefined : "search.incomplete"} onRetry={retry} />
       )}
-    </section>
+    </div>
   );
 }

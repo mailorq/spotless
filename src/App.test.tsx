@@ -375,8 +375,7 @@ describe("App", () => {
     act(() => card.focus());
     fireEvent.keyDown(card, { key: "Enter" });
     await flush();
-    expect(screen.getByRole("heading", { level: 2, name: "One" })).toBeInTheDocument();
-    expect(document.getElementById("main")).toHaveFocus();
+    expect(screen.getByRole("main", { name: "One" })).toHaveFocus();
   });
 
   it("toggles playback with the space key outside of controls", async () => {
