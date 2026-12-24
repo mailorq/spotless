@@ -311,9 +311,12 @@ describe("adding to a playlist", () => {
     await settle();
     expect(screen.getByRole("alert")).toHaveTextContent("The playlists could not be loaded.");
     vi.mocked(playlists.list).mockImplementation(pagesOf([playlist("pl1")]));
-    fireEvent.click(within(screen.getByRole("alert")).getByRole("button", { name: "Try again" }));
+    const again = within(screen.getByRole("alert")).getByRole("button", { name: "Try again" });
+    act(() => again.focus());
+    fireEvent.click(again);
     await settle();
     expect(options()).toEqual(["Playlist pl1, 3 tracks"]);
+    expect(screen.getByRole("option")).toHaveFocus();
   });
 
   it("returns to the list with the reason when the playlist did not take the tracks", async () => {

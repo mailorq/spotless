@@ -133,7 +133,15 @@ export function PlaylistPicker({ busy, onPick, onNew }: PlaylistPickerProps) {
         <div className="notice notice--error" role="alert">
           <Icon name="warning" />
           <p>{t("playlist.listFailed")}</p>
-          <button type="button" className="button" onClick={loadAll}>
+          <button
+            type="button"
+            className="button"
+            onClick={() => {
+              loadAll();
+              // The button is gone until the answer comes.
+              focusFirst.current();
+            }}
+          >
             {t("common.retry")}
           </button>
         </div>
