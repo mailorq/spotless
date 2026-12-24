@@ -40,7 +40,8 @@ export function Menu({ label, title, items, x, y, onClose }: MenuProps) {
     const onPointerDown = (event: PointerEvent) => {
       if (!ref.current?.contains(event.target as Node)) onClose(false);
     };
-    const onBlur = () => onClose(false);
+    // Another window came to the front; the user finds the focus where it was when they come back.
+    const onBlur = () => onClose(true);
     document.addEventListener("pointerdown", onPointerDown, true);
     window.addEventListener("blur", onBlur);
     return () => {
