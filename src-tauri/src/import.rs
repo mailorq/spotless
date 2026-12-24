@@ -177,9 +177,7 @@ pub async fn import_choose_folder(
     state: State<'_, AppState>,
 ) -> Result<Option<ipc::FolderChoice>, CommandError> {
     checker(&app, &state).await?;
-    let picked = dialogs::pick(&window, |dialog| dialog.pick_folder())
-        .await
-        .map_err(|_| CommandError::FolderUnavailable)?;
+    let picked = dialogs::pick(&window, |dialog| dialog.pick_folder()).await?;
     let Some(path) = picked else {
         return Ok(None);
     };

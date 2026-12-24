@@ -31,6 +31,7 @@ export const COMMAND_ERRORS = [
   "playlistName",
   "logUnavailable",
   "pictureRefused",
+  "dialogUnavailable",
 ] as const;
 
 export type CommandError = (typeof COMMAND_ERRORS)[number];

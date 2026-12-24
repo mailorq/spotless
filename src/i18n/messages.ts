@@ -341,6 +341,7 @@ const en = {
   "error.logUnavailable": "The folder of the log could not be opened.",
   "error.pictureRefused":
     "This picture cannot be used. Choose a still PNG, JPEG or WebP picture of up to 32 MB and 25 megapixels.",
+  "error.dialogUnavailable": "The system did not open its file window. Try again.",
 } as const;
 
 export type MessageKey = keyof typeof en;
