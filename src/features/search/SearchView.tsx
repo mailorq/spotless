@@ -48,22 +48,6 @@ function useCounts(): (found: SearchResults) => string {
   };
 }
 
-/** The focus goes to the page when the element that had it is gone, from the results or with the view before them. */
-function useKeptFocus() {
-  const focused = useRef<Element | null>(null);
-  useEffect(() => {
-    if (document.activeElement === document.body) document.getElementById("main")?.focus();
-  }, []);
-  useEffect(() => {
-    if (focused.current?.isConnected === false && document.activeElement === document.body) {
-      document.getElementById("main")?.focus();
-    }
-  });
-  return (element: Element) => {
-    focused.current = element;
-  };
-}
-
 /** What a search found: the cards and the tracks, in one scroller so that neither takes the other's room. */
 export function SearchView({ view }: { view: SearchedView }) {
   const { t } = useT();
@@ -77,7 +61,6 @@ export function SearchView({ view }: { view: SearchedView }) {
   const cardsRef = useRef<FoundCardsHandle>(null);
   const gridRef = useRef<TrackGridHandle>(null);
   const countsOf = useCounts();
-  const keepFocus = useKeptFocus();
 
   const found = results?.found ?? null;
   const nothing =
@@ -134,7 +117,7 @@ export function SearchView({ view }: { view: SearchedView }) {
   );
 
   return (
-    <section className="view" aria-labelledby="view-title" onFocus={(event) => keepFocus(event.target)}>
+    <section className="view" aria-labelledby="view-title">
       {tracks.length > 0 ? (
         <TrackGrid
           ref={gridRef}

@@ -365,6 +365,20 @@ describe("App", () => {
     expect(screen.getByRole("button", { name: "Volume" })).toHaveAttribute("aria-expanded", "false");
   });
 
+  it("moves the focus from the library of a narrow window to the view it opened", async () => {
+    setWidth("narrow");
+    vi.mocked(playlists.list).mockImplementation(pagesOf([playlist("pl1", { name: "One" })]));
+    render(<App />);
+    await flush();
+    fireEvent.click(screen.getByRole("button", { name: "Show the library" }));
+    const card = screen.getByRole("option", { name: "One, Playlist" });
+    act(() => card.focus());
+    fireEvent.keyDown(card, { key: "Enter" });
+    await flush();
+    expect(screen.getByRole("heading", { level: 2, name: "One" })).toBeInTheDocument();
+    expect(document.getElementById("main")).toHaveFocus();
+  });
+
   it("toggles playback with the space key outside of controls", async () => {
     render(<App />);
     fireEvent.keyDown(document.body, { key: " " });

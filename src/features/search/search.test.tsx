@@ -2,6 +2,7 @@
 // The field and the results together, with the view they replace.
 import { mockConvertFileSrc } from "@tauri-apps/api/mocks";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { useKeptFocus } from "../../app/keptFocus";
 import { Notices } from "../../app/Notices";
 import { OpenView } from "../../app/OpenView";
 import { library, type SearchResults, type TrackSummary } from "../../ipc/library";
@@ -15,6 +16,7 @@ import { deletePlaylist } from "../../state/playlists";
 import { clearSearch, PAUSE_MS } from "../../state/search";
 import { selectedRows } from "../../state/selection";
 import { album, artist, deferred, pagesOf, playlist, track, tracks } from "../../test-fixtures";
+import { PlaylistDialogs } from "../playlists/PlaylistDialogs";
 import { SearchField } from "./SearchField";
 
 vi.mock("../../ipc/library", () => ({
@@ -34,6 +36,20 @@ vi.mock("../../ipc/playlists", () => ({
   MAX_PLAYLIST_TRACKS: 100_000,
   playlists: { list: vi.fn(), delete: vi.fn() },
 }));
+
+function Page() {
+  useKeptFocus();
+  return (
+    <>
+      <SearchField />
+      <main id="main" tabIndex={-1}>
+        <OpenView />
+      </main>
+      <PlaylistDialogs />
+      <Notices />
+    </>
+  );
+}
 
 const albums = (count: number) => Array.from({ length: count }, (_, index) => album(`al${index}`));
 
@@ -100,15 +116,7 @@ describe("searching the library", () => {
     void usePlaylists.getState().open(playlists.list);
     void useAlbums.getState().open(library.albums);
     void useArtists.getState().open(library.artists);
-    render(
-      <>
-        <SearchField />
-        <main id="main" tabIndex={-1}>
-          <OpenView />
-        </main>
-        <Notices />
-      </>,
-    );
+    render(<Page />);
     await settle();
   });
 
