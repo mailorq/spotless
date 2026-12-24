@@ -174,7 +174,7 @@ export function FoundCards({ found, expanded, opened, onLeaveTop, onLeaveBottom,
       {menu && (
         <PlaylistMenu
           playlist={menu.playlist}
-          from="view"
+          from="results"
           x={menu.x}
           y={menu.y}
           onClose={(restoreFocus) => {

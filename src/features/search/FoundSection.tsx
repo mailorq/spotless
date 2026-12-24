@@ -90,7 +90,7 @@ export function FoundSection({
         {cards.map((card, index) => (
           <LibraryCard
             key={rowKey(card)}
-            from="view"
+            from="results"
             row={card}
             index={index}
             selected={false}

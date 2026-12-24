@@ -2,7 +2,13 @@
 import { useEffect } from "react";
 import { useT } from "../../i18n";
 import { useNoticeStore } from "../../state/notices";
-import { type PlaylistDialog, showPlaylist, usePlaylistDialogs, VIEW_FOCUS } from "../../state/playlistDialogs";
+import {
+  type DeletedFrom,
+  type PlaylistDialog,
+  showPlaylist,
+  usePlaylistDialogs,
+  VIEW_FOCUS,
+} from "../../state/playlistDialogs";
 import { createPlaylist, deletePlaylist, renamePlaylist } from "../../state/playlists";
 import { Dialog } from "../../ui/Dialog";
 import { AddToPlaylist } from "./AddToPlaylist";
@@ -11,7 +17,12 @@ import { DialogHead, TITLE_ID } from "./DialogHead";
 import { NameForm } from "./NameForm";
 import { useChange } from "./useChange";
 
-const PANEL_FOCUS = '#library-panel [role="option"][tabindex="0"]';
+/** The card in the results stays until they are read again, and hands the focus on when it goes. */
+const FOCUS_AFTER_DELETE: Record<DeletedFrom, string | undefined> = {
+  panel: '#library-panel [role="option"][tabindex="0"]',
+  view: VIEW_FOCUS,
+  results: undefined,
+};
 
 type DialogOf<K extends PlaylistDialog["kind"]> = Extract<PlaylistDialog, { kind: K }>;
 
@@ -106,7 +117,7 @@ function DeletePlaylist({ dialog }: { dialog: DialogOf<"delete"> }) {
               () => deletePlaylist(playlist.id),
               (_, open) => {
                 if (!open) return;
-                close(from === "panel" ? PANEL_FOCUS : VIEW_FOCUS);
+                close(FOCUS_AFTER_DELETE[from]);
                 useNoticeStore.getState().announce(t("playlist.deleted", { name: playlist.name }));
               },
             )

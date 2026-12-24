@@ -2,7 +2,7 @@
 import type { CSSProperties, KeyboardEvent } from "react";
 import { useT } from "../../i18n";
 import type { PlaylistCard } from "../../ipc/playlists";
-import { usePlaylistDialogs } from "../../state/playlistDialogs";
+import { type DeletedFrom, usePlaylistDialogs } from "../../state/playlistDialogs";
 import { Cover, initialOf } from "../../ui/Cover";
 import { GROUP_TITLE, GroupCover } from "./GroupCover";
 import type { PanelRow } from "./panelRows";
@@ -14,7 +14,7 @@ interface LibraryCardProps {
   /** The cover only; the name stays available to assistive technology and as a tooltip. */
   collapsed?: boolean;
   /** Where the card is, which is where the focus goes after its playlist is deleted. */
-  from: "panel" | "view";
+  from: DeletedFrom;
   /** Place among the options, and their number or -1 while it is not known. */
   position: number | undefined;
   setSize: number;

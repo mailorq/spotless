@@ -538,7 +538,31 @@ describe("searching the library", () => {
     await search("blue");
     act(() => cardsOf("Playlists")[0]!.focus());
     await press("Delete");
-    expect(usePlaylistDialogs.getState().dialog).toMatchObject({ kind: "delete", from: "view" });
+    expect(usePlaylistDialogs.getState().dialog).toMatchObject({ kind: "delete", from: "results" });
+  });
+
+  it("goes on to the next card when the playlist of one was deleted from the results", async () => {
+    vi.mocked(playlists.delete).mockResolvedValue(null);
+    answer(tracks(40), { playlists: 3 });
+    await search("blue");
+    const [first, second] = cardsOf("Playlists");
+    act(() => first!.focus());
+    await press("Delete");
+    // The modal dialog of a browser gives the focus back when it closes; the one of jsdom does not.
+    const close = vi.spyOn(HTMLDialogElement.prototype, "close").mockImplementation(function (this: HTMLDialogElement) {
+      this.removeAttribute("open");
+      first!.focus();
+    });
+    const found = vi.mocked(library.search).getMockImplementation()!;
+    vi.mocked(library.search).mockImplementation(async (query, limit) => {
+      const all = await found(query, limit);
+      return { ...all, playlists: { items: all.playlists.items.slice(1), total: 2 } };
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Delete playlist" }));
+    await settle();
+    expect(names(cardsOf("Playlists"))).toEqual(["Playlist pl1, Playlist", "Playlist pl2, Playlist"]);
+    expect(second).toHaveFocus();
+    close.mockRestore();
   });
 
   it("does not empty the track list between two results", async () => {
