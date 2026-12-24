@@ -17,7 +17,7 @@ import {
   useTrackList,
 } from "./browse";
 import { changesFollow, inTurn, libraryChanged } from "./changes";
-import { usePlaylists } from "./library";
+import { isDeleted, usePlaylists } from "./library";
 import { useNoticeStore } from "./notices";
 import { moveRows, type Place } from "./reorder";
 import { offerTools } from "./tools";
@@ -184,12 +184,6 @@ async function changeCover(change: () => Promise<PlaylistCard | null>): Promise<
   }
 }
 
-/** Whether the playlist was deleted: a list that is loaded to its end does not have it. */
-function isGone(id: string): boolean {
-  const { items, complete } = usePlaylists.getState();
-  return complete && !items.some((card) => card.id === id);
-}
-
 function showCover({ id, cover, ownCover }: PlaylistCard) {
   // Its name and count can be older than the changes that were shown while this one waited.
   editCard(id, (card) => ({ ...card, cover, ownCover }));
@@ -206,7 +200,7 @@ export function choosePlaylistCover(id: string): Promise<PlaylistCard | null> {
       followRefusal(id, commandError(reason));
       throw reason;
     });
-    if (chosen === null || isGone(id)) return null;
+    if (chosen === null || isDeleted(id)) return null;
     showCover(chosen);
     libraryChanged();
     return chosen;

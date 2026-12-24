@@ -10,7 +10,7 @@ import {
   withCount,
 } from "./browse";
 import { libraryVersion } from "./changes";
-import { usePlaylists } from "./library";
+import { isDeleted, usePlaylists } from "./library";
 import type { LoadedRows } from "./paged";
 
 /** A view as the user left it, to come back to. */
@@ -46,10 +46,9 @@ export function leaveView(view: View): LeftView {
 /** A playlist can be changed or deleted, and a group can grow, while it is not open. */
 function asItIsNow(view: View): View {
   if (view.kind !== "playlist") return withCount(view);
-  const { items, complete } = usePlaylists.getState();
-  const playlist = items.find(({ id }) => id === view.playlist.id);
-  if (playlist) return { kind: "playlist", playlist };
-  return complete ? { kind: "all" } : view;
+  if (isDeleted(view.playlist.id)) return { kind: "all" };
+  const playlist = usePlaylists.getState().items.find(({ id }) => id === view.playlist.id);
+  return playlist ? { kind: "playlist", playlist } : view;
 }
 
 /** Shows the view at once as it was left; what changed since then follows in place. */

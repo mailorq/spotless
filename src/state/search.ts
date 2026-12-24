@@ -5,6 +5,7 @@ import { library, MAX_PAGE, MAX_QUERY, type SearchResults } from "../ipc/library
 import { type ListedTrack, rowsOf, useBrowseStore, useTrackList, type View, viewKey } from "./browse";
 import { changesSettled, followLibrary, libraryVersion } from "./changes";
 import { type LeftView, leaveView, returnTo } from "./leftView";
+import { isDeleted } from "./library";
 import { PAGE_SIZE } from "./paged";
 
 /** How long the typing rests before the search is sent. */
@@ -247,7 +248,8 @@ export function expandCards(kind: CardKind, all: boolean) {
 
 useBrowseStore.subscribe(({ view }, { view: last }) => {
   if (view.kind === "search" || viewKey(view) === viewKey(last)) return;
-  dropPending();
+  // All tracks take the place of a deleted playlist; the user did not leave the search for them.
+  if (last.kind !== "playlist" || !isDeleted(last.playlist.id)) dropPending();
   if (last.kind !== "search") return;
   // Cards on their way would change the results apart from the view that is kept here.
   calls += 1;
