@@ -50,6 +50,9 @@ export const TrackRow = memo(function TrackRow({
   const title = track.title || t("track.unknownTitle");
   const artists = track.artists.length > 0 ? track.artists.join(", ") : t("track.unknownArtist");
   const pause = current && playing;
+  const duration = track.durationMs === null ? "" : formatTime(track.durationMs);
+  // Without it a screen reader would read the names of the two buttons with every row.
+  const name = [current ? `${t("queue.nowPlaying")}: ${title}` : title, artists, duration].filter(Boolean).join(", ");
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.target !== event.currentTarget) return;
@@ -69,6 +72,7 @@ export const TrackRow = memo(function TrackRow({
   return (
     <div
       role="row"
+      aria-label={name}
       aria-rowindex={rowIndex + 2}
       aria-selected={selected}
       aria-current={current ? "true" : undefined}
@@ -135,7 +139,7 @@ export const TrackRow = memo(function TrackRow({
         >
           <Icon name="more" />
         </button>
-        <span className="tracks__duration">{track.durationMs === null ? "" : formatTime(track.durationMs)}</span>
+        <span className="tracks__duration">{duration}</span>
       </span>
     </div>
   );

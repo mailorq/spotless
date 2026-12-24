@@ -289,9 +289,20 @@ describe("TrackList", () => {
     render(<TrackList />);
     const current = trackRows()[1]!;
     expect(current).toHaveAttribute("aria-current", "true");
-    expect(current).toHaveTextContent("Now playing");
+    expect(current).toHaveAccessibleName(/^Now playing: Track t1, /);
     fireEvent.click(within(current).getByRole("button", { name: "Pause" }));
     expect(player.toggle).toHaveBeenCalledOnce();
+  });
+
+  it("names a row by its track, without the buttons inside it", async () => {
+    await showView([
+      track("a", { title: "Song", artists: ["One", "Two"], durationMs: 61_000 }),
+      track("b", { title: "Bare", artists: [], durationMs: null }),
+    ]);
+    render(<TrackList />);
+    const [song, bare] = trackRows();
+    expect(song).toHaveAccessibleName("Song, One, Two, 1:01");
+    expect(bare).toHaveAccessibleName("Bare, Unknown artist");
   });
 
   it("renders titles as text, never as markup", async () => {
