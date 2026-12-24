@@ -781,14 +781,6 @@ input[type="checkbox"] {
   background: var(--color-border);
 }
 
-.panel__pending {
-  display: flex;
-  align-items: center;
-  padding: 0 var(--space-2);
-  color: var(--color-text-muted);
-  font-size: var(--text-sm);
-}
-
 .card {
   display: flex;
   align-items: center;

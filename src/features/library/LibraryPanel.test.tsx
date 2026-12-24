@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { mockConvertFileSrc } from "@tauri-apps/api/mocks";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { useKeptFocus } from "../../app/keptFocus";
 import { useLocaleStore } from "../../i18n";
-import { library } from "../../ipc/library";
+import { type AlbumItem, library } from "../../ipc/library";
 import { playlists } from "../../ipc/playlists";
 import { useBrowseStore } from "../../state/browse";
 import { useAlbums, useArtists, useGroups, usePlaylists } from "../../state/library";
 import { usePlaylistDialogs } from "../../state/playlistDialogs";
-import { album, artist, pagesOf, playlist, settle } from "../../test-fixtures";
+import { album, artist, deferred, pagesOf, playlist, settle } from "../../test-fixtures";
 import { LibraryPanel } from "./LibraryPanel";
 
 vi.mock("../../ipc/library", () => ({
@@ -354,5 +355,45 @@ describe("LibraryPanel", () => {
     fireEvent.click(screen.getByRole("option", { name: /could not be loaded/ }));
     await flush();
     expect(screen.getByRole("option", { name: /Album al1/ })).toBeInTheDocument();
+  });
+
+  describe("the focus", () => {
+    function Panel() {
+      useKeptFocus();
+      return <LibraryPanel collapsed={false} />;
+    }
+
+    it("stays on the offer to load again and goes to the first entry that comes", async () => {
+      const first = deferred<AlbumItem[]>();
+      const second = deferred<AlbumItem[]>();
+      const pages = vi.fn().mockRejectedValueOnce("storageFailed");
+      pages.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+      await act(async () => {
+        await useAlbums.getState().open(pages);
+      });
+      render(<Panel />);
+      const row = screen.getByRole("option", { name: /could not be loaded/ });
+      act(() => row.focus());
+      fireEvent.keyDown(row, { key: "Enter" });
+      expect(row).toHaveFocus();
+      expect(row).toHaveAccessibleName("Loading…");
+      await act(async () => first.reject("storageFailed"));
+      expect(row).toHaveFocus();
+      expect(row).toHaveAccessibleName(/could not be loaded/);
+      fireEvent.keyDown(row, { key: "Enter" });
+      await act(async () => second.resolve([album("al1"), album("al2")]));
+      expect(document.activeElement).toHaveAccessibleName("Album al1, Album • Artist");
+    });
+
+    it("goes to the next card when the one that had it is gone", async () => {
+      await withLists([album("al1")], [artist("ar1")]);
+      act(() => useGroups.setState({ counts: { noAlbum: 2, noArtist: 0 } }));
+      render(<Panel />);
+      act(() => screen.getByRole("option", { name: /No album/ }).focus());
+      await act(async () => useGroups.setState({ counts: { noAlbum: 0, noArtist: 0 } }));
+      expect(document.activeElement).toHaveAccessibleName("Artist ar1, Artist");
+      await act(async () => useArtists.getState().edit(() => []));
+      expect(document.activeElement).toHaveAccessibleName("Album al1, Album • Artist");
+    });
   });
 });
