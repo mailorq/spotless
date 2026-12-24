@@ -95,11 +95,14 @@ export function Shell() {
     if (!drawerOpen) focusAfterOpen.current = '#library-panel [role="option"][tabindex="0"]';
     setDrawerChoice(!drawerOpen);
   };
+  const closeDrawer = () => {
+    setDrawerChoice(false);
+    focusFirst("#library-toggle");
+  };
   const onPanelKey = (event: KeyboardEvent<HTMLElement>) => {
     if (drawerOpen && event.key === "Escape") {
       event.preventDefault();
-      setDrawerChoice(false);
-      focusFirst("#library-toggle");
+      closeDrawer();
     }
   };
 
@@ -150,7 +153,7 @@ export function Shell() {
           onNavigate={layout === "narrow" ? () => setDrawerChoice(false) : undefined}
         />
       </nav>
-      {drawerOpen && <div className="scrim" aria-hidden="true" onClick={() => setDrawerChoice(false)} />}
+      {drawerOpen && <div className="scrim" aria-hidden="true" onClick={closeDrawer} />}
       <main id="main" className="shell__main" aria-labelledby="view-title" tabIndex={-1}>
         <OpenView />
       </main>

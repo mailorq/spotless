@@ -365,6 +365,15 @@ describe("App", () => {
     expect(screen.getByRole("button", { name: "Volume" })).toHaveAttribute("aria-expanded", "false");
   });
 
+  it("gives the focus back to its button when the library of a narrow window is clicked away", async () => {
+    setWidth("narrow");
+    const { container } = render(<App />);
+    await flush();
+    fireEvent.click(screen.getByRole("button", { name: "Show the library" }));
+    fireEvent.click(container.querySelector(".scrim")!);
+    expect(screen.getByRole("button", { name: "Show the library" })).toHaveFocus();
+  });
+
   it("moves the focus from the library of a narrow window to the view it opened", async () => {
     setWidth("narrow");
     vi.mocked(playlists.list).mockImplementation(pagesOf([playlist("pl1", { name: "One" })]));
