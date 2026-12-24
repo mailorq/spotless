@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { mockConvertFileSrc } from "@tauri-apps/api/mocks";
 import { act, fireEvent, render, screen } from "@testing-library/react";
+import { useKeptFocus } from "../../app/keptFocus";
 import { useLocaleStore } from "../../i18n";
 import { player, type PlayerState } from "../../ipc/player";
 import { useLibraryStore } from "../../state/library";
@@ -130,6 +131,18 @@ describe("PlayerBar", () => {
     expect(screen.getByRole("status")).toHaveTextContent("No audio output device is available");
     expect(screen.getByRole("button", { name: "Play" })).toBeDisabled();
     expect(screen.getByText("Nothing is playing")).toBeInTheDocument();
+  });
+
+  it("keeps the focus in the player when the playback ends and disables the button that had it", async () => {
+    function Player() {
+      useKeptFocus();
+      return <PlayerBar queueOpen={false} onToggleQueue={() => {}} />;
+    }
+    render(<Player />);
+    act(() => screen.getByRole("button", { name: "Previous track" }).focus());
+    await act(async () => usePlayerStore.setState({ state: { ...playing, status: "stopped", current: null }, queue: null }));
+    expect(screen.getByRole("button", { name: "Previous track" })).toBeDisabled();
+    expect(screen.getByRole("region", { name: "Player" })).toHaveFocus();
   });
 
   it("keeps play and next available when a finished queue still holds entries", () => {

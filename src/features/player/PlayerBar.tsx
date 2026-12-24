@@ -38,7 +38,7 @@ export function PlayerBar({ queueOpen, onToggleQueue, compact = false }: PlayerB
   const repeat = state?.repeat ?? "off";
 
   return (
-    <section className="player" aria-label={t("player.label")}>
+    <section className="player" aria-label={t("player.label")} tabIndex={-1}>
       <div className="player__now">
         {state?.current && (
           <Cover seed={track?.albumId ?? state.current.trackId} size="card" cover={track?.cover} />
