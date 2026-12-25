@@ -232,6 +232,7 @@ pub fn open_failure(error: &StorageError) -> CommandError {
         StorageError::LibraryLocked => CommandError::LibraryLocked,
         StorageError::SchemaTooNew { .. } => CommandError::LibraryTooNew,
         StorageError::NotALibrary => CommandError::LibraryMissing,
+        error if error.is_damage() => CommandError::LibraryDamaged,
         _ => CommandError::LibraryUnavailable,
     }
 }
@@ -755,7 +756,7 @@ mod tests {
             start(Some(&paths)).err(),
             Some(Missing::Failed {
                 root: Some(paths.suggested.clone()),
-                error: CommandError::LibraryUnavailable
+                error: CommandError::LibraryDamaged
             })
         );
     }
@@ -840,8 +841,40 @@ mod tests {
             CommandError::LibraryMissing
         );
         assert_eq!(
-            open_failure(&StorageError::DatabaseCorrupt),
+            open_failure(&StorageError::ReadOnlyDatabase),
             CommandError::LibraryUnavailable
         );
+    }
+
+    #[test]
+    fn a_damaged_or_missing_database_has_its_own_code() {
+        let dir = tempfile::tempdir().unwrap();
+        let open = |name: &str, damage: &dyn Fn(&Path)| {
+            let root = dir.path().join(name);
+            drop(Library::create(&root).unwrap());
+            fs::write(
+                root.join("tracks").join(format!("{}.mp3", "0".repeat(64))),
+                b"kept",
+            )
+            .unwrap();
+            damage(&root.join("library.db"));
+            open_failure(&Library::open(&root).err().unwrap())
+        };
+        let overwrite = |database: &Path, at: usize| {
+            let mut bytes = fs::read(database).unwrap();
+            bytes[at..at + 4096].fill(0x5a);
+            fs::write(database, bytes).unwrap();
+        };
+        for (name, damage) in [
+            ("header", &(|db: &Path| overwrite(db, 0)) as &dyn Fn(&Path)),
+            ("page", &|db| overwrite(db, 8192)),
+            ("half", &|db| {
+                let bytes = fs::read(db).unwrap();
+                fs::write(db, &bytes[..bytes.len() / 2]).unwrap();
+            }),
+            ("gone", &|db| fs::remove_file(db).unwrap()),
+        ] {
+            assert_eq!(open(name, damage), CommandError::LibraryDamaged, "{name}");
+        }
     }
 }

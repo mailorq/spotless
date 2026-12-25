@@ -42,6 +42,8 @@ pub enum CommandError {
     LibraryNotChosen,
     /// No library is at the recorded location any more.
     LibraryMissing,
+    /// The database of the library is damaged, or gone while its tracks are still there.
+    LibraryDamaged,
     /// The folder is on a network share, where the database cannot keep its log.
     NetworkFolder,
     /// The folder and its subfolder for the library both hold other things.
@@ -664,6 +666,7 @@ mod tests {
             (CommandError::LibraryLocked, "libraryLocked"),
             (CommandError::LibraryTooNew, "libraryTooNew"),
             (CommandError::LibraryNotChosen, "libraryNotChosen"),
+            (CommandError::LibraryDamaged, "libraryDamaged"),
             (CommandError::NetworkFolder, "networkFolder"),
             (CommandError::FolderReserved, "folderReserved"),
             (CommandError::LibraryBusy, "libraryBusy"),

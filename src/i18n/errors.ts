@@ -11,6 +11,7 @@ export const ERROR_MESSAGE: Record<CommandError, MessageKey> = {
   libraryTooNew: "library.tooNew",
   libraryNotChosen: "library.notChosen",
   libraryMissing: "library.missing",
+  libraryDamaged: "library.damaged",
   networkFolder: "error.networkFolder",
   folderTaken: "error.folderTaken",
   folderReserved: "error.folderReserved",

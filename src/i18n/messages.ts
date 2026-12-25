@@ -35,10 +35,12 @@ const en = {
     "Select tracks anywhere in your library, open their menu and choose “Add to playlist…”. They play in the order you put them in.",
   "playlist.browse": "Show all tracks",
   "library.unavailable": "The library could not be opened.",
-  "library.locked": "The library is open in another Spotless window. Close it and start the app again.",
+  "library.locked": "The library is open in another Spotless window. Close it and try again.",
   "library.tooNew": "The library was written by a newer version of Spotless. Update the app to open it.",
   "library.notChosen": "Choose a folder for the library first.",
   "library.missing": "There is no library in its folder any more. The drive may be disconnected, or the folder was moved.",
+  "library.damaged":
+    "The database of the library is damaged or missing, so the library cannot be opened. The folder and the music in it were not changed. To go on, choose another folder for a new library and import your music again.",
   "library.failed": "The tracks could not be loaded.",
   "library.loadingMore": "Loading more tracks…",
   "library.column.number": "Number",

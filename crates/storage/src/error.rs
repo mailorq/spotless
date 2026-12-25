@@ -64,6 +64,21 @@ impl StorageError {
         }
     }
 
+    /// The database cannot be used as it is, whatever is done to the folder or the volume.
+    pub fn is_damage(&self) -> bool {
+        match self {
+            Self::DatabaseCorrupt
+            | Self::DatabaseMissing { .. }
+            | Self::ForeignDatabase
+            | Self::SchemaMismatch => true,
+            Self::Sqlite(rusqlite::Error::SqliteFailure(error, _)) => matches!(
+                error.code,
+                rusqlite::ErrorCode::DatabaseCorrupt | rusqlite::ErrorCode::NotADatabase
+            ),
+            _ => false,
+        }
+    }
+
     /// The extended result code when SQLite failed. Its text may hold a path or a stored value.
     pub fn sqlite_code(&self) -> Option<i32> {
         match self {
