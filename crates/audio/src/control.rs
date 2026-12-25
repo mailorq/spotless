@@ -418,6 +418,19 @@ mod tests {
     }
 
     #[test]
+    fn a_track_that_plays_ends_a_run_of_failures() {
+        let ids = tracks(MAX_FAILURES_IN_A_ROW * 3);
+        let mut controller = playing(&ids, 0);
+        let before = MAX_FAILURES_IN_A_ROW - 1;
+        for _ in 0..before {
+            controller.track_failed(PlaybackError::FileMissing);
+        }
+        controller.track_ended();
+        assert_eq!(fail_until_stopped(&mut controller), MAX_FAILURES_IN_A_ROW);
+        assert_eq!(current(&controller), Some(ids[before + 1]));
+    }
+
+    #[test]
     fn a_queue_whose_last_tracks_fail_stops_at_the_first_of_them() {
         let ids = tracks(4);
         let mut controller = playing(&ids, 0);
