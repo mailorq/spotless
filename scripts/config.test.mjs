@@ -109,6 +109,48 @@ describe("Tauri security configuration", () => {
   });
 });
 
+describe("Windows installer", () => {
+  const hooks = read("src-tauri/windows/hooks.nsh");
+  const [before, after] = ["NSIS_HOOK_PREUNINSTALL", "NSIS_HOOK_POSTUNINSTALL"].map(
+    (name) => new RegExp(`^!macro ${name}\\n([\\s\\S]*?)^!macroend`, "m").exec(hooks)?.[1] ?? "",
+  );
+  const DATA = "$LOCALAPPDATA\\${BUNDLEID}";
+  const wiped = [...hooks.matchAll(/^\s*RMDir \/r "([^"]*)"/gim)].map((match) => match[1]);
+
+  it("installs for the current user, with the hooks and the texts of this project", () => {
+    expect(tauriConfig.bundle.windows).toEqual({
+      nsis: {
+        installMode: "currentUser",
+        installerHooks: "windows/hooks.nsh",
+        customLanguageFiles: { English: "windows/English.nsh" },
+      },
+    });
+  });
+
+  it("is checked against the template of this version of the Tauri CLI", () => {
+    // The hooks and the texts depend on it: read decision 0025 before changing the number.
+    expect(packageJson.devDependencies["@tauri-apps/cli"]).toBe("2.12.3");
+  });
+
+  it("clears the box before the template deletes the whole data folder", () => {
+    expect(before.trim().split("\n").at(-1)?.trim()).toBe("StrCpy $DeleteAppDataCheckboxState 0");
+    expect(after).toMatch(/^\s*\$\{If\} \$DeleteAppFiles = 1\n/);
+  });
+
+  it("deletes every folder of the application by name and never the library", () => {
+    const sources = ["src-tauri/src/location.rs", "src-tauri/src/tools.rs"].map((path) => read(path).split("#[cfg(test)]")[0]).join("\n");
+    const folders = [...sources.matchAll(/\bdata\.join\("([^"]+)"\)/g)].map((match) => match[1]);
+    expect(folders).toContain("library");
+    const own = folders.filter((name) => name !== "library");
+    expect(wiped.sort()).toEqual([...own, "tools.new", "tools.old", "logs", "EBWebView"].map((name) => `${DATA}\\${name}`).sort());
+    expect(hooks).not.toMatch(/\$APPDATA|\blibrary"/);
+  });
+
+  it("says next to the box that the library stays", () => {
+    expect(read("src-tauri/windows/English.nsh")).toMatch(/^LangString deleteAppData \$\{LANG_ENGLISH\} "[^"]*Your library stays\."$/m);
+  });
+});
+
 describe("CI workflow", () => {
   const workflow = read(".github/workflows/ci.yml");
   const jobsSection = workflow.slice(workflow.indexOf("\njobs:\n") + "\njobs:\n".length);

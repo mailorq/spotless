@@ -18,6 +18,20 @@ Importing needs `ffmpeg` and `ffprobe`, which are not in the installer. On Windo
 - No telemetry, no accounts, no server component. This describes the application's own code; the operating system's web component (WebView2 on Windows, WebKit elsewhere) is outside the project's control.
 - The application brings no music itself and downloads none. Other places to bring audio from can be added as [track sources](docs/extending.md).
 
+## Installation and files on Windows
+
+The `.exe` installer works for the current user and needs no administrator rights. The `.msi` package installs for all users and does. When the system has no WebView2 runtime, which Windows 11 has, either of them downloads it from Microsoft.
+
+| What | Where |
+|---|---|
+| Library: database, music, covers | the folder chosen at the first start; the suggestion is `%LOCALAPPDATA%\dev.spotless.player\library` |
+| Location of the library | `%LOCALAPPDATA%\dev.spotless.player\settings.json` |
+| ffmpeg and ffprobe | `%LOCALAPPDATA%\dev.spotless.player\tools` |
+| Log | `%LOCALAPPDATA%\dev.spotless.player\logs` |
+| Volume, theme and other choices of the interface | `%LOCALAPPDATA%\dev.spotless.player\EBWebView` |
+
+Removing Spotless never removes the library. Everything else in the table goes only when the box in the uninstaller is checked; the `.msi` package leaves it all. To get rid of the music too, delete the library folder yourself. An application installed again opens the library in the suggested folder at once; one in another folder has to be chosen again if the settings were deleted.
+
 ## Stack
 
 Tauri v2, Rust workspace, React and TypeScript frontend. `ffmpeg` and `ffprobe` run as separate programs, whose files are checked against pinned hashes before they start.
