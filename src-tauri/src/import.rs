@@ -288,6 +288,9 @@ pub fn import_start(
             for (failure, cause) in &report.causes {
                 journal::failed(first_of(*failure), &**cause);
             }
+            if let Some(error) = &report.cover_failure {
+                journal::failed("the first cover that could not be made", error);
+            }
         }
         let last = *last.lock().unwrap_or_else(PoisonError::into_inner);
         let _ = app.emit("import://finished", finished(report, last, playlist));

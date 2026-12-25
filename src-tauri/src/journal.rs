@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The log file: what failed and how, for a user who reports a problem (decision 0024). The
 //! texts of errors hold paths, links and values of the library, so none of them is written.
+use std::borrow::Borrow;
 use std::error::Error;
 use std::fs;
 use std::io;
@@ -70,8 +71,8 @@ pub fn failed(what: &str, error: &(dyn Error + 'static)) {
 }
 
 /// Writes why the open library gave no answer. The window only hears that it did not.
-pub fn unanswered(error: StorageError) -> CommandError {
-    failed("the library could not be read or written", &error);
+pub fn unanswered(error: impl Borrow<StorageError>) -> CommandError {
+    failed("the library could not be read or written", error.borrow());
     CommandError::StorageFailed
 }
 
@@ -184,7 +185,9 @@ pub mod recorder {
 mod tests {
     use std::path::PathBuf;
 
-    use spotless_sidecar::InstallError;
+    use spotless_import::CoverError;
+    use spotless_ingest::IngestError;
+    use spotless_sidecar::{InstallError, RunError, ToolError};
 
     use super::recorder::written;
     use super::*;
@@ -218,6 +221,12 @@ mod tests {
             "UnsafeDirectory"
         );
         assert_eq!(kind(&InstallError::WrongArchive), "WrongArchive");
+        let foreign = RunError::Tool(ToolError::Foreign(path()));
+        assert_eq!(kind(&foreign), "Tool, Foreign");
+        assert_eq!(
+            kind(&CoverError::Ingest(IngestError::Tool(foreign))),
+            "Ingest, Tool, Tool, Foreign"
+        );
         assert_eq!(kind(&io::Error::other("Maria")), "Other");
 
         #[derive(Debug, thiserror::Error)]

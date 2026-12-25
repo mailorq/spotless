@@ -15,7 +15,7 @@ use spotless_sidecar::Cancel;
 use spotless_storage::{Library, StorageError};
 
 use crate::compilation::{Member, shared_albums};
-use crate::cover::Covers;
+use crate::cover::{CoverError, Covers};
 use crate::folder_playlist::listening_order;
 use crate::scan::Candidate;
 
@@ -61,6 +61,9 @@ pub struct ImportReport {
     pub failed: Vec<(PathBuf, Failure)>,
     /// What the first failure of each kind came from.
     pub causes: Vec<(Failure, Cause)>,
+    /// Why the first cover was not made although its picture was not refused. Its tracks are in
+    /// the library without it.
+    pub cover_failure: Option<CoverError>,
     /// New tracks stored as MP3 although the original was to be kept, because the player does
     /// not decode their codec.
     pub converted: Vec<PathBuf>,
@@ -178,7 +181,7 @@ pub fn import(
     if report.stopped.is_none() {
         apply_tags(library, seen, cancel, &mut report);
     }
-    covers.discard_unused();
+    report.cover_failure = covers.finish();
     report.refused.sort_by(|a, b| a.0.cmp(&b.0));
     report.failed.sort_by(|a, b| a.0.cmp(&b.0));
     report.converted.sort();

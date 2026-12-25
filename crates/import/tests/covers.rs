@@ -140,6 +140,24 @@ fn importing_again_gives_covers_to_tracks_that_had_none() {
 }
 
 #[test]
+fn a_cover_the_library_cannot_take_is_reported_and_costs_no_track() {
+    let Some(setup) = setup() else { return };
+    let red = picture(&setup, "red.png", "red");
+    song(&setup, "one.mp3", 440, Some(&red));
+    let covers = setup.library.root().join("covers");
+    fs::remove_dir_all(&covers).unwrap();
+    fs::write(&covers, b"").unwrap();
+    let report = run(&setup);
+    assert_eq!((report.progress.imported, report.progress.failed), (1, 0));
+    assert_eq!(tracks(&setup)[0].cover, None);
+    assert!(
+        matches!(report.cover_failure, Some(CoverError::Storage(_))),
+        "{:?}",
+        report.cover_failure
+    );
+}
+
+#[test]
 fn copies_with_other_pictures_take_that_of_the_first_file() {
     let Some(setup) = setup() else { return };
     let [red, blue] = ["red", "blue"].map(|color| picture(&setup, &format!("{color}.png"), color));

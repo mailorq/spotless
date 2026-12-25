@@ -171,10 +171,7 @@ pub fn playlist_error(error: &StorageError) -> CommandError {
         StorageError::PlaylistTooLarge(_) => CommandError::PlaylistFull,
         StorageError::Invalid(_) => CommandError::PlaylistName,
         error if error.is_disk_full() => CommandError::NoSpace,
-        error => {
-            journal::failed("a playlist could not be read or written", error);
-            CommandError::StorageFailed
-        }
+        error => journal::unanswered(error),
     }
 }
 
@@ -332,7 +329,7 @@ mod tests {
         assert_eq!(error, CommandError::StorageFailed);
         assert_eq!(
             written(),
-            ["a playlist could not be read or written: UnsafeDirectory"]
+            ["the library could not be read or written: UnsafeDirectory"]
         );
     }
 
