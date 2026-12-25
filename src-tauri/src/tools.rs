@@ -52,10 +52,14 @@ struct Folders {
     download: PathBuf,
 }
 
+/// The right to change the folders. Ends when the file is closed, also by a crash.
+struct Claim {
+    _file: File,
+}
+
 impl Folders {
-    /// The right to change the folders, until the file is closed. Refused while another process
-    /// has it.
-    fn claim(&self) -> Result<File, CommandError> {
+    /// Refused while another process has the right.
+    fn claim(&self) -> Result<Claim, CommandError> {
         let failed = |error: &io::Error| {
             journal::failed("the folder for ffmpeg could not be locked", error);
             write_error(error)
@@ -69,7 +73,7 @@ impl Folders {
             .open(self.download.join(LOCK))
             .map_err(|error| failed(&error))?;
         match file.try_lock() {
-            Ok(()) => Ok(file),
+            Ok(()) => Ok(Claim { _file: file }),
             Err(TryLockError::WouldBlock) => Err(CommandError::ToolsBusy),
             Err(TryLockError::Error(error)) => Err(failed(&error)),
         }
@@ -280,6 +284,7 @@ async fn set_up(
     state: &AppState,
     archive: PathBuf,
     cancel: Cancel,
+    _claim: &Claim,
 ) -> Result<(), CommandError> {
     let (build, _) = state.tools.target()?;
     report(app, ipc::ToolsPhase::Installing, 0, build.archive_bytes);
@@ -315,7 +320,7 @@ pub async fn tools_download(
     // Nothing is fetched for a library that cannot take music.
     state.library.get()?;
     let running = state.tools.running.begin().ok_or(CommandError::ToolsBusy)?;
-    let _claim = folders.claim()?;
+    let claim = folders.claim()?;
     // Tools in use cannot be replaced, and there is no need to.
     look(&app).await;
     if state.imports.has_tools() {
@@ -343,7 +348,7 @@ pub async fn tools_download(
     };
     let cancel = &running.cancel;
     let result = match download(build.url, build.archive_bytes, &archive, cancel, &progress).await {
-        Ok(()) => set_up(&app, &state, archive.clone(), cancel.clone()).await,
+        Ok(()) => set_up(&app, &state, archive.clone(), cancel.clone(), &claim).await,
         Err(error) => Err(error),
     };
     let _ = fs::remove_file(&archive);
@@ -360,7 +365,6 @@ pub async fn tools_pick_archive(
     let (_, folders) = state.tools.target()?;
     state.library.get()?;
     let running = state.tools.running.begin().ok_or(CommandError::ToolsBusy)?;
-    let _claim = folders.claim()?;
     look(&app).await;
     if state.imports.has_tools() {
         return Ok(true);
@@ -372,7 +376,13 @@ pub async fn tools_pick_archive(
     let Some(archive) = picked else {
         return Ok(false);
     };
-    set_up(&app, &state, archive, running.cancel.clone()).await?;
+    let claim = folders.claim()?;
+    // Another window may have installed them while the dialog was open.
+    look(&app).await;
+    if state.imports.has_tools() {
+        return Ok(true);
+    }
+    set_up(&app, &state, archive, running.cancel.clone(), &claim).await?;
     Ok(true)
 }
 
