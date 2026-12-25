@@ -279,6 +279,7 @@ describe("settings", () => {
         progress: { total: 2, done: 2, imported: 2, duplicates: 0, refused: 0, failed: 0, updated: 0 },
         refused: [],
         failed: [],
+        converted: [],
         stopped: null,
         playlist: null,
       }),

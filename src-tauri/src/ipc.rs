@@ -42,6 +42,8 @@ pub enum CommandError {
     LibraryNotChosen,
     /// No library is at the recorded location any more.
     LibraryMissing,
+    /// The database of the library is damaged, or gone while its tracks are still there.
+    LibraryDamaged,
     /// The folder is on a network share, where the database cannot keep its log.
     NetworkFolder,
     /// The folder and its subfolder for the library both hold other things.
@@ -536,6 +538,8 @@ pub struct ImportFinished {
     pub progress: ImportProgress,
     pub refused: Vec<FileProblem<RefusalCode>>,
     pub failed: Vec<FileProblem<FailureCode>>,
+    /// Paths of the files stored as MP3 although the original was to be kept.
+    pub converted: Vec<String>,
     pub stopped: Option<StopCode>,
     /// Present when the import was asked to make a playlist.
     pub playlist: Option<FolderPlaylist>,
@@ -565,6 +569,7 @@ pub fn import_finished(report: &ImportReport, playlist: Option<FolderPlaylist>) 
                 },
             })
             .collect(),
+        converted: report.converted.iter().map(|file| path(file)).collect(),
         stopped: report.stopped.map(|stop| match stop {
             Stop::Cancelled => StopCode::Cancelled,
             Stop::NoSpace => StopCode::NoSpace,
@@ -579,6 +584,7 @@ pub fn import_failed(progress: Progress, playlist: Option<FolderPlaylist>) -> Im
         progress: progress.into(),
         refused: Vec::new(),
         failed: Vec::new(),
+        converted: Vec::new(),
         stopped: Some(StopCode::Failed),
         playlist,
     }
@@ -660,6 +666,7 @@ mod tests {
             (CommandError::LibraryLocked, "libraryLocked"),
             (CommandError::LibraryTooNew, "libraryTooNew"),
             (CommandError::LibraryNotChosen, "libraryNotChosen"),
+            (CommandError::LibraryDamaged, "libraryDamaged"),
             (CommandError::NetworkFolder, "networkFolder"),
             (CommandError::FolderReserved, "folderReserved"),
             (CommandError::LibraryBusy, "libraryBusy"),
@@ -728,6 +735,7 @@ mod tests {
             },
             refused: vec![(PathBuf::from("cut.flac"), Rejection::Truncated)],
             failed: vec![(PathBuf::from("gone.mp3"), Failure::Io)],
+            converted: vec![PathBuf::from("voice.opus")],
             tracks: Vec::new(),
             stopped: Some(Stop::NoSpace),
         };
@@ -740,6 +748,7 @@ mod tests {
                 },
                 "refused": [{ "path": "cut.flac", "reason": "truncated" }],
                 "failed": [{ "path": "gone.mp3", "reason": "io" }],
+                "converted": ["voice.opus"],
                 "stopped": "noSpace",
                 "playlist": null,
             })

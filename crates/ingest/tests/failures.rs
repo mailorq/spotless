@@ -3,6 +3,7 @@
 //! and nothing left in the quarantine.
 mod common;
 
+use std::fs;
 use std::path::Path;
 use std::sync::Arc;
 use std::thread;
@@ -25,6 +26,16 @@ impl AudioCheck for CancelWhileDecoding {
     ) -> Result<DecodedAudio, AudioCheckError> {
         self.0.cancel();
         DecodeCheck.check(path, container)
+    }
+}
+
+/// A decoder that finds the drive of the work directory gone.
+struct LoseWorkDirectory;
+
+impl AudioCheck for LoseWorkDirectory {
+    fn check(&self, path: &Path, _: AudioContainer) -> Result<DecodedAudio, AudioCheckError> {
+        fs::remove_dir_all(path.parent().unwrap().parent().unwrap()).unwrap();
+        Err(AudioCheckError::Missing)
     }
 }
 
@@ -85,6 +96,18 @@ fn a_cancellation_during_the_last_checks_is_not_ignored() {
         .ingest_file(&source, None, StorageMode::Original, &cancel);
     assert!(matches!(result, Err(IngestError::Cancelled)), "{result:?}");
     assert_clean(&setup);
+}
+
+#[test]
+fn a_work_directory_that_went_away_is_not_blamed_on_the_file() {
+    let Some(setup) = setup_full(Limits::default(), 0, Arc::new(LoseWorkDirectory)) else {
+        return;
+    };
+    let source = setup.tone("tone.mp3", 3, &["-c:a", "libmp3lame"]);
+    let result = setup
+        .ingest
+        .ingest_file(&source, None, StorageMode::Original, &Cancel::new());
+    assert!(matches!(result, Err(IngestError::Io { .. })), "{result:?}");
 }
 
 #[test]

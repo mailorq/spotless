@@ -35,10 +35,12 @@ const en = {
     "Select tracks anywhere in your library, open their menu and choose “Add to playlist…”. They play in the order you put them in.",
   "playlist.browse": "Show all tracks",
   "library.unavailable": "The library could not be opened.",
-  "library.locked": "The library is open in another Spotless window. Close it and start the app again.",
+  "library.locked": "The library is open in another Spotless window. Close it and try again.",
   "library.tooNew": "The library was written by a newer version of Spotless. Update the app to open it.",
   "library.notChosen": "Choose a folder for the library first.",
   "library.missing": "There is no library in its folder any more. The drive may be disconnected, or the folder was moved.",
+  "library.damaged":
+    "The database of the library is damaged or missing, so the library cannot be opened. The folder and the music in it were not changed. To go on, choose another folder for a new library and import your music again.",
   "library.failed": "The tracks could not be loaded.",
   "library.loadingMore": "Loading more tracks…",
   "library.column.number": "Number",
@@ -223,7 +225,8 @@ const en = {
   "import.noAudio": "This folder has no audio files that Spotless can import.",
   "import.storage": "How to keep the audio",
   "import.storage.original": "Keep the original",
-  "import.storage.originalHint": "The audio stays exactly as it is in the file.",
+  "import.storage.originalHint":
+    "The audio stays exactly as it is in the file. A format Spotless cannot play, such as Opus, becomes MP3.",
   "import.storage.mp3": "Convert to MP3",
   "import.storage.mp3Hint": "Takes less space, loses quality.",
   "import.storage.mp3Warning":
@@ -258,6 +261,9 @@ const en = {
   "import.playlistFailed": "The playlist could not be made.",
   "import.again": "Import another folder",
   "import.done": "Done",
+  "import.convertedList": "Converted to MP3",
+  "import.convertedHint":
+    "Spotless cannot play the original format of these files. Their copies in the library are MP3 and have lost some quality; the files in your folder did not change.",
   "import.refusedList": "Refused files",
   "import.failedList": "Files that failed",
   "import.announce": "Import finished: {imported} imported, {refused} refused, {failed} failed.",

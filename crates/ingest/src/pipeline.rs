@@ -103,6 +103,24 @@ impl Ingest {
         mode: StorageMode,
         cancel: &Cancel,
     ) -> Result<Ingested, IngestError> {
+        let result = self.check_file(source, declared, mode, cancel);
+        // With the work directory gone, as with the drive it is on, every step finds the copy
+        // unreadable, which says nothing about the source.
+        if matches!(result, Err(IngestError::Rejected(_))) {
+            self.quarantine
+                .ensure_present()
+                .map_err(io_error(PathBuf::from("quarantine")))?;
+        }
+        result
+    }
+
+    fn check_file(
+        &self,
+        source: &Path,
+        declared: Option<SourceFormat>,
+        mode: StorageMode,
+        cancel: &Cancel,
+    ) -> Result<Ingested, IngestError> {
         let _permit = self.permits.acquire(cancel)?;
         let job = self.job()?;
         let input = job.path().join("input");

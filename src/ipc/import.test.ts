@@ -50,7 +50,7 @@ describe("import events", () => {
     const onFinished = vi.fn();
     await listenToImport({ onProgress, onFinished });
     const progress = { total: 2, done: 1, imported: 1, duplicates: 0, refused: 0, failed: 0, updated: 0 };
-    const report: ImportFinished = { progress, refused: [], failed: [], stopped: "cancelled", playlist: { state: "skipped" } };
+    const report: ImportFinished = { progress, refused: [], failed: [], converted: [], stopped: "cancelled", playlist: { state: "skipped" } };
     handlers.get("import://progress")?.({ payload: progress });
     handlers.get("import://finished")?.({ payload: report });
     expect(onProgress).toHaveBeenCalledWith(progress);

@@ -10,6 +10,7 @@ export const COMMAND_ERRORS = [
   "libraryTooNew",
   "libraryNotChosen",
   "libraryMissing",
+  "libraryDamaged",
   "networkFolder",
   "folderTaken",
   "folderReserved",

@@ -163,7 +163,7 @@ describe("first-run screen", () => {
     },
   );
 
-  it.each(["folderTaken", "libraryLocked", "libraryMissing", "storageFailed"] as const)(
+  it.each(["folderTaken", "libraryLocked", "libraryMissing", "libraryDamaged", "storageFailed"] as const)(
     "keeps the folder and explains %s when the library cannot go there",
     async (code) => {
       await show({ state: "notChosen", settingsLost: false });
