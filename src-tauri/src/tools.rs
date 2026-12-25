@@ -2,7 +2,7 @@
 //! The ffmpeg and ffprobe import needs: whether they are there and, at the user's request,
 //! installing the pinned build, downloaded or picked from disk (decision 0019). The webview
 //! sends neither a link nor a path.
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -30,6 +30,8 @@ const DOWNLOAD_TIME_LIMIT: Duration = Duration::from_secs(60 * 60);
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
 const CANCEL_POLL: Duration = Duration::from_millis(100);
 const PARTIAL_ARCHIVE: &str = "ffmpeg.zip.part";
+/// Beside the archive. Held by the process that installs or cleans up.
+const LOCK: &str = "lock";
 
 pub struct Tools {
     build: Option<&'static Build>,
@@ -44,9 +46,34 @@ pub struct Tools {
     pub running: Slot,
 }
 
+/// Shared by every process of the application, whatever library it has open.
 struct Folders {
     installed: PathBuf,
     download: PathBuf,
+}
+
+impl Folders {
+    /// The right to change the folders, until the file is closed. Refused while another process
+    /// has it.
+    fn claim(&self) -> Result<File, CommandError> {
+        let failed = |error: &io::Error| {
+            journal::failed("the folder for ffmpeg could not be locked", error);
+            write_error(error)
+        };
+        fs::create_dir_all(&self.download).map_err(|error| failed(&error))?;
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(self.download.join(LOCK))
+            .map_err(|error| failed(&error))?;
+        match file.try_lock() {
+            Ok(()) => Ok(file),
+            Err(TryLockError::WouldBlock) => Err(CommandError::ToolsBusy),
+            Err(TryLockError::Error(error)) => Err(failed(&error)),
+        }
+    }
 }
 
 impl Tools {
@@ -81,9 +108,15 @@ impl Tools {
         let Some(folders) = &self.folders else {
             return;
         };
-        if self.cleaned.swap(true, Ordering::Relaxed) {
+        // Every installation makes the folder first.
+        if self.cleaned.load(Ordering::Relaxed) || !folders.download.is_dir() {
             return;
         }
+        // Another process may be installing right now.
+        let Ok(_claim) = folders.claim() else {
+            return;
+        };
+        self.cleaned.store(true, Ordering::Relaxed);
         if let Err(error) = fs::remove_file(folders.download.join(PARTIAL_ARCHIVE))
             && error.kind() != ErrorKind::NotFound
         {
@@ -126,17 +159,13 @@ impl AppState {
     /// when the disk has not read them lately, so this never runs on the thread of the window.
     fn look_for_tools(&self) {
         let _looking = self.tools.hold();
-        let library = self.library.opened();
-        if library.is_some() {
-            // Only the process that holds the library installs, so this takes nothing from it.
-            self.tools.clean_up();
-        }
+        self.tools.clean_up();
         if !self.imports.has_tools()
             && let Some(tools) = self.tools.find()
         {
             self.imports.equip(tools);
         }
-        if let Some(library) = library {
+        if let Some(library) = self.library.opened() {
             // Empties the quarantine ahead of the first import; what fails here fails there again.
             let _ = self.imports.ingest(library);
         }
@@ -286,6 +315,7 @@ pub async fn tools_download(
     // Nothing is fetched for a library that cannot take music.
     state.library.get()?;
     let running = state.tools.running.begin().ok_or(CommandError::ToolsBusy)?;
+    let _claim = folders.claim()?;
     // Tools in use cannot be replaced, and there is no need to.
     look(&app).await;
     if state.imports.has_tools() {
@@ -327,9 +357,10 @@ pub async fn tools_pick_archive(
     window: WebviewWindow,
     state: State<'_, AppState>,
 ) -> Result<bool, CommandError> {
-    state.tools.target()?;
+    let (_, folders) = state.tools.target()?;
     state.library.get()?;
     let running = state.tools.running.begin().ok_or(CommandError::ToolsBusy)?;
+    let _claim = folders.claim()?;
     look(&app).await;
     if state.imports.has_tools() {
         return Ok(true);
@@ -497,7 +528,7 @@ mod tests {
     }
 
     #[test]
-    fn what_a_killed_installation_left_goes_once_the_library_is_open() {
+    fn what_a_killed_installation_left_goes_unless_another_process_installs() {
         let dir = tempfile::tempdir().unwrap();
         let state = state_with(dir.path(), &dir.path().join("mine"));
         let left = [
@@ -513,12 +544,14 @@ mod tests {
             fs::create_dir_all(file.parent().unwrap()).unwrap();
             fs::write(file, b"part").unwrap();
         }
-        // Another process may hold the library and be installing right now.
+        // A lock taken through another handle stands for the other process.
+        let folders = state.tools.folders.as_ref().unwrap();
+        let other = folders.claim().unwrap();
+        assert!(matches!(folders.claim(), Err(CommandError::ToolsBusy)));
         state.look_for_tools();
         assert!(left.iter().all(|file| file.exists()));
 
-        let library = Library::create(dir.path().join("library")).unwrap();
-        state.bind(library).unwrap();
+        drop(other);
         state.look_for_tools();
         assert!(
             left[1..]
