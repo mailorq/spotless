@@ -2,8 +2,10 @@
 //! The log file: what failed and how, for a user who reports a problem (decision 0024). The
 //! texts of errors hold paths, links and values of the library, so none of them is written.
 use std::error::Error;
+use std::fs;
 use std::io;
 use std::panic;
+use std::path::Path;
 
 use log::{LevelFilter, error, info};
 use spotless_storage::StorageError;
@@ -135,7 +137,13 @@ pub fn log_open_folder(app: AppHandle) -> Result<(), CommandError> {
         CommandError::LogUnavailable
     };
     let folder = app.path().app_log_dir().map_err(|error| failed(&error))?;
-    open::that_detached(folder).map_err(|error| failed(&error))
+    open_folder(&folder).map_err(|error| failed(&error))
+}
+
+/// Reads the folder first: a file in its place would be handed to the program for such files.
+fn open_folder(folder: &Path) -> io::Result<()> {
+    fs::read_dir(folder)?;
+    open::that_detached(folder)
 }
 
 /// Keeps the records of the thread of a test in place of the file.
@@ -233,6 +241,15 @@ mod tests {
         let named = kind(&error);
         assert!(named.starts_with("Sqlite, SQLite "), "{named}");
         assert!(!named.contains("library"), "{named}");
+    }
+
+    #[test]
+    fn a_file_in_place_of_the_log_folder_is_not_opened() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("logs");
+        fs::write(&file, b"").unwrap();
+        assert!(open_folder(&file).is_err());
+        assert!(open_folder(&dir.path().join("missing")).is_err());
     }
 
     #[test]
