@@ -43,6 +43,11 @@ impl Quarantine {
         fs::create_dir(&path)?;
         Ok(JobDir { path })
     }
+
+    /// Fails when the directory is gone.
+    pub(crate) fn ensure_present(&self) -> io::Result<()> {
+        fs::symlink_metadata(&self.root).map(drop)
+    }
 }
 
 /// A work directory that is deleted with everything in it when this value is dropped.
