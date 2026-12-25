@@ -78,7 +78,7 @@ describe("the tracks of the player bar and the queue", () => {
   });
 
   it("ignore an answer from before a change of the library that comes after a newer one", async () => {
-    let answerLate = (_: ReturnType<typeof track>[]) => {};
+    let answerLate: (tracks: ReturnType<typeof track>[]) => void = () => {};
     vi.mocked(library.tracksById).mockReturnValueOnce(new Promise((resolve) => (answerLate = resolve)));
     play("far");
     await refreshPlayerTracks();
