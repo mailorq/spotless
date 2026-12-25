@@ -19,6 +19,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use spotless_audio::{Event, OnEvent, Player, ResolveTrack};
+use spotless_storage::StorageError;
 use tauri::plugin::{Builder as PluginBuilder, TauriPlugin};
 use tauri::webview::{PermissionResponse, WebviewWindowBuilder};
 use tauri::{AppHandle, Emitter, Manager, Url};
@@ -59,9 +60,12 @@ fn navigation_guard<R: tauri::Runtime>() -> TauriPlugin<R> {
 
 fn resolver(library: Arc<SharedLibrary>) -> ResolveTrack {
     Box::new(move |id| {
+        let unread = |error: &StorageError| {
+            journal::failed("a track to play could not be looked up", error);
+        };
         let library = library.opened()?;
-        let track = library.track(id).ok()??;
-        let path = library.track_path(id).ok()??;
+        let track = library.track(id).inspect_err(unread).ok()??;
+        let path = library.track_path(id).inspect_err(unread).ok()??;
         Some((path, track.audio.container))
     })
 }

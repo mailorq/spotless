@@ -4,6 +4,7 @@ use tauri::State;
 
 use crate::commands::{AppState, library};
 use crate::ipc::{self, CommandError, SearchResults, TrackSummary};
+use crate::journal;
 
 /// The best `limit` albums, artists and playlists for the query and the number of tracks.
 #[tauri::command(async)]
@@ -15,7 +16,7 @@ pub fn library_search(
     let query = ipc::search_query(&query)?;
     let results = library(&state)?
         .search(&query, ipc::page(limit)? as usize)
-        .map_err(|_| CommandError::StorageFailed)?;
+        .map_err(journal::unanswered)?;
     Ok(ipc::search_results(&results))
 }
 
@@ -29,6 +30,6 @@ pub fn library_search_tracks(
     let query = ipc::search_query(&query)?;
     let tracks = library(&state)?
         .search_tracks(&query, ipc::page(limit)?, offset)
-        .map_err(|_| CommandError::StorageFailed)?;
+        .map_err(journal::unanswered)?;
     Ok(tracks.iter().map(ipc::track_summary).collect())
 }

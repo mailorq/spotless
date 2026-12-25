@@ -285,6 +285,9 @@ pub fn import_start(
         }
         if let Ok((report, _)) = &report {
             journal::note(&summary(report));
+            for (failure, cause) in &report.causes {
+                journal::failed(first_of(*failure), &**cause);
+            }
         }
         let last = *last.lock().unwrap_or_else(PoisonError::into_inner);
         let _ = app.emit("import://finished", finished(report, last, playlist));
@@ -315,6 +318,15 @@ fn summary(report: &ImportReport) -> String {
         because(Failure::Io),
         because(Failure::Storage),
     )
+}
+
+/// Says which failures of an import the cause that follows stands for.
+fn first_of(failure: Failure) -> &'static str {
+    match failure {
+        Failure::Tool => "the first file ffmpeg or ffprobe did not run for",
+        Failure::Io => "the first file that could not be read or checked",
+        Failure::Storage => "the first file the library did not take",
+    }
 }
 
 fn a_tool_failed(report: &ImportReport) -> bool {

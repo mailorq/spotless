@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use std::collections::{BTreeMap, HashSet};
+use std::error::Error;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
@@ -52,12 +53,14 @@ pub struct Progress {
     pub updated: usize,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Default)]
 pub struct ImportReport {
     pub progress: Progress,
     /// Files refused for their content, by their path below the chosen folder.
     pub refused: Vec<(PathBuf, Rejection)>,
     pub failed: Vec<(PathBuf, Failure)>,
+    /// What the first failure of each kind came from.
+    pub causes: Vec<(Failure, Cause)>,
     /// New tracks stored as MP3 although the original was to be kept, because the player does
     /// not decode their codec.
     pub converted: Vec<PathBuf>,
@@ -65,6 +68,23 @@ pub struct ImportReport {
     /// numbers files.
     pub tracks: Vec<TrackId>,
     pub stopped: Option<Stop>,
+}
+
+/// The error behind a failure.
+pub type Cause = Box<dyn Error + Send + Sync>;
+
+impl ImportReport {
+    fn fail(&mut self, relative: PathBuf, failure: Failure, cause: Cause) {
+        self.progress.failed += 1;
+        self.failed.push((relative, failure));
+        self.explain(failure, cause);
+    }
+
+    fn explain(&mut self, failure: Failure, cause: Cause) {
+        if self.causes.iter().all(|(known, _)| *known != failure) {
+            self.causes.push((failure, cause));
+        }
+    }
 }
 
 /// A file that reached the library, as a new track or as a copy of one already there.
@@ -88,7 +108,7 @@ enum Outcome {
     Imported(Box<Seen>),
     Duplicate(Box<Seen>),
     Refused(Rejection),
-    Failed(Failure),
+    Failed(Failure, Cause),
     Stopped(Stop),
 }
 
@@ -277,7 +297,8 @@ fn apply_tags(library: &Library, mut seen: Vec<Seen>, cancel: &Cancel, report: &
         Err(error) if error.is_disk_full() => report.stopped = Some(Stop::NoSpace),
         // Each of these files was counted as imported or duplicate; it counts as failed
         // instead.
-        Err(_) => {
+        Err(error) => {
+            report.explain(Failure::Storage, error.into());
             for (created, relative) in changed_files {
                 let counted = if created {
                     &mut report.progress.imported
@@ -316,10 +337,7 @@ fn record(
             report.progress.refused += 1;
             report.refused.push((relative, rejection));
         }
-        Outcome::Failed(failure) => {
-            report.progress.failed += 1;
-            report.failed.push((relative, failure));
-        }
+        Outcome::Failed(failure, cause) => report.fail(relative, failure, cause),
         Outcome::Stopped(stop) => {
             report.stopped.get_or_insert(stop);
             return true;
@@ -346,8 +364,12 @@ fn import_one(
         Err(IngestError::Rejected(rejection)) => return Outcome::Refused(rejection),
         Err(IngestError::Cancelled) => return Outcome::Stopped(Stop::Cancelled),
         Err(IngestError::NoSpace) => return Outcome::Stopped(Stop::NoSpace),
-        Err(IngestError::Tool(_)) => return Outcome::Failed(Failure::Tool),
-        Err(IngestError::Io { .. }) => return Outcome::Failed(Failure::Io),
+        Err(IngestError::Tool(error)) => {
+            return Outcome::Failed(Failure::Tool, error.into());
+        }
+        Err(error @ IngestError::Io { .. }) => {
+            return Outcome::Failed(Failure::Io, error.into());
+        }
     };
     let cover = match ingested.picture().map(|picture| covers.keep(picture)) {
         Some(Ok(cover)) => cover,
@@ -371,7 +393,7 @@ fn import_one(
         Ok(outcome) if outcome.created => Outcome::Imported(seen(outcome.track_id, true)),
         Ok(outcome) => Outcome::Duplicate(seen(outcome.track_id, false)),
         Err(error) if error.is_disk_full() => Outcome::Stopped(Stop::NoSpace),
-        Err(_) => Outcome::Failed(Failure::Storage),
+        Err(error) => Outcome::Failed(Failure::Storage, error.into()),
     }
 }
 

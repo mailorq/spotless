@@ -67,6 +67,12 @@ pub fn failed(what: &str, error: &(dyn Error + 'static)) {
     error!(target: TARGET, "{what}: {}", kind(error));
 }
 
+/// Writes why the open library gave no answer. The window only hears that it did not.
+pub fn unanswered(error: StorageError) -> CommandError {
+    failed("the library could not be read or written", &error);
+    CommandError::StorageFailed
+}
+
 /// Names the error and what caused it: the variants, and the codes of the system and of SQLite.
 fn kind(error: &(dyn Error + 'static)) -> String {
     let mut kinds = Vec::new();
@@ -132,13 +138,62 @@ pub fn log_open_folder(app: AppHandle) -> Result<(), CommandError> {
     open::that_detached(folder).map_err(|error| failed(&error))
 }
 
+/// Keeps the records of the thread of a test in place of the file.
+#[cfg(test)]
+pub mod recorder {
+    use std::cell::RefCell;
+
+    use log::{LevelFilter, Log, Metadata, Record};
+
+    thread_local! {
+        static WRITTEN: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    }
+
+    struct Recorder;
+
+    impl Log for Recorder {
+        fn enabled(&self, _: &Metadata<'_>) -> bool {
+            true
+        }
+
+        fn log(&self, record: &Record<'_>) {
+            WRITTEN.with_borrow_mut(|written| written.push(record.args().to_string()));
+        }
+
+        fn flush(&self) {}
+    }
+
+    /// The records since the last call; the first one starts the recording.
+    pub fn written() -> Vec<String> {
+        if log::set_logger(&Recorder).is_ok() {
+            log::set_max_level(LevelFilter::Info);
+        }
+        WRITTEN.take()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
 
     use spotless_sidecar::InstallError;
 
+    use super::recorder::written;
     use super::*;
+
+    #[test]
+    fn a_failure_of_the_library_is_written_without_its_path() {
+        written();
+        let gone = StorageError::Io {
+            path: PathBuf::from(r"C:\Users\Maria\Music\tracks"),
+            source: io::Error::from_raw_os_error(21),
+        };
+        assert_eq!(unanswered(gone), CommandError::StorageFailed);
+        let records = written();
+        assert_eq!(records.len(), 1, "{records:?}");
+        assert!(records[0].starts_with("the library could not be read or written: Io, "));
+        assert!(records[0].ends_with(" (21)"), "{records:?}");
+    }
 
     #[test]
     fn an_error_is_named_without_the_path_and_the_text_it_holds() {

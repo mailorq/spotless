@@ -277,7 +277,7 @@ pub fn library_tracks(
     let limit = ipc::page(limit)?;
     let tracks = library(&state)?
         .tracks(limit, offset)
-        .map_err(|_| CommandError::StorageFailed)?;
+        .map_err(journal::unanswered)?;
     Ok(tracks.iter().map(ipc::track_summary).collect())
 }
 
@@ -293,7 +293,7 @@ pub fn library_tracks_by_id(
 fn tracks_by_id(library: &Library, ids: &[String]) -> Result<Vec<TrackSummary>, CommandError> {
     let tracks = library
         .tracks_by_id(&ipc::page_of_ids(ids)?)
-        .map_err(|_| CommandError::StorageFailed)?;
+        .map_err(journal::unanswered)?;
     Ok(tracks.iter().map(ipc::track_summary).collect())
 }
 
@@ -317,7 +317,7 @@ pub fn library_albums(
 ) -> Result<Vec<AlbumItem>, CommandError> {
     let albums = library(&state)?
         .albums(ipc::page(limit)?, offset)
-        .map_err(|_| CommandError::StorageFailed)?;
+        .map_err(journal::unanswered)?;
     Ok(albums.iter().map(ipc::album_item).collect())
 }
 
@@ -330,7 +330,7 @@ pub fn library_artists(
 ) -> Result<Vec<ArtistItem>, CommandError> {
     let artists = library(&state)?
         .artists(ipc::page(limit)?, offset)
-        .map_err(|_| CommandError::StorageFailed)?;
+        .map_err(journal::unanswered)?;
     Ok(artists.iter().map(ipc::artist_item).collect())
 }
 
@@ -345,7 +345,7 @@ pub fn library_album_tracks(
     let album: AlbumId = album.parse().map_err(|_| CommandError::InvalidInput)?;
     let tracks = library(&state)?
         .album_tracks(album, ipc::page(limit)?, offset)
-        .map_err(|_| CommandError::StorageFailed)?;
+        .map_err(journal::unanswered)?;
     Ok(tracks.iter().map(ipc::track_summary).collect())
 }
 
@@ -360,7 +360,7 @@ pub fn library_artist_tracks(
     let artist: ArtistId = artist.parse().map_err(|_| CommandError::InvalidInput)?;
     let tracks = library(&state)?
         .artist_tracks(artist, ipc::page(limit)?, offset)
-        .map_err(|_| CommandError::StorageFailed)?;
+        .map_err(journal::unanswered)?;
     Ok(tracks.iter().map(ipc::track_summary).collect())
 }
 
@@ -369,7 +369,7 @@ pub fn library_artist_tracks(
 pub fn library_groups(state: State<'_, AppState>) -> Result<Groups, CommandError> {
     let tracks = library(&state)?
         .ungrouped_tracks()
-        .map_err(|_| CommandError::StorageFailed)?;
+        .map_err(journal::unanswered)?;
     Ok(tracks.into())
 }
 
@@ -387,7 +387,7 @@ pub fn library_group_tracks(
         Group::NoAlbum => library.tracks_without_album(limit, offset),
         Group::NoArtist => library.tracks_without_artist(limit, offset),
     };
-    let tracks = tracks.map_err(|_| CommandError::StorageFailed)?;
+    let tracks = tracks.map_err(journal::unanswered)?;
     Ok(tracks.iter().map(ipc::track_summary).collect())
 }
 
@@ -398,9 +398,7 @@ pub fn library_track_details(
     track: String,
 ) -> Result<TrackDetails, CommandError> {
     let track: TrackId = track.parse().map_err(|_| CommandError::InvalidInput)?;
-    let track = library(&state)?
-        .track(track)
-        .map_err(|_| CommandError::StorageFailed)?;
+    let track = library(&state)?.track(track).map_err(journal::unanswered)?;
     track
         .as_ref()
         .map(ipc::track_details)

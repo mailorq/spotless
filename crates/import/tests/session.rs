@@ -7,8 +7,8 @@ use std::sync::Mutex;
 use std::time::SystemTime;
 
 use common::setup;
-use spotless_import::{Progress, Stop, folder_playlist, import};
-use spotless_ingest::{Rejection, StorageMode};
+use spotless_import::{Failure, Progress, Stop, folder_playlist, import};
+use spotless_ingest::{IngestError, Rejection, StorageMode};
 use spotless_sidecar::Cancel;
 
 fn snapshot(root: &Path) -> Vec<(PathBuf, Vec<u8>, SystemTime)> {
@@ -138,6 +138,24 @@ fn a_cancelled_import_stops_and_leaves_nothing_behind() {
     assert_eq!(report.stopped, Some(Stop::Cancelled));
     assert!(report.progress.done < 12, "{:?}", report.progress);
     assert!(setup.quarantine_is_empty());
+}
+
+#[test]
+fn the_first_failure_of_a_kind_is_reported_with_its_cause() {
+    let Some(setup) = setup() else { return };
+    setup.tone("a.mp3", &["-c:a", "libmp3lame"]);
+    setup.tone("b.mp3", &["-c:a", "libmp3lame"]);
+    let scan = setup.scan();
+    fs::remove_dir_all(setup.library.quarantine_dir().unwrap()).unwrap();
+    let report = setup.run(&scan, &Cancel::new());
+    assert_eq!(
+        report.failed,
+        ["a.mp3", "b.mp3"].map(|name| (PathBuf::from(name), Failure::Io))
+    );
+    let [(Failure::Io, cause)] = &report.causes[..] else {
+        panic!("{:?}", report.causes);
+    };
+    assert!(matches!(cause.downcast_ref(), Some(IngestError::Io { .. })));
 }
 
 #[test]

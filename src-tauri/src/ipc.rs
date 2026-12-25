@@ -735,6 +735,7 @@ mod tests {
             },
             refused: vec![(PathBuf::from("cut.flac"), Rejection::Truncated)],
             failed: vec![(PathBuf::from("gone.mp3"), Failure::Io)],
+            causes: Vec::new(),
             converted: vec![PathBuf::from("voice.opus")],
             tracks: Vec::new(),
             stopped: Some(Stop::NoSpace),
