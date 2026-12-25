@@ -5,6 +5,13 @@
 
 Var DeleteAppFiles
 
+; RMDir /r of NSIS follows a junction and empties the folder behind it; rmdir of Windows removes
+; the junction alone. A person may have moved any of these folders to another drive that way.
+!macro DeleteOwnFolder NAME
+  nsExec::Exec '"$SYSDIR\cmd.exe" /d /c rmdir /s /q "$LOCALAPPDATA\${BUNDLEID}\${NAME}"'
+  Pop $R0
+!macroend
+
 !macro NSIS_HOOK_PREUNINSTALL
   StrCpy $DeleteAppFiles 0
   ${If} $DeleteAppDataCheckboxState = 1
@@ -22,20 +29,23 @@ Var DeleteAppFiles
     SetShellVarContext current
     Delete "$LOCALAPPDATA\${BUNDLEID}\settings.json"
     Delete "$LOCALAPPDATA\${BUNDLEID}\settings.json.*.new"
-    RMDir /r "$LOCALAPPDATA\${BUNDLEID}\download"
-    RMDir /r "$LOCALAPPDATA\${BUNDLEID}\logs"
-    RMDir /r "$LOCALAPPDATA\${BUNDLEID}\tools"
-    RMDir /r "$LOCALAPPDATA\${BUNDLEID}\tools.new"
-    RMDir /r "$LOCALAPPDATA\${BUNDLEID}\tools.old"
+    !insertmacro DeleteOwnFolder "download"
+    !insertmacro DeleteOwnFolder "logs"
+    !insertmacro DeleteOwnFolder "tools"
+    !insertmacro DeleteOwnFolder "tools.new"
+    !insertmacro DeleteOwnFolder "tools.old"
     ; When the uninstaller closed the application, the processes of WebView2 end a little later.
-    ${For} $R0 1 20
-      RMDir /r "$LOCALAPPDATA\${BUNDLEID}\EBWebView"
+    ${For} $R1 1 20
+      !insertmacro DeleteOwnFolder "EBWebView"
       ${IfNot} ${FileExists} "$LOCALAPPDATA\${BUNDLEID}\EBWebView\*.*"
         ${ExitFor}
       ${EndIf}
       Sleep 250
     ${Next}
-    ; Goes only when nothing else is left in it.
-    RMDir "$LOCALAPPDATA\${BUNDLEID}"
+    ; Goes only when nothing else is left in it. A junction would go with a library behind it.
+    ${GetFileAttributes} "$LOCALAPPDATA\${BUNDLEID}" "REPARSE_POINT" $R0
+    ${If} $R0 <> 1
+      RMDir "$LOCALAPPDATA\${BUNDLEID}"
+    ${EndIf}
   ${EndIf}
 !macroend
