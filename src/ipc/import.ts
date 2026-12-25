@@ -88,6 +88,8 @@ export interface ImportFinished {
   progress: ImportProgress;
   refused: FileProblem<RefusalCode>[];
   failed: FileProblem<FailureCode>[];
+  /** Files kept as MP3 although the original was asked for: Spotless cannot play their format. */
+  converted: string[];
   stopped: StopCode | null;
   /** Null when no playlist was asked for. */
   playlist: FolderPlaylist | null;

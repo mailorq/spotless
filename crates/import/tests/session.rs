@@ -185,6 +185,39 @@ fn files_with_broken_tags_are_imported_under_their_file_names() {
 }
 
 #[test]
+fn a_report_names_the_files_that_could_not_keep_their_original_audio() {
+    let Some(setup) = setup() else { return };
+    setup.tone("kept.flac", &["-c:a", "flac"]);
+    setup.tone("a/voice.opus", &["-c:a", "libopus"]);
+    let scan = setup.scan();
+    let report = setup.run(&scan, &Cancel::new());
+    assert_eq!(report.progress.imported, 2, "{report:?}");
+    assert_eq!(report.converted, [Path::new("a").join("voice.opus")]);
+
+    let again = setup.run(&scan, &Cancel::new());
+    assert_eq!(again.progress.duplicates, 2, "{again:?}");
+    assert!(again.converted.is_empty());
+}
+
+#[test]
+fn a_conversion_the_user_asked_for_is_not_reported() {
+    let Some(setup) = setup() else { return };
+    setup.tone("voice.opus", &["-c:a", "libopus"]);
+    let scan = setup.scan();
+    let report = import(
+        &scan.candidates,
+        &setup.ingest,
+        &setup.library,
+        StorageMode::Mp3,
+        1,
+        &Cancel::new(),
+        &|_| {},
+    );
+    assert_eq!(report.progress.imported, 1, "{report:?}");
+    assert!(report.converted.is_empty());
+}
+
+#[test]
 fn albums_of_different_artists_with_the_same_title_stay_apart() {
     let Some(setup) = setup() else { return };
     // Different bit rates keep the two files from being one track.

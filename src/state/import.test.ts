@@ -20,7 +20,7 @@ const preview: ScanPreview = {
 };
 const folder = { id: 7, name: "Music" };
 const progress = { total: 3, done: 1, imported: 1, duplicates: 0, refused: 0, failed: 0, updated: 0 };
-const report: ImportFinished = { progress: { ...progress, done: 3, imported: 3 }, refused: [], failed: [], stopped: null, playlist: null };
+const report: ImportFinished = { progress: { ...progress, done: 3, imported: 3 }, refused: [], failed: [], converted: [], stopped: null, playlist: null };
 
 const state = () => useImportStore.getState();
 

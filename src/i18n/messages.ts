@@ -223,7 +223,8 @@ const en = {
   "import.noAudio": "This folder has no audio files that Spotless can import.",
   "import.storage": "How to keep the audio",
   "import.storage.original": "Keep the original",
-  "import.storage.originalHint": "The audio stays exactly as it is in the file.",
+  "import.storage.originalHint":
+    "The audio stays exactly as it is in the file. A format Spotless cannot play, such as Opus, becomes MP3.",
   "import.storage.mp3": "Convert to MP3",
   "import.storage.mp3Hint": "Takes less space, loses quality.",
   "import.storage.mp3Warning":
@@ -258,6 +259,9 @@ const en = {
   "import.playlistFailed": "The playlist could not be made.",
   "import.again": "Import another folder",
   "import.done": "Done",
+  "import.convertedList": "Converted to MP3",
+  "import.convertedHint":
+    "Spotless cannot play the original format of these files. Their copies in the library are MP3 and have lost some quality; the files in your folder did not change.",
   "import.refusedList": "Refused files",
   "import.failedList": "Files that failed",
   "import.announce": "Import finished: {imported} imported, {refused} refused, {failed} failed.",

@@ -278,6 +278,15 @@ export function ReportStep({ report, preview }: { report: ImportFinished; previe
           <span>{t("import.noSpaceHint")}</span>
         </p>
       )}
+      {report.converted.length > 0 && (
+        <section className="dialog__section">
+          <h3 className="dialog__subtitle">
+            {t("import.convertedList")}
+          </h3>
+          <p className="dialog__note">{t("import.convertedHint")}</p>
+          <FileList label={t("import.convertedList")} files={report.converted.map((path) => ({ path }))} />
+        </section>
+      )}
       {report.refused.length > 0 && (
         <section className="dialog__section">
           <h3 className="dialog__subtitle">

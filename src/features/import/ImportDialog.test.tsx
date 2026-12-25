@@ -57,6 +57,7 @@ function finish(report: Partial<ImportFinished>) {
       progress: { total: 3, done: 3, imported: 3, duplicates: 0, refused: 0, failed: 0, updated: 0 },
       refused: [],
       failed: [],
+      converted: [],
       stopped: null,
       playlist: null,
       ...report,
@@ -182,6 +183,7 @@ describe("import dialog", () => {
         progress: { total: 1234, done: 1234, imported: 1234, duplicates: 0, refused: 0, failed: 0, updated: 0 },
         refused: [],
         failed: [],
+        converted: [],
         stopped: null,
         playlist: null,
       }),
@@ -201,6 +203,7 @@ describe("import dialog", () => {
         { path: "b/long.mp3", reason: "tooLong" },
       ],
       failed: [{ path: "c/gone.mp3", reason: "io" }],
+      converted: [],
       stopped: "noSpace",
       playlist: null,
     };
@@ -223,6 +226,24 @@ describe("import dialog", () => {
     expect(screen.getByRole("button", { name: "Import a folder" })).toBeInTheDocument();
   });
 
+  it("names the files whose original audio could not be kept", () => {
+    renderImport();
+    act(() =>
+      useImportStore.getState().onFinished({
+        progress: { total: 3, done: 3, imported: 3, duplicates: 0, refused: 0, failed: 0, updated: 0 },
+        refused: [],
+        failed: [],
+        converted: ["voice/note.opus"],
+        stopped: null,
+        playlist: null,
+      }),
+    );
+    act(() => useImportStore.getState().show());
+    const dialog = screen.getByRole("dialog", { name: "Import finished" });
+    expect(within(dialog).getByRole("region", { name: "Converted to MP3" })).toHaveTextContent("voice/note.opus");
+    expect(dialog).toHaveTextContent("Spotless cannot play the original format of these files.");
+  });
+
   it("leaves the import and says so when it ended on an internal error", () => {
     renderImport();
     act(() =>
@@ -230,6 +251,7 @@ describe("import dialog", () => {
         progress: { total: 5, done: 2, imported: 2, duplicates: 0, refused: 0, failed: 0, updated: 0 },
         refused: [],
         failed: [],
+        converted: [],
         stopped: "failed",
         playlist: null,
       }),
@@ -247,6 +269,7 @@ describe("import dialog", () => {
         progress: { total: 3, done: 3, imported: 3, duplicates: 0, refused: 0, failed: 0, updated: 0 },
         refused: [],
         failed: [],
+        converted: [],
         stopped: "cancelled",
         playlist: null,
       }),

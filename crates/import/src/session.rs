@@ -58,6 +58,9 @@ pub struct ImportReport {
     /// Files refused for their content, by their path below the chosen folder.
     pub refused: Vec<(PathBuf, Rejection)>,
     pub failed: Vec<(PathBuf, Failure)>,
+    /// New tracks stored as MP3 although the original was to be kept, because the player does
+    /// not decode their codec.
+    pub converted: Vec<PathBuf>,
     /// The tracks of all files that are in the library now, each once, in the order a person
     /// numbers files.
     pub tracks: Vec<TrackId>,
@@ -70,6 +73,8 @@ struct Seen {
     index: usize,
     track: TrackId,
     created: bool,
+    /// Stored as MP3 although the original was to be kept.
+    converted: bool,
     tags: TagUpdate,
     /// The title the track gets when no file of its content states one.
     stand_in: String,
@@ -156,6 +161,7 @@ pub fn import(
     covers.discard_unused();
     report.refused.sort_by(|a, b| a.0.cmp(&b.0));
     report.failed.sort_by(|a, b| a.0.cmp(&b.0));
+    report.converted.sort();
     progress(report.progress);
     report
 }
@@ -297,6 +303,9 @@ fn record(
     match outcome {
         Outcome::Imported(file) => {
             report.progress.imported += 1;
+            if file.converted {
+                report.converted.push(relative);
+            }
             seen.push(*file);
         }
         Outcome::Duplicate(file) => {
@@ -352,6 +361,7 @@ fn import_one(
             index: 0,
             track: track_id,
             created,
+            converted: ingested.transcoded && mode == StorageMode::Original,
             tags: stated_tags(&ingested, cover),
             member: member(&ingested, &candidate.relative, track_id),
             relative: candidate.relative.clone(),
