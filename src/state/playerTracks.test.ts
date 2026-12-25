@@ -77,6 +77,17 @@ describe("the tracks of the player bar and the queue", () => {
     expect(known("listed")?.cover).toBe("cover-listed");
   });
 
+  it("ignore an answer from before a change of the library that comes after a newer one", async () => {
+    let answerLate = (_: ReturnType<typeof track>[]) => {};
+    vi.mocked(library.tracksById).mockReturnValueOnce(new Promise((resolve) => (answerLate = resolve)));
+    play("far");
+    await refreshPlayerTracks();
+    expect(known("far")?.cover).toBe("cover-far");
+    answerLate([track("far", { cover: "cover-old" })]);
+    await flush();
+    expect(known("far")?.cover).toBe("cover-far");
+  });
+
   it("keep what is known of them when they cannot be read, until the queue changes", async () => {
     vi.mocked(library.tracksById).mockRejectedValueOnce("storageFailed");
     play("listed");
