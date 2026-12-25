@@ -232,6 +232,13 @@ impl Queue {
         self.current()
     }
 
+    /// Makes an entry current. An entry that is no longer in the queue changes nothing.
+    pub(crate) fn go_to(&mut self, id: EntryId) {
+        if let Some(index) = self.order.iter().position(|entry| entry.id == id) {
+            self.cursor = Some(index);
+        }
+    }
+
     fn step_forward(&mut self, wrap: bool) -> Option<QueueEntry> {
         let next = self.cursor.map_or(0, |cursor| cursor + 1);
         if next < self.order.len() {
