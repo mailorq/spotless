@@ -107,7 +107,7 @@ describe("TrackList", () => {
     expect(shown).toBeLessThan(60);
     expect(source).toHaveBeenCalledTimes(1);
 
-    const scroller = grid.querySelector<HTMLElement>(".tracks__scroller")!;
+    const scroller = document.querySelector<HTMLElement>(".view__scroller")!;
     await act(async () => {
       scroller.scrollTop = 500 * 56 - 700;
       scroller.dispatchEvent(new Event("scroll"));
@@ -246,6 +246,20 @@ describe("TrackList", () => {
     expect(screen.getByRole("main")).toHaveFocus();
   });
 
+  it("shows no cover in the rows of an album and names only the artists that its header does not", async () => {
+    const items = [track("a"), track("b", { artists: ["Artist", "Guest"] })];
+    await showView(items, { kind: "album", album: album("al1") } as never);
+    render(<TrackList />);
+    const [own, other] = trackRows();
+    expect(document.querySelectorAll('[role="grid"] .cover')).toHaveLength(0);
+    expect(own!.querySelector(".tracks__artists")).toBeNull();
+    expect(own).toHaveAccessibleName("Track a, Artist, 3:05");
+    expect(other!.querySelector(".tracks__artists")).toHaveTextContent("Artist, Guest");
+    fireEvent.click(within(other!).getByRole("button", { name: "Play Track b" }));
+    expect(player.playList).toHaveBeenCalledWith({ kind: "album", id: "al1" }, { position: 1, trackId: "b" });
+    await settle();
+  });
+
   it("numbers album tracks by their tags and heads each disc", async () => {
     const items = [
       track("a", { albumId: "al1", discNumber: 1, trackNumber: 1 }),
@@ -255,7 +269,7 @@ describe("TrackList", () => {
     await showView(items, { kind: "album", album: album("al1", { title: "Two discs", trackCount: 3 }) } as never);
     render(<TrackList />);
     expect(screen.getByRole("heading", { name: "Two discs" })).toBeInTheDocument();
-    expect(screen.getByText("Artist • 2001 • 3 tracks")).toBeInTheDocument();
+    expect(screen.getByText("Album • Artist • 2001 • 3 tracks")).toBeInTheDocument();
     expect(screen.getAllByRole("rowheader").map((cell) => cell.textContent)).toEqual(["Disc 1", "Disc 2"]);
     const numbers = trackRows()
       .filter((row) => row.getAttribute("tabindex") !== null)

@@ -129,7 +129,9 @@ export function SearchView({ view }: { view: SearchedView }) {
           }}
         />
       ) : (
-        <div className="view__scroller">{lead}</div>
+        <div className="view__scroller">
+          <div className="view__lead">{lead}</div>
+        </div>
       )}
       {found !== null && failed && (
         <LoadFailed message={error === null ? undefined : "search.incomplete"} onRetry={retry} />

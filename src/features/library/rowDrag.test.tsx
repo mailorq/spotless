@@ -15,10 +15,11 @@ vi.mock("../../ipc/playlists", () => ({ playlists: { list: vi.fn(), tracks: vi.f
 /** Every row formats its duration once per render. */
 vi.mock("../player/time", () => ({ formatTime: vi.fn(() => "3:00") }));
 
-/** The list as it is laid out here: rows of 56 px from y = 100, 720 px of them in sight. */
+/** The list as it is laid out here: rows of 56 px from y = 100, 720 px of them in sight below the column headings. */
 const ROW = 56;
 const TOP = 100;
-const scroller = () => document.querySelector<HTMLElement>(".tracks__scroller")!;
+const HEAD = 36;
+const scroller = () => document.querySelector<HTMLElement>(".view__scroller")!;
 const line = () => document.querySelector<HTMLElement>(".tracks__drop");
 const chip = () => document.querySelector<HTMLElement>(".drag-chip");
 const rowAt = (index: number) => document.querySelector<HTMLElement>(`[role="row"][data-index="${index}"]`)!;
@@ -53,8 +54,8 @@ beforeEach(() => {
   useNoticeStore.setState({ notice: null, announcement: null });
   vi.mocked(playlists.move).mockResolvedValue(null);
   vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
-    if (this.classList.contains("tracks__scroller")) return new DOMRect(0, TOP, 800, 720);
-    if (this.classList.contains("virtual")) return new DOMRect(0, TOP - this.parentElement!.scrollTop, 800, 0);
+    if (this.classList.contains("view__scroller")) return new DOMRect(0, TOP - HEAD, 800, HEAD + 720);
+    if (this.classList.contains("virtual")) return new DOMRect(0, TOP - scroller().scrollTop, 800, 0);
     return new DOMRect();
   });
 });

@@ -73,7 +73,7 @@
   --row-height: 3.5rem;
   --cover-row: 2.5rem;
   --cover-card: 3rem;
-  --cover-view: 8.5rem;
+  --cover-view: clamp(7rem, 26cqi, 16rem);
   --control: 2.25rem;
   --control-primary: 2.75rem;
 
@@ -118,7 +118,7 @@
   --cover-scrim: oklch(0 0 0 / 0.55);
   --cover-scrim-ink: oklch(1 0 0);
   --shadow-overlay: 0 0.75rem 2rem oklch(0 0 0 / 0.18), 0 0 0 1px oklch(0 0 0 / 0.05);
-  --shadow-cover: 0 0.75rem 2rem oklch(0 0 0 / 0.25);
+  --shadow-cover: 0 0.25rem 1.25rem oklch(0 0 0 / 0.28);
 
   --view-lightness: 0.86;
   --view-limit: 0.085;
@@ -163,7 +163,7 @@
     --scroll-thumb: oklch(1 0 0 / 0.26);
     --scrim: oklch(0 0 0 / 0.6);
     --shadow-overlay: 0 0.75rem 2rem oklch(0 0 0 / 0.55), 0 0 0 1px oklch(1 0 0 / 0.07);
-    --shadow-cover: 0 0.75rem 2rem oklch(0 0 0 / 0.45);
+    --shadow-cover: 0 0.25rem 1.25rem oklch(0 0 0 / 0.5);
     --view-lightness: 0.39;
     --view-limit: 0.12;
     --now-lightness: 0.33;
@@ -207,7 +207,7 @@
   --scroll-thumb: oklch(1 0 0 / 0.26);
   --scrim: oklch(0 0 0 / 0.6);
   --shadow-overlay: 0 0.75rem 2rem oklch(0 0 0 / 0.55), 0 0 0 1px oklch(1 0 0 / 0.07);
-  --shadow-cover: 0 0.75rem 2rem oklch(0 0 0 / 0.45);
+  --shadow-cover: 0 0.25rem 1.25rem oklch(0 0 0 / 0.5);
   --view-lightness: 0.39;
   --view-limit: 0.12;
   --now-lightness: 0.33;
@@ -394,6 +394,30 @@ select {
 .icon-button:disabled {
   opacity: 0.45;
   cursor: default;
+}
+
+/* Plays what the header names. */
+.play-button {
+  display: inline-grid;
+  place-items: center;
+  width: 3.5rem;
+  height: 3.5rem;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 50%;
+  background: var(--color-accent);
+  color: var(--color-accent-text);
+  cursor: pointer;
+  transition: background var(--transition);
+}
+
+.play-button:hover {
+  background: var(--color-accent-hover);
+}
+
+.play-button .icon {
+  width: 1.75rem;
+  height: 1.75rem;
 }
 
 .icon-button--primary {
@@ -648,6 +672,7 @@ input[type="checkbox"] {
   flex-direction: column;
   min-height: 0;
   --view-light: oklch(var(--view-lightness) min(var(--view-chroma, 0), var(--view-limit)) var(--view-hue, 0));
+  --light-at-rows: color-mix(in srgb, var(--view-light) var(--light-under-rows), var(--color-surface));
   transition: --view-light var(--motion-light) linear;
 }
 
@@ -770,6 +795,7 @@ input[type="checkbox"] {
 
 .cover--view .cover__letter {
   font-size: calc(var(--cover-view) * 0.42);
+  letter-spacing: -0.03em;
 }
 
 .cover__letter {
@@ -792,9 +818,10 @@ input[type="checkbox"] {
   }
 }
 
+/* The entries of the whole library are signs rather than covers. */
 .cover--accent {
-  background: var(--color-accent);
-  color: var(--color-accent-text);
+  background: var(--color-surface-raised);
+  color: var(--color-text);
 }
 
 /* The hues of TONES in src/ui/light.ts. */
@@ -961,7 +988,11 @@ input[type="checkbox"] {
   flex: none;
 }
 
-/* The open view: header, column headings, rows. */
+/*
+ * The open view: its header scrolls away with the rows, the column headings stay. The light of the
+ * view is strongest at the top; the headings keep what is left of it, and the first rows lie where
+ * it ends.
+ */
 
 .view {
   display: flex;
@@ -970,54 +1001,115 @@ input[type="checkbox"] {
   min-height: 0;
 }
 
+.view__body {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  isolation: isolate;
+  timeline-scope: --view-scroll;
+}
+
+/*
+ * What scrolls is not painted under the scrollbar, so the light goes on there by itself: a strip as
+ * high as the light, which leaves with the scroller. Without scroll timelines the strip is left out.
+ */
+@supports (timeline-scope: --view-scroll) {
+  .view__body::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    right: 0;
+    z-index: -1;
+    width: 0.75rem;
+    height: calc(var(--lead-height) + 18rem);
+    background: linear-gradient(
+      to bottom,
+      var(--view-light),
+      var(--light-at-rows) var(--lead-height),
+      var(--color-surface)
+    );
+    animation: leave-with-scroller linear both;
+    animation-range: 0 100rem;
+    animation-timeline: --view-scroll;
+  }
+}
+
+@keyframes leave-with-scroller {
+  to {
+    transform: translateY(-100rem);
+  }
+}
+
+.view__scroller {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scroll-timeline: --view-scroll;
+  /* The list keeps its rows in place itself when what is above them changes its height. */
+  overflow-anchor: none;
+  padding-bottom: var(--space-4);
+  scrollbar-gutter: stable;
+}
+
+.view__lead {
+  container-type: inline-size;
+  background: linear-gradient(to bottom, var(--view-light), var(--light-at-rows));
+}
+
 .view__header {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
   gap: var(--space-4) var(--space-6);
-  padding: var(--space-6) var(--space-6) var(--space-4);
+  padding: var(--space-6);
+}
+
+.view__header .cover {
+  box-shadow: var(--shadow-cover);
 }
 
 .view__text {
-  flex: 1 1 16rem;
+  flex: 1 1 12rem;
   min-width: 0;
 }
 
-.view__kind {
-  margin: 0 0 var(--space-1);
-  color: var(--color-text-muted);
-  font-size: var(--text-sm);
-  font-weight: var(--weight-strong);
-}
-
+/* Sized by the room of the view, which the panels beside it take from the window. */
 .view__title {
   display: -webkit-box;
-  margin: 0;
+  margin: 0 0 -0.12em -0.03em;
+  /* The lines are set closer than the letters that reach below them need. */
+  padding-bottom: 0.12em;
   overflow: hidden;
   font-family: var(--font-display);
-  font-size: var(--text-2xl);
+  font-size: clamp(2rem, 7.2cqi, 4.5rem);
   font-weight: var(--weight-heavy);
-  line-height: var(--leading-tight);
-  letter-spacing: -0.01em;
+  line-height: 1.08;
+  letter-spacing: -0.025em;
   overflow-wrap: anywhere;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   line-clamp: 2;
 }
 
+.view__title--long {
+  font-size: clamp(1.5rem, 4.4cqi, 2.5rem);
+  line-height: 1.15;
+  letter-spacing: -0.015em;
+}
+
 .view__meta {
-  margin: var(--space-2) 0 0;
-  color: var(--color-text-muted);
-  font-size: var(--text-sm);
+  margin: var(--space-3) 0 0;
+  color: var(--color-text-soft);
+  font-size: var(--text-md);
 }
 
-.view__play,
-.view__more {
-  flex: none;
-}
-
-.view__play + .view__more {
-  margin-left: calc(var(--space-2) - var(--space-6));
+.view__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
 }
 
 /* A line of its own above the cover; the icon of the button lines up with the edge of the cover. */
@@ -1026,75 +1118,40 @@ input[type="checkbox"] {
   margin: calc(-1 * var(--space-2)) 0 calc(-1 * var(--space-2)) calc(-1 * var(--space-2));
 }
 
-.shell[data-layout="medium"] {
-  --cover-view: 6rem;
+@container (max-width: 34rem) {
+  .view__header {
+    gap: var(--space-4);
+    padding: var(--space-4) var(--space-4) var(--space-3);
+  }
 }
 
 .shell[data-layout="narrow"] {
-  --cover-view: 4.5rem;
-}
-
-.shell:not([data-layout="wide"]) .view__header {
-  padding: var(--space-4) var(--space-4) var(--space-3);
-}
-
-.shell:not([data-layout="wide"]) .view__title {
-  font-size: var(--text-xl);
-}
-
-/* Follows the smaller padding of the header above it. */
-.shell:not([data-layout="wide"]) .found__label {
-  padding-left: 0;
+  --cover-view: 7rem;
 }
 
 .tracks {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-height: 0;
+  position: relative;
+  isolation: isolate;
+  padding-inline: var(--space-4);
 }
 
-.tracks__head,
-.tracks__scroller {
-  padding-inline: var(--space-4);
-  scrollbar-gutter: stable;
+.tracks::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: -1;
+  height: 18rem;
+  max-height: 100%;
+  background: linear-gradient(to bottom, var(--light-at-rows), var(--color-surface));
 }
 
 .tracks__head {
-  overflow: hidden;
-}
-
-.tracks__scroller {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding-block: var(--space-1) var(--space-4);
-}
-
-/* Rows that scroll together with what is above them; the column headings stay at the top. */
-
-.view__scroller {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  /* The list keeps its rows in place itself when what is above them changes its height. */
-  overflow-anchor: none;
-  padding-bottom: var(--space-4);
-  scrollbar-gutter: stable;
-}
-
-.tracks--flowing {
-  display: block;
-  padding-inline: var(--space-4);
-}
-
-.tracks--flowing .tracks__head {
   position: sticky;
   top: 0;
   z-index: 1;
-  padding-inline: 0;
-  background: var(--color-surface);
-  scrollbar-gutter: auto;
+  margin-inline: calc(-1 * var(--space-4));
+  padding-inline: var(--space-4);
+  background: var(--light-at-rows);
 }
 
 .tracks__row {
@@ -1149,7 +1206,7 @@ input[type="checkbox"] {
 
 .tracks__row--head {
   height: 2.25rem;
-  border-bottom: 1px solid var(--color-border);
+  border-bottom: 1px solid var(--state-pressed);
   border-radius: 0;
   color: var(--color-text-muted);
   font-size: var(--text-xs);
@@ -1166,6 +1223,7 @@ input[type="checkbox"] {
 }
 
 .tracks__number {
+  position: relative;
   color: var(--color-text-muted);
   font-size: var(--text-sm);
   font-variant-numeric: tabular-nums;
@@ -1190,7 +1248,7 @@ input[type="checkbox"] {
   color: var(--color-text);
 }
 
-.tracks--dragging .tracks__scroller {
+.tracks--dragging {
   cursor: grabbing;
 }
 
@@ -1255,6 +1313,21 @@ input[type="checkbox"] {
   opacity: 0;
   cursor: pointer;
   transition: opacity var(--transition);
+}
+
+/* Without a cover to lie on, the button takes the place of the number. */
+.tracks__number .tracks__play {
+  inset: 50% -0.5rem auto auto;
+  width: 2.25rem;
+  height: 2.25rem;
+  margin-top: -1.125rem;
+  background: none;
+  color: var(--color-text);
+}
+
+.tracks__row:hover .tracks__index:not(:last-child),
+.tracks__row:focus-within .tracks__index:not(:last-child) {
+  opacity: 0;
 }
 
 .tracks__row:hover .tracks__play,

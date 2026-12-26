@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import {
+  type CSSProperties,
   type KeyboardEvent,
   type ReactNode,
   type Ref,
@@ -32,6 +33,8 @@ import { usePlaylistEditing } from "./usePlaylistEditing";
 import { useRowDrag } from "./useRowDrag";
 
 const ROW_REM = 3.5;
+/** The rows of an album have no covers. */
+const ALBUM_ROW_REM = 3;
 const DISC_REM = 2.5;
 const HEAD_REM = 2.25;
 /** Rows before the end of what is loaded at which the next page is requested. */
@@ -61,14 +64,16 @@ interface TrackGridProps {
   /** Number of tracks when it is known, loaded or not. */
   total: number | null;
   /** Scrolls away above the rows, while the column headings stay. */
-  lead?: ReactNode;
+  lead: ReactNode;
+  /** Takes the place of the rows while there are none. */
+  instead?: ReactNode;
   /** Takes the focus when the arrow key leaves the first row upwards. */
   onLeaveTop?: () => void;
   ref?: Ref<TrackGridHandle>;
 }
 
-/** The rows of the open view, which has at least one track. */
-export function TrackGrid({ view, total, lead, onLeaveTop, ref }: TrackGridProps) {
+/** The rows of the open view, in one scroller with what is above them. */
+export function TrackGrid({ view, total, lead, instead, onLeaveTop, ref }: TrackGridProps) {
   const { t } = useT();
   const layout = useLayout();
   const tracks = useTrackList((store) => store.items);
@@ -80,15 +85,17 @@ export function TrackGrid({ view, total, lead, onLeaveTop, ref }: TrackGridProps
   const [start] = useState(() => useBrowseStore.getState().start);
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [details, setDetails] = useState<TrackSummary | null>(null);
-  const showNumber = layout === "wide";
+  const album = view.kind === "album";
+  const showNumber = album || layout === "wide";
+  const rowHeight = (album ? ALBUM_ROW_REM : ROW_REM) * rem;
   const playlist = view.kind === "playlist" ? view.playlist.id : null;
 
   const rows = useMemo(() => listRows(view, tracks, complete), [view, tracks, complete]);
   const discRows = useMemo(() => rows.filter((row) => row.kind === "disc").length, [rows]);
   // The virtualizer measures every row again when these change, so they follow the rows only.
   const estimateSize = useCallback(
-    (index: number) => (rows[index]?.kind === "disc" ? DISC_REM : ROW_REM) * rem,
-    [rows, rem],
+    (index: number) => (rows[index]?.kind === "disc" ? DISC_REM * rem : rowHeight),
+    [rows, rem, rowHeight],
   );
   const getItemKey = useCallback(
     (index: number) => {
@@ -102,7 +109,7 @@ export function TrackGrid({ view, total, lead, onLeaveTop, ref }: TrackGridProps
     return row?.kind === "track" ? row.entry : undefined;
   };
   const { leadRef, height: leadHeight } = useLead(lead);
-  const headHeight = lead === undefined ? 0 : HEAD_REM * rem;
+  const headHeight = HEAD_REM * rem;
   const margin = leadHeight + headHeight;
   const { scrollRef, virtualizer, active, setActive, focusRow, focusActive, ...virtualRows } = useVirtualRows({
     count: rows.length,
@@ -120,7 +127,7 @@ export function TrackGrid({ view, total, lead, onLeaveTop, ref }: TrackGridProps
   });
   // Scrolling renders when other rows come in sight and when it ends.
   useEffect(() => {
-    keepPlace(view, { offset: virtualizer.scrollOffset ?? 0, row: active });
+    if (active >= 0) keepPlace(view, { offset: virtualizer.scrollOffset ?? 0, row: active });
   });
   const editing = usePlaylistEditing(playlist ?? "", focusRow);
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
@@ -136,10 +143,13 @@ export function TrackGrid({ view, total, lead, onLeaveTop, ref }: TrackGridProps
     virtualRows.onKeyDown(event);
   };
 
+  const rowsRef = useRef<HTMLDivElement>(null);
   const grabbed = useRef<ListedTrack | null>(null);
   const { dragging, slot, chipRef, onPointerDown } = useRowDrag({
     scrollRef,
-    rowHeight: ROW_REM * rem,
+    rowsRef,
+    cover: headHeight,
+    rowHeight,
     count: tracks.length,
     onStart: (index) => {
       const entry = entryAt(index);
@@ -154,7 +164,7 @@ export function TrackGrid({ view, total, lead, onLeaveTop, ref }: TrackGridProps
   const end = virtualizer.range?.endIndex ?? 0;
   const loaded = tracks.length;
   useEffect(() => {
-    if (!complete && !loading && error === null && end >= loaded - PREFETCH_ROWS) {
+    if (loaded > 0 && !complete && !loading && error === null && end >= loaded - PREFETCH_ROWS) {
       void loadMore();
     }
   }, [end, loaded, complete, loading, error, loadMore]);
@@ -187,59 +197,49 @@ export function TrackGrid({ view, total, lead, onLeaveTop, ref }: TrackGridProps
   let className = "tracks";
   if (showNumber) className += " tracks--numbered";
   if (dragging) className += " tracks--dragging";
-  if (lead !== undefined) className += " tracks--flowing";
-  const body = (
-    <TrackRows
-      rows={rows}
-      items={virtualizer.getVirtualItems()}
-      height={virtualizer.getTotalSize()}
-      margin={margin}
-      numbers={showNumber ? (view.kind === "album" ? "tag" : "position") : null}
-      active={active}
-      onPlay={play}
-      onToggle={toggle}
-      onMenu={openMenu}
-      onFocusRow={setActive}
-    >
-      {slot !== null && <DropLine slot={slot} rowHeight={ROW_REM * rem} />}
-    </TrackRows>
-  );
-  const grid = (
-    <div
-      className={className}
-      role="grid"
-      aria-multiselectable="true"
-      aria-labelledby="view-title"
-      aria-describedby="tracks-hint"
-      aria-rowcount={total === null ? -1 : total + discRows + 1}
-      aria-colcount={showNumber ? 3 : 2}
-      aria-busy={loading}
-      onKeyDown={onKeyDown}
-    >
-      <TrackHead showNumber={showNumber} />
-      {lead === undefined ? (
-        <div
-          ref={scrollRef}
-          className="tracks__scroller"
-          onPointerDown={playlist === null ? undefined : onPointerDown}
-        >
-          {body}
-        </div>
-      ) : (
-        body
-      )}
-    </div>
-  );
   return (
     <>
-      {lead === undefined ? (
-        grid
-      ) : (
+      <div className="view__body" style={{ "--lead-height": `${leadHeight}px` } as CSSProperties}>
         <div ref={scrollRef} className="view__scroller">
-          <div ref={leadRef}>{lead}</div>
-          {grid}
+          <div ref={leadRef} className="view__lead">
+            {lead}
+          </div>
+          {tracks.length === 0 ? (
+            instead
+          ) : (
+            <div
+              className={className}
+              role="grid"
+              aria-multiselectable="true"
+              aria-labelledby="view-title"
+              aria-describedby="tracks-hint"
+              aria-rowcount={total === null ? -1 : total + discRows + 1}
+              aria-colcount={showNumber ? 3 : 2}
+              aria-busy={loading}
+              onKeyDown={onKeyDown}
+              onPointerDown={playlist === null ? undefined : onPointerDown}
+            >
+              <TrackHead showNumber={showNumber} />
+              <TrackRows
+                ref={rowsRef}
+                rows={rows}
+                items={virtualizer.getVirtualItems()}
+                height={virtualizer.getTotalSize()}
+                margin={margin}
+                numbers={album ? "tag" : showNumber ? "position" : null}
+                albumArtist={album ? view.album.artist : undefined}
+                active={active}
+                onPlay={play}
+                onToggle={toggle}
+                onMenu={openMenu}
+                onFocusRow={setActive}
+              >
+                {slot !== null && <DropLine slot={slot} rowHeight={rowHeight} />}
+              </TrackRows>
+            </div>
+          )}
         </div>
-      )}
+      </div>
       <p id="tracks-hint" className="visually-hidden">
         {t("library.hint")} {playlist !== null && t("library.playlistHint")}
       </p>

@@ -17,6 +17,11 @@ export interface TrackRowProps {
   position: number;
   /** Shown in the number column; null when the window is too narrow for it. */
   number: string | null;
+  /**
+   * Set for the rows of an album, null when it has no artist: they have no covers, since all would
+   * be the one above them, and name their artist only when it is another one.
+   */
+  albumArtist?: string | null;
   current: boolean;
   playing: boolean;
   tabStop: boolean;
@@ -34,6 +39,7 @@ export const TrackRow = memo(function TrackRow({
   rowIndex,
   position,
   number,
+  albumArtist,
   current,
   playing,
   tabStop,
@@ -49,6 +55,7 @@ export const TrackRow = memo(function TrackRow({
   const selected = useSelectionStore((store) => store.ids.has(id));
   const title = track.title || t("track.unknownTitle");
   const artists = track.artists.length > 0 ? track.artists.join(", ") : t("track.unknownArtist");
+  const inAlbum = albumArtist !== undefined;
   const pause = current && playing;
   const duration = track.durationMs === null ? "" : formatTime(track.durationMs);
   // Without it a screen reader would read the names of the two buttons with every row.
@@ -65,6 +72,19 @@ export const TrackRow = memo(function TrackRow({
       onMenu(id, rowIndex, rect.left + rect.width / 2, rect.top + rect.height / 2);
     }
   };
+
+  const playButton = (
+    <button
+      type="button"
+      tabIndex={-1}
+      className="tracks__play"
+      aria-label={pause ? t("player.pause") : t("library.play", { title })}
+      onClick={() => (current ? onToggle() : onPlay(position))}
+      onDoubleClick={(event) => event.stopPropagation()}
+    >
+      <Icon name={pause ? "pause" : "play"} />
+    </button>
+  );
 
   let className = "tracks__row";
   if (current) className += " tracks__row--current";
@@ -98,29 +118,23 @@ export const TrackRow = memo(function TrackRow({
     >
       {number !== null && (
         <span role="gridcell" className="tracks__number">
-          {current ? <Icon name="bars" /> : number}
+          <span className="tracks__index">{current ? <Icon name="bars" /> : number}</span>
+          {inAlbum && playButton}
         </span>
       )}
       <span role="gridcell" className="tracks__main">
-        <span className="tracks__cover">
-          <Cover seed={track.albumId ?? track.id} size="row" cover={track.cover} />
-          <button
-            type="button"
-            tabIndex={-1}
-            className="tracks__play"
-            aria-label={pause ? t("player.pause") : t("library.play", { title })}
-            onClick={() => (current ? onToggle() : onPlay(position))}
-            onDoubleClick={(event) => event.stopPropagation()}
-          >
-            <Icon name={pause ? "pause" : "play"} />
-          </button>
-        </span>
+        {!inAlbum && (
+          <span className="tracks__cover">
+            <Cover seed={track.albumId ?? track.id} size="row" cover={track.cover} />
+            {playButton}
+          </span>
+        )}
         <span className="tracks__text">
           <span className="tracks__title">
             {current && <span className="visually-hidden">{t("queue.nowPlaying")}: </span>}
             {title}
           </span>
-          <span className="tracks__artists">{artists}</span>
+          {artists !== albumArtist && <span className="tracks__artists">{artists}</span>}
         </span>
       </span>
       <span role="gridcell" className="tracks__end">

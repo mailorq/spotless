@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import type { VirtualItem } from "@tanstack/react-virtual";
-import type { ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 import { useT } from "../../i18n";
 import { usePlayerStore } from "../../state/player";
 import { Cover } from "../../ui/Cover";
@@ -8,7 +8,8 @@ import { Icon } from "../../ui/Icon";
 import type { ListRow } from "./listRows";
 import { TrackRow, type TrackRowProps } from "./TrackRow";
 
-interface TrackRowsProps extends Pick<TrackRowProps, "onPlay" | "onToggle" | "onMenu" | "onFocusRow"> {
+interface TrackRowsProps
+  extends Pick<TrackRowProps, "albumArtist" | "onPlay" | "onToggle" | "onMenu" | "onFocusRow"> {
   rows: readonly ListRow[];
   /** The rows near the ones in sight, with their offsets. */
   items: readonly VirtualItem[];
@@ -21,10 +22,21 @@ interface TrackRowsProps extends Pick<TrackRowProps, "onPlay" | "onToggle" | "on
   /** The row that takes the tab stop. */
   active: number;
   children?: ReactNode;
+  ref?: Ref<HTMLDivElement>;
 }
 
 /** The rendered part of a list, in a container as high as the whole of it. */
-export function TrackRows({ rows, items, height, margin, numbers, active, children, ...handlers }: TrackRowsProps) {
+export function TrackRows({
+  rows,
+  items,
+  height,
+  margin,
+  numbers,
+  active,
+  children,
+  ref,
+  ...forRows
+}: TrackRowsProps) {
   const { t } = useT();
   const currentId = usePlayerStore((store) => store.state?.current?.trackId ?? null);
   const playing = usePlayerStore((store) => store.state?.status === "playing");
@@ -35,7 +47,7 @@ export function TrackRows({ rows, items, height, margin, numbers, active, childr
   };
 
   return (
-    <div role="rowgroup" className="virtual" style={{ height }}>
+    <div ref={ref} role="rowgroup" className="virtual" style={{ height }}>
       {items.map((item) => {
         const row = rows[item.index];
         if (!row) return null;
@@ -53,7 +65,7 @@ export function TrackRows({ rows, items, height, margin, numbers, active, childr
               tabStop={item.index === active}
               start={start}
               size={item.size}
-              {...handlers}
+              {...forRows}
             />
           );
         }
@@ -70,7 +82,7 @@ export function TrackRows({ rows, items, height, margin, numbers, active, childr
         }
         return (
           <div key={item.key} className="tracks__pending" style={style} aria-hidden="true">
-            <Cover seed="pending" size="row" />
+            {forRows.albumArtist === undefined && <Cover seed="pending" size="row" />}
             <span className="tracks__skeleton" />
           </div>
         );
