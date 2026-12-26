@@ -14,7 +14,7 @@ export function initialOf(name: string, locale: string): string {
   return first ? first.toLocaleUpperCase(locale) : "?";
 }
 
-export type CoverSize = "row" | "card" | "view";
+export type CoverSize = "row" | "card" | "tile" | "view";
 
 interface CoverProps {
   /** Decides the tone of the placeholder. */
@@ -38,17 +38,18 @@ export function useLibraryVersion(): number {
 /**
  * Lies over the placeholder, which stays in sight until the picture is there and when it cannot be
  * read. An import can make a missing file again under the same address, so each change of the
- * library gives a picture that failed another try.
+ * library gives a picture that failed another try. The one cover of a view is painted together with
+ * the view, so that it does not blink when it comes from another place of the window.
  */
-function Picture({ address }: { address: string }) {
+function Picture({ address, atOnce }: { address: string; atOnce: boolean }) {
   const version = useLibraryVersion();
   const [failedAt, setFailedAt] = useState<number | null>(null);
   if (failedAt === version) return null;
   return (
     <img
       className="cover__picture"
-      loading="lazy"
-      decoding="async"
+      loading={atOnce ? "eager" : "lazy"}
+      decoding={atOnce ? "sync" : "async"}
       src={address}
       alt=""
       draggable={false}
@@ -61,12 +62,12 @@ function Picture({ address }: { address: string }) {
 export function Cover({ seed, size, cover, round = false, glyph = "disc", letter, accent = false }: CoverProps) {
   const shape = round ? "cover--round" : "cover--square";
   const tone = accent ? "cover--accent" : `cover--tone-${toneOf(seed)}`;
-  const address = cover ? coverAddress(cover, size === "view" ? "large" : "small") : null;
+  const address = cover ? coverAddress(cover, size === "view" || size === "tile" ? "large" : "small") : null;
   return (
     <span className={`cover cover--${size} ${shape} ${tone}`} aria-hidden="true">
       {letter !== undefined ? <span className="cover__letter">{letter}</span> : <Icon name={glyph} />}
       {/* The key starts another picture afresh, without the failure of the one before it. */}
-      {address !== null && <Picture key={address} address={address} />}
+      {address !== null && <Picture key={address} address={address} atOnce={size === "view"} />}
     </span>
   );
 }

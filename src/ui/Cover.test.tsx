@@ -49,12 +49,17 @@ describe("Cover", () => {
       expect(container.querySelector("svg")).toBeInTheDocument();
     });
 
-    it("is the small one in rows and cards and the large one in a header", () => {
+    it("is the small one in rows and cards and the large one on a tile and in a header", () => {
       const { container, rerender } = render(<Cover seed="al-1" size="row" cover="c1" />);
       expect(pictureIn(container)).toHaveAttribute("src", "http://cover.localhost/c1-small");
       rerender(<Cover seed="al-1" size="card" cover="c1" />);
       expect(pictureIn(container)).toHaveAttribute("src", "http://cover.localhost/c1-small");
+      rerender(<Cover seed="al-1" size="tile" cover="c1" />);
+      expect(pictureIn(container)).toHaveAttribute("src", "http://cover.localhost/c1");
+      expect(pictureIn(container)).toHaveAttribute("loading", "lazy");
       rerender(<Cover seed="al-1" size="view" cover="c1" />);
+      expect(pictureIn(container)).toHaveAttribute("loading", "eager");
+      expect(pictureIn(container)).toHaveAttribute("decoding", "sync");
       expect(pictureIn(container)).toHaveAttribute("src", "http://cover.localhost/c1");
     });
 
