@@ -41,12 +41,15 @@ export function Menu({ label, title, items, x, y, onClose }: MenuProps) {
       if (!ref.current?.contains(event.target as Node)) onClose(false);
     };
     // Another window came to the front; the user finds the focus where it was when they come back.
-    const onBlur = () => onClose(true);
+    // In a window of another size the menu would be beside what it was opened for, or outside.
+    const onWindowChange = () => onClose(true);
     document.addEventListener("pointerdown", onPointerDown, true);
-    window.addEventListener("blur", onBlur);
+    window.addEventListener("blur", onWindowChange);
+    window.addEventListener("resize", onWindowChange);
     return () => {
       document.removeEventListener("pointerdown", onPointerDown, true);
-      window.removeEventListener("blur", onBlur);
+      window.removeEventListener("blur", onWindowChange);
+      window.removeEventListener("resize", onWindowChange);
     };
   }, [onClose]);
 
