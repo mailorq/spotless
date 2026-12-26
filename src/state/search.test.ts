@@ -275,6 +275,15 @@ describe("search", () => {
       expect(view()).toEqual(all);
     });
 
+    it("ends on the tracks when the wall it began on turned out to have no albums", async () => {
+      useAlbums.setState({ items: [], complete: false, error: "storageFailed" });
+      useBrowseStore.getState().open({ kind: "albums" });
+      await search("blue");
+      useAlbums.setState({ complete: true, error: null });
+      clearSearch();
+      expect(view()).toEqual(all);
+    });
+
     it("leads back to the results from an album that was open from the wall before", async () => {
       openFromWall(album("al1"));
       await search("blue");

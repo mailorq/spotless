@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import {
+  isWithoutAlbums,
   type ListedTrack,
   type ListPlace,
   TOP,
@@ -43,8 +44,12 @@ export function leaveView(view: View): LeftView {
   };
 }
 
-/** A playlist can be changed or deleted, and a group can grow, while it is not open. */
+/**
+ * A playlist can be changed or deleted, and a group can grow, while it is not open. That there are
+ * no albums can become known then too.
+ */
 function asItIsNow(view: View): View {
+  if (view.kind === "albums" && isWithoutAlbums()) return { kind: "all" };
   if (view.kind !== "playlist") return withCount(view);
   if (isDeleted(view.playlist.id)) return { kind: "all" };
   const playlist = usePlaylists.getState().items.find(({ id }) => id === view.playlist.id);

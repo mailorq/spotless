@@ -166,10 +166,15 @@ usePlaylists.subscribe((list, before) => {
   if (card && !sameCard(card, open)) updateOpenPlaylist(card);
 });
 
+export function isWithoutAlbums(): boolean {
+  const { items, complete, error } = useAlbums.getState();
+  return complete && error === null && items.length === 0;
+}
+
 /** A library without albums has no covers to show, so its tracks take the place of the wall. */
-useAlbums.subscribe(({ items, complete, error }) => {
+useAlbums.subscribe(() => {
   const { view, open } = useBrowseStore.getState();
-  if (view.kind === "albums" && complete && error === null && items.length === 0) open({ kind: "all" });
+  if (view.kind === "albums" && isWithoutAlbums()) open({ kind: "all" });
 });
 
 let countings = 0;
