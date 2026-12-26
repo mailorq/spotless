@@ -15,7 +15,7 @@ import { useLayout } from "../../app/layout";
 import { useT } from "../../i18n";
 import type { TrackSummary } from "../../ipc/library";
 import { player } from "../../ipc/player";
-import { type ListedTrack, useBrowseStore, useTrackList, type View } from "../../state/browse";
+import { type ListedTrack, useBrowseStore, useTrackList, type TrackView } from "../../state/browse";
 import { keepPlace } from "../../state/leftView";
 import { playView } from "../../state/playing";
 import { selectOnly, settleSelection, useSelectionStore } from "../../state/selection";
@@ -60,7 +60,7 @@ export interface TrackGridHandle {
 }
 
 interface TrackGridProps {
-  view: View;
+  view: TrackView;
   /** Number of tracks when it is known, loaded or not. */
   total: number | null;
   /** Scrolls away above the rows, while the column headings stay. */

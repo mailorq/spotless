@@ -7,6 +7,7 @@ import { changesSettled, followLibrary, libraryVersion } from "./changes";
 import { type LeftView, leaveView, returnTo } from "./leftView";
 import { isDeleted } from "./library";
 import { PAGE_SIZE } from "./paged";
+import { useWallStore } from "./wall";
 
 /** How long the typing rests before the search is sent. */
 export const PAUSE_MS = 200;
@@ -226,6 +227,8 @@ export function clearSearch() {
 
 /** Opens a card of the results. */
 export function openFound(view: View) {
+  // The way back from it leads to the results, whatever it was opened from before.
+  useWallStore.setState({ opened: null });
   useBrowseStore.getState().open(view);
   useSearchStore.setState({ opened: viewKey(view) });
 }

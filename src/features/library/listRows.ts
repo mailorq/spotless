@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import type { ListedTrack, View } from "../../state/browse";
+import type { ListedTrack, TrackView } from "../../state/browse";
 
 export type ListRow =
   | { kind: "track"; entry: ListedTrack; position: number }
@@ -7,7 +7,7 @@ export type ListRow =
   | { kind: "pending"; slot: number };
 
 /** The number of tracks the open view has, when the list does not know it yet. */
-export function expectedTracks(view: View): number | null {
+export function expectedTracks(view: TrackView): number | null {
   if (view.kind === "playlist") return view.playlist.trackCount;
   if (view.kind === "album") return view.album.trackCount;
   if (view.kind === "artist") return view.artist.trackCount;
@@ -18,7 +18,7 @@ export function expectedTracks(view: View): number | null {
  * Tracks with a disc heading before each disc of an album that has several, then one
  * placeholder per track not loaded yet (or a single one when the total is unknown).
  */
-export function listRows(view: View, tracks: readonly ListedTrack[], complete: boolean): ListRow[] {
+export function listRows(view: TrackView, tracks: readonly ListedTrack[], complete: boolean): ListRow[] {
   const discOf = ({ track }: ListedTrack) => track.discNumber ?? 1;
   const first = tracks[0];
   const discs = view.kind === "album" && first !== undefined && tracks.some((entry) => discOf(entry) !== discOf(first));

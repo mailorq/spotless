@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import type { ReactNode } from "react";
 import { useT } from "../../i18n";
-import { useBrowseStore, useTrackList, type View, viewKey } from "../../state/browse";
+import { useBrowseStore, useTrackList, type TrackView, viewKey } from "../../state/browse";
 import { libraryProblem } from "../../state/library";
 import { playView } from "../../state/playing";
 import { expectedTracks } from "./listRows";
@@ -12,10 +12,10 @@ import { ViewHeader } from "./ViewHeader";
 /** Each view starts at its top with the first row as the tab stop. */
 export function TrackList() {
   const view = useBrowseStore((store) => store.view);
-  return <ViewTracks key={viewKey(view)} view={view} />;
+  return view.kind === "albums" ? null : <ViewTracks key={viewKey(view)} view={view} />;
 }
 
-function ViewTracks({ view }: { view: View }) {
+function ViewTracks({ view }: { view: TrackView }) {
   const { t } = useT();
   const tracks = useTrackList((store) => store.items);
   const complete = useTrackList((store) => store.complete);

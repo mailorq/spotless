@@ -80,6 +80,7 @@
   /* Motion: short for state changes, medium for things that move in. */
   --motion-fast: 120ms;
   --motion-medium: 200ms;
+  --motion-flight: 260ms;
   --motion-light: 600ms;
   --ease-standard: cubic-bezier(0.2, 0, 0, 1);
   --ease-exit: cubic-bezier(0.3, 0, 1, 1);
@@ -277,6 +278,31 @@ select {
 
 .error-text {
   color: var(--color-danger);
+}
+
+/* A cover on its way to another place, over the page that fades from one view to the next. */
+
+::view-transition-group(*) {
+  animation-duration: var(--motion-flight);
+  animation-timing-function: var(--ease-standard);
+}
+
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: var(--motion-medium);
+}
+
+/* The same picture in two sizes: the larger one is shown all the way, so it neither fades nor bends. */
+::view-transition-old(cover) {
+  display: none;
+}
+
+::view-transition-new(cover) {
+  animation: none;
+}
+
+::view-transition-image-pair(cover) {
+  isolation: auto;
 }
 
 /* Controls. */
@@ -779,6 +805,20 @@ input[type="checkbox"] {
   font-size: 1.25rem;
 }
 
+.cover--tile {
+  width: 100%;
+  aspect-ratio: 1;
+}
+
+.cover--tile.cover--square {
+  border-radius: var(--radius-md);
+}
+
+.cover--tile .icon {
+  width: 40%;
+  height: 40%;
+}
+
 .cover--view {
   width: var(--cover-view);
   height: var(--cover-view);
@@ -1047,6 +1087,7 @@ input[type="checkbox"] {
   min-height: 0;
   overflow-y: auto;
   scroll-timeline: --view-scroll;
+  container-type: inline-size;
   /* The list keeps its rows in place itself when what is above them changes its height. */
   overflow-anchor: none;
   padding-bottom: var(--space-4);
@@ -1054,7 +1095,6 @@ input[type="checkbox"] {
 }
 
 .view__lead {
-  container-type: inline-size;
   background: linear-gradient(to bottom, var(--view-light), var(--light-at-rows));
 }
 
@@ -1118,15 +1158,11 @@ input[type="checkbox"] {
   margin: calc(-1 * var(--space-2)) 0 calc(-1 * var(--space-2)) calc(-1 * var(--space-2));
 }
 
-@container (max-width: 34rem) {
+@container (max-width: 40rem) {
   .view__header {
     gap: var(--space-4);
-    padding: var(--space-4) var(--space-4) var(--space-3);
+    padding: var(--space-4);
   }
-}
-
-.shell[data-layout="narrow"] {
-  --cover-view: 7rem;
 }
 
 .tracks {
@@ -1135,7 +1171,8 @@ input[type="checkbox"] {
   padding-inline: var(--space-4);
 }
 
-.tracks::before {
+.tracks::before,
+.wall::before {
   content: "";
   position: absolute;
   inset: 0 0 auto;
@@ -1143,6 +1180,95 @@ input[type="checkbox"] {
   height: 18rem;
   max-height: 100%;
   background: linear-gradient(to bottom, var(--light-at-rows), var(--color-surface));
+}
+
+/* The wall: covers in rows, each as wide as its column. */
+
+.wall {
+  position: relative;
+  isolation: isolate;
+  padding-inline: var(--space-6);
+}
+
+@container (max-width: 40rem) {
+  .wall {
+    padding-inline: var(--space-4);
+  }
+}
+
+.view__title--wall {
+  font-size: clamp(1.75rem, 4.5cqi, 3rem);
+}
+
+.tile__open {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+  text-align: start;
+  cursor: pointer;
+}
+
+.tile__open:focus-visible {
+  outline-offset: 4px;
+}
+
+.tile__title,
+.tile__caption {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The heights of these lines are part of those of the rows (`TEXT_REM` in useWall.ts). */
+.tile__title {
+  margin-top: 0.625rem;
+  font-size: var(--text-md);
+  font-weight: var(--weight-strong);
+  line-height: 1.35;
+}
+
+.tile--current .tile__title {
+  color: var(--now-ink);
+}
+
+.tile__caption {
+  min-height: 1.4em;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  line-height: 1.4;
+}
+
+.tile__play {
+  position: absolute;
+  top: calc(var(--tile) - 3.5rem);
+  right: 0.5rem;
+  width: 3rem;
+  height: 3rem;
+  box-shadow: var(--shadow-cover);
+  opacity: 0;
+  transform: translateY(0.375rem);
+  transition:
+    background var(--transition),
+    opacity var(--transition),
+    transform var(--motion-fast) var(--ease-standard);
+}
+
+.tile:hover .tile__play,
+.tile:focus-within .tile__play,
+.tile--current .tile__play {
+  opacity: 1;
+  transform: none;
+}
+
+@media (hover: none) {
+  .tile__play {
+    opacity: 1;
+    transform: none;
+  }
 }
 
 .tracks__head {

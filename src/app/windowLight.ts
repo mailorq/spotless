@@ -2,7 +2,7 @@
 import type { CSSProperties } from "react";
 import type { View } from "../state/browse";
 import { useTrackList } from "../state/browse";
-import { useLibraryStore } from "../state/library";
+import { useAlbums, useLibraryStore } from "../state/library";
 import { usePlayerStore } from "../state/player";
 import { type Light, toneOf, TONES } from "../ui/light";
 import { useLight } from "../ui/useLight";
@@ -28,11 +28,12 @@ export function useNowLight(): Light {
 }
 
 /**
- * The light of the open view: that of its cover, or of the tone its placeholder has. A list that
- * stands for no record of its own is lit by the track that plays, else by its first one.
+ * The light of the open view: that of its cover, or of the tone its placeholder has. A view that
+ * stands for no record of its own is lit by the track that plays, else by the first cover in it.
  */
 export function useViewLight(view: View): Light {
   const first = useTrackList((store) => store.items[0]?.track);
+  const firstAlbum = useAlbums((store) => store.items[0]);
   const { id, track } = useCurrentTrack();
   let cover: string | null | undefined;
   let seed: string | null;
@@ -49,11 +50,17 @@ export function useViewLight(view: View): Light {
       cover = first?.cover;
       seed = view.artist.id;
       break;
-    default: {
-      const lamp = id === null ? first : track;
-      cover = lamp?.cover;
-      seed = lamp ? (lamp.albumId ?? lamp.id) : null;
-    }
+    default:
+      if (id !== null) {
+        cover = track?.cover;
+        seed = track?.albumId ?? id;
+      } else if (view.kind === "albums") {
+        cover = firstAlbum?.cover;
+        seed = firstAlbum?.id ?? null;
+      } else {
+        cover = first?.cover;
+        seed = first ? (first.albumId ?? first.id) : null;
+      }
   }
   return useLight(cover, seed === null ? QUIET : TONES[toneOf(seed)]!);
 }

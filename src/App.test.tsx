@@ -191,6 +191,24 @@ describe("App", () => {
     expect(screen.getByRole("grid", { name: "Blue" })).toBeInTheDocument();
   });
 
+  it("starts with the wall of albums, or with the tracks where there are no albums", async () => {
+    useBrowseStore.setState({ view: { kind: "albums" } });
+    vi.mocked(library.albums).mockImplementation(pagesOf([album("al1", { title: "Blue" }), album("al2")]));
+    const { unmount } = render(<App />);
+    await flush();
+    const wall = screen.getByRole("list", { name: "Albums" });
+    fireEvent.click(screen.getByRole("link", { name: "Skip to the open list" }));
+    expect(within(wall).getByRole("button", { name: "Blue, Artist, 2001" })).toHaveFocus();
+    unmount();
+
+    vi.mocked(library.albums).mockImplementation(pagesOf([]));
+    render(<App />);
+    await flush();
+    expect(screen.queryByRole("list", { name: "Albums" })).not.toBeInTheDocument();
+    expect(useBrowseStore.getState().view).toEqual({ kind: "all" });
+    expect(screen.queryByRole("option", { name: /^Albums/ })).not.toBeInTheDocument();
+  });
+
   it("makes a playlist from the library panel of a narrow window and shows it", async () => {
     setWidth("narrow");
     vi.mocked(playlists.create).mockResolvedValue(playlist("pl1", { name: "Road", trackCount: 0 }));

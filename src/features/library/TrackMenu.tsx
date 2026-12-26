@@ -2,14 +2,14 @@
 import { useEffect, useMemo } from "react";
 import { useT } from "../../i18n";
 import type { TrackSummary } from "../../ipc/library";
-import { albumOf, type ListedTrack, useBrowseStore, useTrackList, type View } from "../../state/browse";
+import { albumOf, type ListedTrack, useBrowseStore, useTrackList, type TrackView } from "../../state/browse";
 import { enqueueRows, playRows, playRowsNext } from "../../state/playing";
 import { usePlaylistDialogs } from "../../state/playlistDialogs";
 import { pickRows, useSelectionStore } from "../../state/selection";
 import { Menu, type MenuItem } from "../../ui/Menu";
 
 interface TrackMenuProps {
-  view: View;
+  view: TrackView;
   x: number;
   y: number;
   /** Plays the whole list from the row, when it is the only one selected. */

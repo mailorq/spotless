@@ -28,6 +28,11 @@ interface LibraryCardProps {
 function useDescription(row: PanelRow): { title: string; caption: string } {
   const { t, tn } = useT();
   switch (row.kind) {
+    case "albums":
+      return {
+        title: t("nav.albums"),
+        caption: row.albumCount === null ? t("nav.allTracksCaption") : tn("albums.count", row.albumCount),
+      };
     case "all":
       return { title: t("nav.allTracks"), caption: t("nav.allTracksCaption") };
     case "playlist":
@@ -110,6 +115,7 @@ export function LibraryCard({
         onMenu(playlist, index, event.clientX, event.clientY);
       }}
     >
+      {row.kind === "albums" && <Cover seed="albums" size="card" glyph="wall" accent />}
       {row.kind === "all" && <Cover seed="all" size="card" glyph="note" accent />}
       {row.kind === "playlist" && (
         <Cover seed={row.playlist.id} size="card" cover={row.playlist.cover} glyph="playlist" />

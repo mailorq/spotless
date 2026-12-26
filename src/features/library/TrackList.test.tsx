@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { useLocaleStore } from "../../i18n";
 import { library } from "../../ipc/library";
 import { player } from "../../ipc/player";
-import { useBrowseStore, useTrackList } from "../../state/browse";
+import { type TrackView, useBrowseStore, useTrackList } from "../../state/browse";
 import { useImportStore } from "../../state/import";
 import { usePlayerStore } from "../../state/player";
 import { album, artist, listed, pagesOf, settle, track, tracks } from "../../test-fixtures";
@@ -284,7 +284,7 @@ describe("TrackList", () => {
     await flush();
     expect(screen.getByRole("heading", { name: "Somebody" })).toBeInTheDocument();
     expect(screen.getByRole("grid")).toHaveAttribute("aria-rowcount", "901");
-    expect(listRows(useBrowseStore.getState().view, useTrackList.getState().items, false)).toHaveLength(900);
+    expect(listRows(useBrowseStore.getState().view as TrackView, useTrackList.getState().items, false)).toHaveLength(900);
   });
 
   it("marks the track that plays", async () => {

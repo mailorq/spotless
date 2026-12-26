@@ -5,7 +5,7 @@ export type Plural = Partial<Record<Intl.LDMLPluralRule, string>> & { other: str
 
 const en = {
   "app.title": "Spotless",
-  "app.skip": "Skip to the track list",
+  "app.skip": "Skip to the open list",
   "common.close": "Close",
   "common.cancel": "Cancel",
   "common.retry": "Try again",
@@ -20,6 +20,8 @@ const en = {
   "nav.artists": "Artists",
   "nav.loading": "Loading…",
   "nav.failed": "The list could not be loaded. Select to try again.",
+  "wall.back": "Back to the albums",
+  "wall.hint": "The arrow keys, Home and End move between the albums, Enter opens one.",
   "card.playlist": "Playlist",
   "card.album": "Album",
   "card.albumBy": "Album • {artist}",

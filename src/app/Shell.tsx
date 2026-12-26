@@ -115,8 +115,10 @@ export function Shell() {
         href="#main"
         onClick={(event) => {
           event.preventDefault();
-          const row = document.querySelector<HTMLElement>('#main [role="row"][tabindex="0"]');
-          (row ?? document.getElementById("main"))?.focus();
+          const first = document.querySelector<HTMLElement>(
+            '#main [role="row"][tabindex="0"], #album-wall [tabindex="0"]',
+          );
+          (first ?? document.getElementById("main"))?.focus();
         }}
       >
         {t("app.skip")}

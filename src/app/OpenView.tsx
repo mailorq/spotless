@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { AlbumWall } from "../features/library/AlbumWall";
 import { TrackList } from "../features/library/TrackList";
 import { SearchView } from "../features/search/SearchView";
 import { useBrowseStore, viewKey } from "../state/browse";
@@ -10,7 +11,9 @@ export function OpenView() {
   const light = useViewLight(view);
   return (
     <div className="open-view" style={lightStyle("view", light)}>
-      {view.kind === "search" ? <SearchView key={viewKey(view)} view={view} /> : <TrackList />}
+      {view.kind === "albums" && <AlbumWall />}
+      {view.kind === "search" && <SearchView key={viewKey(view)} view={view} />}
+      {view.kind !== "albums" && view.kind !== "search" && <TrackList />}
     </div>
   );
 }

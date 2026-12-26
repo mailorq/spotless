@@ -1,18 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { type ReactNode, useState } from "react";
 import { useT } from "../../i18n";
-import { useTrackList, type View } from "../../state/browse";
+import { useTrackList, type TrackView, viewKey } from "../../state/browse";
 import { showResults, useSearchStore } from "../../state/search";
+import { backToWall, useWallStore } from "../../state/wall";
 import { Cover, initialOf } from "../../ui/Cover";
+import { moveCover } from "../../ui/flight";
 import { Icon } from "../../ui/Icon";
 import { PlaylistMenu } from "../playlists/PlaylistMenu";
+import { coverOf } from "./AlbumTile";
 import { GROUP_TITLE } from "./GroupCover";
 
 /** Characters from which a title is set smaller, so that more of it fits in its two lines. */
 const LONG_TITLE = 28;
 
 interface ViewHeaderProps {
-  view: View;
+  view: TrackView;
   /** Number of tracks when it is known: from the list once it is complete, else from the view. */
   count: number | null;
   onPlay: (() => void) | null;
@@ -22,6 +25,7 @@ export function ViewHeader({ view, count, onPlay }: ViewHeaderProps) {
   const { t, tn, locale } = useT();
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const searched = useSearchStore((store) => store.results !== null);
+  const fromWall = useWallStore((store) => store.opened) === viewKey(view);
   // An album has the cover its first track shows. Once that is loaded, it is newer than what the
   // album was opened with.
   const firstCover = useTrackList((store) => store.items[0]?.track.cover);
@@ -56,6 +60,10 @@ export function ViewHeader({ view, count, onPlay }: ViewHeaderProps) {
       break;
   }
   if (count !== null) meta.push(tn("tracks.count", count));
+  const onBack = () => {
+    if (fromWall && view.kind === "album") moveCover(backToWall, () => coverOf(view.album.id));
+    else showResults("left");
+  };
   const longTitle = title.length > LONG_TITLE;
 
   // Lists that are no record and nobody's have no picture of their own.
@@ -70,11 +78,11 @@ export function ViewHeader({ view, count, onPlay }: ViewHeaderProps) {
 
   return (
     <div className="view__header">
-      {searched && view.kind !== "search" && (
+      {(fromWall || searched) && view.kind !== "search" && (
         <div className="view__back">
-          <button type="button" className="button button--quiet" onClick={() => showResults("left")}>
+          <button type="button" className="button button--quiet" onClick={onBack}>
             <Icon name="back" />
-            {t("search.back")}
+            {t(fromWall ? "wall.back" : "search.back")}
           </button>
         </div>
       )}
