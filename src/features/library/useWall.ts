@@ -3,6 +3,7 @@ import { defaultRangeExtractor, type Range, useVirtualizer } from "@tanstack/rea
 import { type KeyboardEvent, useCallback, useLayoutEffect, useRef, useState } from "react";
 import type { ListPlace } from "../../state/browse";
 import { hasCommand } from "../../ui/keys";
+import { onResize } from "../../ui/onResize";
 import { useTabStop } from "../../ui/useTabStop";
 import { remToPx } from "../../ui/useVirtualRows";
 
@@ -95,13 +96,12 @@ export function useWall({ ids, margin, start }: WallOptions) {
       setWidth(knownWidth);
     };
     measure();
-    if (typeof ResizeObserver !== "function") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => observer.disconnect();
+    return onResize(element, measure);
   }, []);
 
   const estimateSize = useCallback(() => rowHeight, [rowHeight]);
+  // The virtualizer measures every row again when the keys change.
+  const getItemKey = useCallback((row: number) => row * rowHeight, [rowHeight]);
   const rangeExtractor = useCallback(
     (range: Range) => {
       const rows = defaultRangeExtractor(range);
@@ -113,6 +113,7 @@ export function useWall({ ids, margin, start }: WallOptions) {
     count: Math.ceil(ids.length / columns),
     getScrollElement: () => scrollRef.current,
     estimateSize,
+    getItemKey,
     overscan: 2,
     rangeExtractor,
     initialOffset: first.offset,
@@ -121,8 +122,30 @@ export function useWall({ ids, margin, start }: WallOptions) {
     scrollPaddingEnd: gap,
     useFlushSync: false,
   });
-  // The rows are as high as the tiles are wide.
-  useLayoutEffect(() => virtualizer.measure(), [rowHeight, virtualizer]);
+
+  // What the user scrolled to stays at the top when the tiles get another size: this album, not the
+  // one that happens to begin its row then, or the wall would creep with every change of the columns.
+  const top = useRef<{ index: number; within: number } | null>(null);
+  const placed = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const scroller = scrollRef.current;
+    if (!scroller) return;
+    if (top.current) {
+      scroller.scrollTop = margin + (Math.floor(top.current.index / columns) + top.current.within) * rowHeight;
+      placed.current = scroller.scrollTop;
+      // The virtualizer would hear of it a frame later and leave the wall empty until then.
+      scroller.dispatchEvent(new Event("scroll"));
+    }
+    const onScroll = () => {
+      const offset = scroller.scrollTop;
+      if (placed.current !== null && Math.abs(offset - placed.current) < 1) return;
+      placed.current = null;
+      const rows = (offset - margin) / rowHeight;
+      top.current = rows > 0 ? { index: Math.floor(rows) * columns, within: rows % 1 } : null;
+    };
+    scroller.addEventListener("scroll", onScroll, { passive: true });
+    return () => scroller.removeEventListener("scroll", onScroll);
+  }, [columns, rowHeight, margin]);
 
   /** Focuses the tile with the tab stop without scrolling to it, at once or when it is rendered. */
   const focusActive = useCallback(() => {

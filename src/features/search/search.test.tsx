@@ -16,6 +16,7 @@ import { deletePlaylist } from "../../state/playlists";
 import { clearSearch, PAUSE_MS } from "../../state/search";
 import { selectedRows } from "../../state/selection";
 import { album, artist, deferred, pagesOf, playlist, track, tracks } from "../../test-fixtures";
+import { observedWidth } from "../../test-resize";
 import { PlaylistDialogs } from "../playlists/PlaylistDialogs";
 import { SearchField } from "./SearchField";
 
@@ -204,40 +205,21 @@ describe("searching the library", () => {
   });
 
   it("keeps the focus among the cards when the window gets narrower or wider", async () => {
-    const observers = new Set<{ element: Element | null; run: () => void }>();
-    vi.stubGlobal(
-      "ResizeObserver",
-      class {
-        entry: { element: Element | null; run: () => void };
-        constructor(run: () => void) {
-          this.entry = { element: null, run };
-          observers.add(this.entry);
-        }
-        observe(element: Element) {
-          this.entry.element = element;
-        }
-        unobserve() {}
-        disconnect() {
-          observers.delete(this.entry);
-        }
-      },
-    );
-    const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get");
-    const resize = async (next: number) => {
-      width.mockReturnValue(next);
-      act(() => observers.forEach(({ element, run }) => element?.className === "found__cards" && run()));
+    const { resize, restore } = observedWidth();
+    const resizeTo = async (width: number) => {
+      resize(".found__cards", width);
       await settle();
     };
     await search("blue");
     act(() => cardsOf("Albums")[3]!.focus());
-    await resize(500);
+    await resizeTo(500);
     expect(cardsOf("Albums")).toHaveLength(2);
     expect(cardsOf("Albums")[1]).toHaveFocus();
     act(() => screen.getByRole("button", { name: "Show all 6 Albums" }).focus());
-    await resize(2000);
+    await resizeTo(2000);
     expect(cardsOf("Albums")).toHaveLength(6);
     expect(cardsOf("Albums")[5]).toHaveFocus();
-    width.mockRestore();
+    restore();
   });
 
   it("does not lose the focus that is on a row the results replace", async () => {

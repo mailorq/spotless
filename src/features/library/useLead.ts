@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { type ReactNode, useCallback, useLayoutEffect, useRef, useState } from "react";
+import { onResize } from "../../ui/onResize";
 
 /**
  * Measures `lead`, the first child of a scroller, which scrolls away above the rows of a list, so
@@ -25,13 +26,8 @@ export function useLead(lead: ReactNode) {
 
   useLayoutEffect(measure, [measure, lead]);
 
-  // The width of the window changes it too.
-  useLayoutEffect(() => {
-    if (!leadRef.current || typeof ResizeObserver !== "function") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(leadRef.current);
-    return () => observer.disconnect();
-  }, [measure]);
+  // The width of the view changes it too.
+  useLayoutEffect(() => (leadRef.current ? onResize(leadRef.current, measure) : undefined), [measure]);
 
   return { leadRef, height };
 }

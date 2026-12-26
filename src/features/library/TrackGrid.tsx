@@ -11,7 +11,6 @@ import {
   useRef,
   useState,
 } from "react";
-import { useLayout } from "../../app/layout";
 import { useT } from "../../i18n";
 import type { TrackSummary } from "../../ipc/library";
 import { player } from "../../ipc/player";
@@ -20,6 +19,7 @@ import { keepPlace } from "../../state/leftView";
 import { playView } from "../../state/playing";
 import { selectOnly, settleSelection, useSelectionStore } from "../../state/selection";
 import { hasCommand } from "../../ui/keys";
+import { useRoomFor } from "../../ui/useRoomFor";
 import { remToPx, useVirtualRows } from "../../ui/useVirtualRows";
 import { DragChip, DropLine } from "./DragLayer";
 import { listRows, rowKey } from "./listRows";
@@ -37,6 +37,8 @@ const ROW_REM = 3.5;
 const ALBUM_ROW_REM = 3;
 const DISC_REM = 2.5;
 const HEAD_REM = 2.25;
+/** Narrower lists have no numbers, except for those of an album. */
+const NUMBERS_FROM_REM = 32;
 /** Rows before the end of what is loaded at which the next page is requested. */
 const PREFETCH_ROWS = 60;
 
@@ -75,7 +77,7 @@ interface TrackGridProps {
 /** The rows of the open view, in one scroller with what is above them. */
 export function TrackGrid({ view, total, lead, instead, onLeaveTop, ref }: TrackGridProps) {
   const { t } = useT();
-  const layout = useLayout();
+  const { ref: roomRef, room: roomForNumbers } = useRoomFor(NUMBERS_FROM_REM);
   const tracks = useTrackList((store) => store.items);
   const complete = useTrackList((store) => store.complete);
   const loading = useTrackList((store) => store.loading);
@@ -86,7 +88,7 @@ export function TrackGrid({ view, total, lead, instead, onLeaveTop, ref }: Track
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [details, setDetails] = useState<TrackSummary | null>(null);
   const album = view.kind === "album";
-  const showNumber = album || layout === "wide";
+  const showNumber = album || roomForNumbers;
   const rowHeight = (album ? ALBUM_ROW_REM : ROW_REM) * rem;
   const playlist = view.kind === "playlist" ? view.playlist.id : null;
 
@@ -199,7 +201,7 @@ export function TrackGrid({ view, total, lead, instead, onLeaveTop, ref }: Track
   if (dragging) className += " tracks--dragging";
   return (
     <>
-      <div className="view__body" style={{ "--lead-height": `${leadHeight}px` } as CSSProperties}>
+      <div ref={roomRef} className="view__body" style={{ "--lead-height": `${leadHeight}px` } as CSSProperties}>
         <div ref={scrollRef} className="view__scroller">
           <div ref={leadRef} className="view__lead">
             {lead}

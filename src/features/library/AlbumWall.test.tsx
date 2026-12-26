@@ -8,6 +8,7 @@ import { useBrowseStore } from "../../state/browse";
 import { useAlbums, useLibraryStore } from "../../state/library";
 import { usePlayerStore } from "../../state/player";
 import { album, pagesOf, settle, track } from "../../test-fixtures";
+import { observedWidth } from "../../test-resize";
 
 vi.mock("../../ipc/player", () => ({ MAX_QUEUE: 100_000, player: { playList: vi.fn(), toggle: vi.fn() } }));
 vi.mock("../../ipc/library", () => ({
@@ -93,6 +94,40 @@ describe("AlbumWall", () => {
     press("Home");
     await settle();
     expect(focused()).toBe("0");
+  });
+
+  it("keeps the album at the top there when the width changes, also on the way back", async () => {
+    const { resize, restore } = observedWidth();
+    resize("*", 1024);
+    await showWall(400);
+    const scroller = document.querySelector(".view__scroller")!;
+    const heightOfRow = () => parseFloat(list().style.height) / Math.ceil(400 / inRow());
+    const inRow = () => new Set([...list().querySelectorAll<HTMLElement>("li")].map((item) => /\((\S+)px/.exec(item.style.transform)![1])).size;
+    const atTop = () => {
+      const row = scroller.scrollTop / heightOfRow();
+      return { index: Math.floor(row + 0.001) * inRow(), within: row % 1 };
+    };
+    act(() => {
+      scroller.scrollTop = 30.5 * heightOfRow();
+      fireEvent.scroll(scroller);
+    });
+    expect(inRow()).toBe(5);
+    expect(atTop()).toEqual({ index: 150, within: expect.closeTo(0.5) as number });
+    for (const [width, columns, index] of [
+      [860, 4, 148],
+      [1230, 6, 150],
+      [500, 3, 150],
+      [860, 4, 148],
+      [1024, 5, 150],
+    ] as const) {
+      resize("#album-wall", width);
+      expect(inRow()).toBe(columns);
+      expect(atTop()).toEqual({ index, within: expect.closeTo(0.5) as number });
+      expect(tile(index)).toBeInTheDocument();
+      // The browser tells about the new place afterwards.
+      fireEvent.scroll(scroller);
+    }
+    restore();
   });
 
   it("opens an album and comes back to it", async () => {

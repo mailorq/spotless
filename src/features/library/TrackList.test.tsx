@@ -7,6 +7,7 @@ import { type TrackView, useBrowseStore, useTrackList } from "../../state/browse
 import { useImportStore } from "../../state/import";
 import { usePlayerStore } from "../../state/player";
 import { album, artist, listed, pagesOf, settle, track, tracks } from "../../test-fixtures";
+import { observedWidth } from "../../test-resize";
 import { listRows } from "./listRows";
 import { TrackList } from "./TrackList";
 
@@ -244,6 +245,29 @@ describe("TrackList", () => {
     expect(useBrowseStore.getState().view).toMatchObject({ kind: "album", album: { id: "al1", title: "Album one" } });
     await settle();
     expect(screen.getByRole("main")).toHaveFocus();
+  });
+
+  it("numbers the rows of a list only where it is wide enough, and those of an album always", async () => {
+    const { resize, restore } = observedWidth();
+    resize("*", 1024);
+    await showView(tracks(3));
+    const { unmount } = render(<TrackList />);
+    const numbers = () => trackRows().map((row) => row.querySelector(".tracks__number")?.textContent);
+    expect(numbers()).toEqual(["1", "2", "3"]);
+    expect(screen.getByRole("grid")).toHaveAttribute("aria-colcount", "3");
+    resize(".view__body", 400);
+    expect(numbers()).toEqual([undefined, undefined, undefined]);
+    expect(screen.getByRole("grid")).toHaveAttribute("aria-colcount", "2");
+    expect(screen.queryByRole("columnheader", { name: "Number" })).toBeNull();
+    resize(".view__body", 600);
+    expect(numbers()).toEqual(["1", "2", "3"]);
+    unmount();
+    resize("*", 400);
+    await showView([track("a", { trackNumber: 7 })], { kind: "album", album: album("al1") } as never);
+    render(<TrackList />);
+    expect(numbers()).toEqual(["7"]);
+    restore();
+    await settle();
   });
 
   it("shows no cover in the rows of an album and names only the artists that its header does not", async () => {

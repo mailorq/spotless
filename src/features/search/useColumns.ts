@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { useCallback, useState } from "react";
+import { onResize } from "../../ui/onResize";
 import { remToPx } from "../../ui/useVirtualRows";
 
 const CARD_REM = 12.5;
@@ -20,10 +21,7 @@ export function useColumns() {
       setColumns(known);
     };
     measure();
-    if (typeof ResizeObserver !== "function") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => observer.disconnect();
+    return onResize(element, measure);
   }, []);
   return { ref, columns };
 }
