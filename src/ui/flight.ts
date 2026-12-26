@@ -40,4 +40,6 @@ export function moveCover(change: () => void, find: () => HTMLElement | null) {
     if (move === moves) name(null);
   };
   transition.finished.then(end, end);
+  // Refused when the move is called off, which is no error: the change is made all the same.
+  transition.ready.catch(() => {});
 }

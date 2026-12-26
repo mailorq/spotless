@@ -23,6 +23,7 @@ What the style sheet needs, by the first version that has it:
 | `@container` and its units | 105 | 16 | 110 |
 | `:has()` | 105 | 15.4 | 121 |
 | `document.startViewTransition` | 111 | 18 | 144 |
+| `:active-view-transition` | 125 | 18 | 144 |
 | `animation-timeline` | 115 | 26 | 159 |
 | `timeline-scope` | 116 | 26 | 159 |
 | `scale` as a property | 104 | 14.1 | 72 |
@@ -59,7 +60,7 @@ Layout:
 
 Motion:
 
-- A cover flies from the wall to the header of its album and back by a view transition; the light changes within 600 ms. Both are off with `prefers-reduced-motion`. A web view without view transitions or scroll timelines shows the same screens without them.
+- A cover flies from the wall to the header of its album and back by a view transition; the light changes within 600 ms. While the cover flies only the open view takes no clicks. Both are off with `prefers-reduced-motion`. A web view without view transitions or scroll timelines shows the same screens without them.
 
 A fixed page:
 

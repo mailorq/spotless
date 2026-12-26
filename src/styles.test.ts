@@ -14,7 +14,7 @@ const HUES = Array.from({ length: 72 }, (_, index) => index * 5);
 
 function block(selector: string): Map<string, string> {
   const start = css.indexOf(`${selector} {`);
-  expect(start).toBeGreaterThan(-1);
+  expect(start, selector).toBeGreaterThan(-1);
   const text = css.slice(css.indexOf("{", start) + 1, css.indexOf("}", start)).replace(/\/\*[\s\S]*?\*\//g, "");
   const pairs = text.split(";").flatMap((line) => {
     const [name, value] = line.split(/:([\s\S]*)/);
@@ -205,6 +205,11 @@ describe("what moves", () => {
     expect(block("\nbody").get("overflow")).toBe("clip");
     expect(css).not.toMatch(/height: 100d?vh/);
   });
+});
+
+it("takes clicks beside the open view while a cover flies", () => {
+  expect(block("\n::view-transition").get("pointer-events")).toBe("none");
+  expect(block("\n:root:active-view-transition #main").get("pointer-events")).toBe("none");
 });
 
 it("has one dark theme, chosen by the system or by the user", () => {

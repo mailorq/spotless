@@ -16,7 +16,7 @@ function supportTransitions(finished: Promise<void>) {
   const start = vi.fn((update: () => void) => {
     expect(nameOf("from")).toBe("cover");
     update();
-    return { finished };
+    return { finished, ready: finished.then(() => {}) };
   });
   Object.defineProperty(document, "startViewTransition", { configurable: true, value: start });
   return start;
@@ -76,7 +76,7 @@ describe("moveCover", () => {
       configurable: true,
       value: (update: () => void) => {
         update();
-        return { finished: new Promise<void>((resolve) => ends.push(resolve)) };
+        return { finished: new Promise<void>((resolve) => ends.push(resolve)), ready: Promise.resolve() };
       },
     });
     moveCover(change, cover);
@@ -94,7 +94,7 @@ describe("moveCover", () => {
       configurable: true,
       value: (update: () => void) => {
         update();
-        return { finished: Promise.resolve() };
+        return { finished: Promise.resolve(), ready: Promise.resolve() };
       },
     });
     const made = vi.fn();
