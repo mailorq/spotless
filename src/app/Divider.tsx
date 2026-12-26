@@ -75,6 +75,8 @@ export function Divider({ panel, queueOpen }: { panel: Panel; queueOpen: boolean
     };
     const onMove = (move: PointerEvent) => {
       if (move.pointerId !== pointerId) return;
+      // It was let go where the page did not hear of it.
+      if (move.buttons === 0) return stop();
       x = move.clientX;
       if (frame === 0) frame = requestAnimationFrame(follow);
     };

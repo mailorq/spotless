@@ -34,7 +34,7 @@ function resizeWindow(width: number) {
 }
 const down = (name: string, x: number) => fireEvent.pointerDown(divider(name), { pointerId: 1, button: 0, clientX: x });
 const moveTo = (name: string, x: number) => {
-  fireEvent.pointerMove(divider(name), { pointerId: 1, clientX: x });
+  fireEvent.pointerMove(divider(name), { pointerId: 1, buttons: 1, clientX: x });
   nextFrame();
 };
 
@@ -89,17 +89,17 @@ describe("the dividers", () => {
     render(<Areas />);
     down("library", 285);
     expect(capture.set).toHaveBeenCalledWith(1);
-    fireEvent.pointerMove(divider("library"), { pointerId: 1, clientX: 290 });
-    fireEvent.pointerMove(divider("library"), { pointerId: 1, clientX: 301 });
+    fireEvent.pointerMove(divider("library"), { pointerId: 1, buttons: 1, clientX: 290 });
+    fireEvent.pointerMove(divider("library"), { pointerId: 1, buttons: 1, clientX: 301 });
     expect(frames).toHaveLength(1);
     expect(widths()[0]).toBe("17.5rem");
     nextFrame();
     expect(widths()).toEqual(["18.5rem", "21rem"]);
-    fireEvent.pointerMove(divider("library"), { pointerId: 2, clientX: 900 });
+    fireEvent.pointerMove(divider("library"), { pointerId: 2, buttons: 1, clientX: 900 });
     expect(frames).toHaveLength(0);
     expect(stored()).toBeNull();
     // What came after the last frame counts too.
-    fireEvent.pointerMove(divider("library"), { pointerId: 1, clientX: 317 });
+    fireEvent.pointerMove(divider("library"), { pointerId: 1, buttons: 1, clientX: 317 });
     fireEvent.pointerUp(divider("library"), { pointerId: 1 });
     expect(widths()[0]).toBe("19.5rem");
     expect(capture.release).toHaveBeenCalledWith(1);
@@ -144,7 +144,7 @@ describe("the dividers", () => {
     down("library", 320);
     moveTo("library", 40);
     expect(widths()[0]).toBe("4.5rem");
-    fireEvent.pointerMove(divider("library"), { pointerId: 1, clientX: 400 });
+    fireEvent.pointerMove(divider("library"), { pointerId: 1, buttons: 1, clientX: 400 });
     fireEvent.keyDown(document.body, { key: "Escape" });
     expect(widths()[0]).toBe("20rem");
     expect(outside).not.toHaveBeenCalled();
@@ -157,6 +157,7 @@ describe("the dividers", () => {
   it.each([
     ["the pointer is lost", () => fireEvent.lostPointerCapture(divider("queue"))],
     ["the window loses the focus", () => fireEvent.blur(window)],
+    ["the button was let go unseen", () => fireEvent.pointerMove(divider("queue"), { pointerId: 1, buttons: 0, clientX: 700 })],
   ])("end cleanly when %s", (_, lose) => {
     render(<Areas />);
     down("queue", 1000);
