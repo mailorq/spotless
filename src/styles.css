@@ -26,6 +26,19 @@
   initial-value: transparent;
 }
 
+/* Written in every frame of a drag. Inherited, they would restyle all of the page each time. */
+@property --panel-width {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0;
+}
+
+@property --queue-width {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0;
+}
+
 /* Design tokens. Components use only these names; the values change per theme below. */
 :root {
   color-scheme: light dark;
@@ -67,9 +80,7 @@
 
   /* Fixed sizes of the main screen. */
   --player-height: 5.25rem;
-  --panel-width: clamp(15rem, 20vw, 17.5rem);
   --panel-collapsed: 4.5rem;
-  --queue-width: 21rem;
   --row-height: 3.5rem;
   --cover-row: 2.5rem;
   --cover-card: 3rem;
@@ -622,6 +633,8 @@ input[type="range"]::-webkit-slider-thumb {
 }
 
 .shell {
+  --panel-width: clamp(15rem, 20vw, 17.5rem);
+  --queue-width: 21rem;
   position: relative;
   display: grid;
   grid-template-columns: calc(var(--panel-width) + var(--space-2)) minmax(0, 1fr) auto;
@@ -724,6 +737,7 @@ input[type="range"]::-webkit-slider-thumb {
 }
 
 .shell__header {
+  --panel-width: inherit;
   grid-area: header;
   display: grid;
   grid-template-columns: calc(var(--panel-width) + var(--space-2)) minmax(0, 26rem) minmax(max-content, 1fr) auto;
@@ -1532,6 +1546,14 @@ input[type="range"]::-webkit-slider-thumb {
   .wall {
     padding-inline: var(--space-4);
   }
+}
+
+.wall .tile {
+  width: var(--tile);
+  transform: translate(
+    calc(var(--column) * (var(--tile) + var(--tile-gap))),
+    calc(var(--row) * var(--tile-row))
+  );
 }
 
 .tile__open {
@@ -3008,6 +3030,7 @@ input[type="range"]::-webkit-slider-thumb {
 /* Queue. */
 
 .queue {
+  --queue-width: inherit;
   grid-area: queue;
   width: var(--queue-width);
   min-height: 0;

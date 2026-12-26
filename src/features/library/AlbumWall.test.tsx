@@ -102,7 +102,7 @@ describe("AlbumWall", () => {
     await showWall(400);
     const scroller = document.querySelector(".view__scroller")!;
     const heightOfRow = () => parseFloat(list().style.height) / Math.ceil(400 / inRow());
-    const inRow = () => new Set([...list().querySelectorAll<HTMLElement>("li")].map((item) => /\((\S+)px/.exec(item.style.transform)![1])).size;
+    const inRow = () => new Set([...list().querySelectorAll<HTMLElement>("li")].map((item) => item.style.getPropertyValue("--column"))).size;
     const atTop = () => {
       const row = scroller.scrollTop / heightOfRow();
       return { index: Math.floor(row + 0.001) * inRow(), within: row % 1 };

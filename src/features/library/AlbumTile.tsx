@@ -14,10 +14,9 @@ interface AlbumTileProps {
   current: boolean;
   playing: boolean;
   tabStop: boolean;
-  /** Place and width in pixels. */
-  left: number;
-  top: number;
-  width: number;
+  /** Its place, which the wall turns into pixels: a tile does not render when all of them get another size. */
+  column: number;
+  row: number;
   onFocus: (index: number) => void;
   onOpen: (album: AlbumItem) => void;
   onPlay: (album: AlbumItem, current: boolean) => void;
@@ -36,9 +35,8 @@ export const AlbumTile = memo(function AlbumTile({
   current,
   playing,
   tabStop,
-  left,
-  top,
-  width,
+  column,
+  row,
   onFocus,
   onOpen,
   onPlay,
@@ -53,7 +51,7 @@ export const AlbumTile = memo(function AlbumTile({
       data-album={album.id}
       aria-posinset={index + 1}
       aria-setsize={setSize}
-      style={{ transform: `translate(${left}px, ${top}px)`, width, "--tile": `${width}px` } as CSSProperties}
+      style={{ "--column": column, "--row": row } as CSSProperties}
     >
       <button
         type="button"

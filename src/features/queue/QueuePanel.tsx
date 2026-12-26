@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { type KeyboardEvent, useLayoutEffect, useRef } from "react";
+import { type KeyboardEvent, memo, useLayoutEffect, useRef } from "react";
 import { useT } from "../../i18n";
 import { player, type Entry } from "../../ipc/player";
 import { useLibraryStore } from "../../state/library";
@@ -49,7 +49,7 @@ function moveBetweenRows(event: KeyboardEvent<HTMLElement>): boolean {
  * one step away however long the queue is. `onDismiss` is set where the queue covers the list:
  * Escape and the close button hide it.
  */
-export function QueuePanel({ onDismiss }: { onDismiss?: () => void }) {
+export const QueuePanel = memo(function QueuePanel({ onDismiss }: { onDismiss?: () => void }) {
   const { t, tn } = useT();
   const queue = usePlayerStore((store) => store.queue);
   const describe = useDescription();
@@ -144,7 +144,7 @@ export function QueuePanel({ onDismiss }: { onDismiss?: () => void }) {
       )}
     </aside>
   );
-}
+});
 
 interface QueueRowProps {
   entry: Entry;

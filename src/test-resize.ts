@@ -1,26 +1,29 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { act } from "@testing-library/react";
 
+type Entries = Array<{ target: Element }>;
+
 /**
  * jsdom does no layout: this gives the elements a width and tells the observers of those that match
  * `selector` about it. Call it before the first render, and `restore` at the end.
  */
 export function observedWidth() {
-  const observers = new Set<{ element: Element | null; run: () => void }>();
+  const observers = new Set<{ targets: Set<Element>; run: (entries: Entries) => void }>();
   vi.stubGlobal(
     "ResizeObserver",
     class {
-      entry: { element: Element | null; run: () => void };
-      constructor(run: () => void) {
-        this.entry = { element: null, run };
-        observers.add(this.entry);
+      targets = new Set<Element>();
+      constructor(public run: (entries: Entries) => void) {
+        observers.add(this);
       }
       observe(element: Element) {
-        this.entry.element = element;
+        this.targets.add(element);
       }
-      unobserve() {}
+      unobserve(element: Element) {
+        this.targets.delete(element);
+      }
       disconnect() {
-        observers.delete(this.entry);
+        this.targets.clear();
       }
     },
   );
@@ -28,7 +31,12 @@ export function observedWidth() {
   return {
     resize(selector: string, next: number) {
       width.mockReturnValue(next);
-      act(() => observers.forEach(({ element, run }) => element?.matches(selector) && run()));
+      act(() =>
+        observers.forEach(({ targets, run }) => {
+          const entries = [...targets].filter((target) => target.matches(selector)).map((target) => ({ target }));
+          if (entries.length > 0) run(entries);
+        }),
+      );
     },
     restore() {
       width.mockRestore();

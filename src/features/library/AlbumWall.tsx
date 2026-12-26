@@ -64,7 +64,7 @@ function Wall({ albums }: { albums: readonly AlbumItem[] }) {
   );
   const { leadRef, height: leadHeight } = useLead(lead);
   const ids = useMemo(() => albums.map((album) => album.id), [albums]);
-  const { scrollRef, listRef, virtualizer, columns, tile, gap, active, setActive, focusActive, onKeyDown } = useWall({
+  const { scrollRef, listRef, virtualizer, columns, tile, gap, rowHeight, active, setActive, focusActive, onKeyDown } = useWall({
     ids,
     margin: leadHeight,
     start: useBrowseStore.getState().start,
@@ -114,7 +114,14 @@ function Wall({ albums }: { albums: readonly AlbumItem[] }) {
             // A list without markers is no list to some screen readers unless it says so.
             role="list"
             className="virtual"
-            style={{ height: virtualizer.getTotalSize() }}
+            style={
+              {
+                height: virtualizer.getTotalSize(),
+                "--tile": `${tile}px`,
+                "--tile-gap": `${gap}px`,
+                "--tile-row": `${rowHeight}px`,
+              } as CSSProperties
+            }
             aria-labelledby="view-title"
             aria-describedby="wall-hint"
             aria-busy={loading}
@@ -133,9 +140,8 @@ function Wall({ albums }: { albums: readonly AlbumItem[] }) {
                     current={isCurrent}
                     playing={isCurrent && playing}
                     tabStop={index === active}
-                    left={column * (tile + gap)}
-                    top={row.start - leadHeight}
-                    width={tile}
+                    column={column}
+                    row={row.index}
                     onFocus={setActive}
                     onOpen={open}
                     onPlay={play}
