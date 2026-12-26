@@ -136,6 +136,13 @@ describe.each(["light", "dark"] as const)("the %s theme", (name) => {
     expect(least([solid("--color-border-strong")], surfaces)).toBeGreaterThanOrEqual(3);
   });
 
+  it("shows how far a track has played: the ink on the ground, and on the rest of the bar", () => {
+    const { rgb, alpha } = colour("--color-track");
+    const rest = ground.map((under) => over(rgb, alpha, under));
+    expect(least(lights("ink"), ground)).toBeGreaterThanOrEqual(3);
+    expect(least([...lights("ink"), solid("--color-text")], rest)).toBeGreaterThanOrEqual(3);
+  });
+
   it("keeps warnings and errors readable", () => {
     expect(least([solid("--color-danger")], [...surfaces, solid("--color-danger-surface")])).toBeGreaterThanOrEqual(4.5);
     expect(least([solid("--color-warning")], [solid("--color-warning-surface")])).toBeGreaterThanOrEqual(4.5);

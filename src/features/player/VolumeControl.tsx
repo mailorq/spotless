@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { useEffect, useRef, useState } from "react";
+import { type CSSProperties, useEffect, useRef, useState } from "react";
 import { useT } from "../../i18n";
 import { player } from "../../ipc/player";
 import { usePlayerStore } from "../../state/player";
@@ -105,6 +105,7 @@ function VolumeSlider({ autoFocus = false }: { autoFocus?: boolean }) {
         max={100}
         step={1}
         value={percent}
+        style={{ "--fill": percent / 100 } as CSSProperties}
         disabled={volume === null}
         aria-valuetext={tn("player.volumeValue", percent)}
         onChange={(event) => {
