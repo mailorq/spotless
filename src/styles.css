@@ -69,7 +69,7 @@
   --player-height: 5.25rem;
   --panel-width: clamp(15rem, 20vw, 17.5rem);
   --panel-collapsed: 4.5rem;
-  --queue-width: 20rem;
+  --queue-width: 21rem;
   --row-height: 3.5rem;
   --cover-row: 2.5rem;
   --cover-card: 3rem;
@@ -113,6 +113,7 @@
   --color-focus: oklch(0.215 0.006 70);
   --state-hover: oklch(0 0 0 / 0.05);
   --state-pressed: oklch(0 0 0 / 0.11);
+  --scroll-thumb: oklch(0 0 0 / 0.28);
   --scrim: oklch(0 0 0 / 0.4);
   --cover-scrim: oklch(0 0 0 / 0.55);
   --cover-scrim-ink: oklch(1 0 0);
@@ -127,6 +128,8 @@
   --ink-limit: 0.13;
   /* How much of the light of the view is left where its rows start. */
   --light-under-rows: 35%;
+  /* How much of the light of the track that plays the ground has at its lower edge. */
+  --light-on-ground: 50%;
 
   /* A placeholder is a record: its sleeve and its label have the tone of the id. */
   --sleeve-lightness: 0.82;
@@ -157,6 +160,7 @@
     --color-focus: oklch(0.965 0.004 80);
     --state-hover: oklch(1 0 0 / 0.08);
     --state-pressed: oklch(1 0 0 / 0.14);
+    --scroll-thumb: oklch(1 0 0 / 0.26);
     --scrim: oklch(0 0 0 / 0.6);
     --shadow-overlay: 0 0.75rem 2rem oklch(0 0 0 / 0.55), 0 0 0 1px oklch(1 0 0 / 0.07);
     --shadow-cover: 0 0.75rem 2rem oklch(0 0 0 / 0.45);
@@ -167,6 +171,7 @@
     --ink-lightness: 0.83;
     --ink-limit: 0.13;
     --light-under-rows: 35%;
+    --light-on-ground: 60%;
     --sleeve-lightness: 0.36;
     --label-lightness: 0.72;
     --tone-ink: oklch(0.95 0.01 80);
@@ -199,6 +204,7 @@
   --color-focus: oklch(0.965 0.004 80);
   --state-hover: oklch(1 0 0 / 0.08);
   --state-pressed: oklch(1 0 0 / 0.14);
+  --scroll-thumb: oklch(1 0 0 / 0.26);
   --scrim: oklch(0 0 0 / 0.6);
   --shadow-overlay: 0 0.75rem 2rem oklch(0 0 0 / 0.55), 0 0 0 1px oklch(1 0 0 / 0.07);
   --shadow-cover: 0 0.75rem 2rem oklch(0 0 0 / 0.45);
@@ -209,6 +215,7 @@
   --ink-lightness: 0.83;
   --ink-limit: 0.13;
   --light-under-rows: 35%;
+  --light-on-ground: 60%;
   --sleeve-lightness: 0.36;
   --label-lightness: 0.72;
   --tone-ink: oklch(0.95 0.01 80);
@@ -415,7 +422,11 @@ input[type="checkbox"] {
   accent-color: var(--color-accent);
 }
 
-/* Shell: header, library panel, list, queue and the player bar of fixed height. */
+/*
+ * Shell: header, library panel, open view, queue and the player bar of fixed height. The view and
+ * the queue are sheets on a common ground, and the gaps between them are the only borders. The
+ * columns of the header follow those below it.
+ */
 
 .shell {
   position: relative;
@@ -425,7 +436,7 @@ input[type="checkbox"] {
   transition:
     --now-light var(--motion-light) linear,
     --now-ink var(--motion-light) linear;
-  grid-template-columns: var(--panel-width) minmax(0, 1fr) auto;
+  grid-template-columns: calc(var(--panel-width) + var(--space-2)) minmax(0, 1fr) auto;
   grid-template-rows: auto minmax(0, 1fr) var(--player-height);
   grid-template-areas:
     "header header header"
@@ -433,10 +444,17 @@ input[type="checkbox"] {
     "player player player";
   height: 100vh;
   height: 100dvh;
+  padding: 0 var(--space-2);
+  background: linear-gradient(
+    to top,
+    color-mix(in srgb, var(--now-light) var(--light-on-ground), var(--color-bg)),
+    var(--color-bg) 20rem
+  );
 }
 
 .shell[data-layout="medium"] {
-  grid-template-columns: var(--panel-collapsed) minmax(0, 1fr);
+  --panel-width: var(--panel-collapsed);
+  grid-template-columns: calc(var(--panel-width) + var(--space-2)) minmax(0, 1fr);
   grid-template-areas:
     "header header"
     "nav main"
@@ -471,30 +489,36 @@ input[type="checkbox"] {
 .shell__header {
   grid-area: header;
   display: grid;
-  grid-template-columns: minmax(max-content, 1fr) minmax(0, 28rem) minmax(max-content, 1fr);
+  grid-template-columns: calc(var(--panel-width) + var(--space-2)) minmax(0, 26rem) minmax(max-content, 1fr);
   align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-2) var(--space-4);
-  border-bottom: 1px solid var(--color-border);
-  background: var(--color-bg);
+  padding-block: var(--space-2);
 }
 
 .shell[data-layout="narrow"] .shell__header {
   grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: var(--space-2);
 }
 
 .shell__title {
   margin: 0;
+  padding-left: var(--space-4);
   font-family: var(--font-display);
   font-size: var(--text-lg);
   font-weight: var(--weight-heavy);
+  letter-spacing: -0.01em;
+}
+
+.shell[data-layout="medium"] .shell__title {
+  padding: 0 var(--space-2) 0 0;
+  font-size: var(--text-md);
+  text-align: center;
 }
 
 .shell__actions {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: var(--space-3);
+  gap: var(--space-1);
 }
 
 /* The search field of the header. */
@@ -517,9 +541,9 @@ input[type="checkbox"] {
   min-height: var(--control);
   /* Room for the icon before the text and for the button that clears it after. */
   padding: 0 calc(var(--control) + var(--space-1)) 0 calc(var(--space-3) + 1.25rem + var(--space-2));
-  border: 1px solid var(--color-border-strong);
+  border: 1px solid transparent;
   border-radius: var(--radius-full);
-  background: var(--color-surface);
+  background: var(--color-surface-raised);
   font-size: var(--text-md);
   text-overflow: ellipsis;
   appearance: none;
@@ -571,8 +595,7 @@ input[type="checkbox"] {
 .shell__nav {
   grid-area: nav;
   min-height: 0;
-  border-right: 1px solid var(--color-border);
-  background: var(--color-bg);
+  padding-right: var(--space-2);
 }
 
 .shell[data-layout="narrow"] .shell__nav {
@@ -581,6 +604,9 @@ input[type="checkbox"] {
   inset: 0 auto 0 0;
   z-index: var(--z-drawer);
   width: min(20rem, 85%);
+  padding: 0;
+  border-radius: var(--radius-lg);
+  background: var(--color-overlay);
   box-shadow: var(--shadow-overlay);
   transform: translateX(-100%);
   visibility: hidden;
@@ -600,6 +626,7 @@ input[type="checkbox"] {
   position: absolute;
   inset: 0;
   z-index: calc(var(--z-drawer) - 1);
+  border-radius: var(--radius-lg);
   background: var(--scrim);
 }
 
@@ -610,6 +637,7 @@ input[type="checkbox"] {
   min-width: 0;
   min-height: 0;
   overflow: hidden;
+  border-radius: var(--radius-lg);
   background: var(--color-surface);
 }
 
@@ -628,14 +656,32 @@ input[type="checkbox"] {
   outline: none;
 }
 
-.panel__list,
-.tracks__scroller,
-.view__scroller,
-.queue,
-.files,
-.dialog {
-  scrollbar-color: var(--color-border-strong) transparent;
-  scrollbar-width: thin;
+/* A thumb without a track and without arrows. The standard properties would bring the arrows back. */
+::-webkit-scrollbar {
+  width: 0.75rem;
+  height: 0.75rem;
+}
+
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  min-height: 2.5rem;
+  border: 0.25rem solid transparent;
+  border-radius: var(--radius-full);
+  background: var(--scroll-thumb) content-box;
+}
+
+::-webkit-scrollbar-thumb:hover,
+::-webkit-scrollbar-thumb:active {
+  background-color: var(--color-text-muted);
+}
+
+@media (forced-colors: active) {
+  ::-webkit-scrollbar-thumb {
+    background-color: ButtonText;
+  }
 }
 
 .panel--collapsed .panel__list {
@@ -2221,8 +2267,6 @@ input[type="checkbox"] {
   gap: var(--space-4);
   height: var(--player-height);
   padding: var(--space-2) var(--space-4);
-  border-top: 1px solid var(--color-border);
-  background: var(--color-bg);
 }
 
 .player__now {
@@ -2257,7 +2301,7 @@ input[type="checkbox"] {
 }
 
 .player__artist {
-  color: var(--color-text-muted);
+  color: var(--color-text-soft);
 }
 
 .player__center {
@@ -2315,7 +2359,7 @@ input[type="checkbox"] {
 
 .progress__time {
   min-width: 3rem;
-  color: var(--color-text-muted);
+  color: var(--color-text-soft);
   font-size: var(--text-sm);
   font-variant-numeric: tabular-nums;
   text-align: center;
@@ -2358,10 +2402,11 @@ input[type="checkbox"] {
   grid-area: queue;
   width: var(--queue-width);
   min-height: 0;
+  margin-left: var(--space-2);
   overflow: auto;
   padding: var(--space-4);
-  border-left: 1px solid var(--color-border);
-  background: var(--color-bg);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
 }
 
 .queue:focus {
@@ -2374,13 +2419,13 @@ input[type="checkbox"] {
   inset: 0 0 0 auto;
   z-index: var(--z-overlay);
   width: min(var(--queue-width), 100%);
+  margin-left: 0;
   background: var(--color-overlay);
   box-shadow: var(--shadow-overlay);
 }
 
 .shell[data-layout="narrow"] .queue--overlay {
   width: 100%;
-  border-left: 0;
 }
 
 .queue__head {

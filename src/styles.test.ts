@@ -96,6 +96,7 @@ describe.each(["light", "dark"] as const)("the %s theme", (name) => {
       .concat(surfaces);
 
   const surfaces = ["--color-bg", "--color-surface", "--color-overlay"].map(solid);
+  const ground = lights("now").map((light) => over(light, number("--light-on-ground") / 100, solid("--color-bg")));
   const rowsOnLight = lights("view").map((light) =>
     over(light, number("--light-under-rows") / 100, solid("--color-surface")),
   );
@@ -114,6 +115,10 @@ describe.each(["light", "dark"] as const)("the %s theme", (name) => {
 
   it("keeps the rows readable where the light of the header ends in them", () => {
     expect(least([solid("--color-text-muted")], touched(rowsOnLight))).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("keeps the ground readable where the track that plays lights it", () => {
+    expect(least([solid("--color-text-muted")], touched(ground))).toBeGreaterThanOrEqual(4.5);
   });
 
   it("keeps the ink of the track that plays readable, whatever the open view is lit by", () => {
