@@ -46,8 +46,8 @@ export function readLight(cover: string): Promise<Light | null> {
 }
 
 /**
- * The light of a cover, and `without` where there is none to read. While a new cover is read the
- * light of the last one stays, so the window goes from one to the other and not by way of a third.
+ * The light of a cover, and `without` where there is none to read. While a new cover is read what
+ * was there before it stays, so the window goes from one to the other and not by way of a third.
  */
 export function useLight(cover: string | null | undefined, without: Light): Light {
   const version = useLibraryVersion();
@@ -66,7 +66,10 @@ export function useLight(cover: string | null | undefined, without: Light): Ligh
 
   const now = cover ? known.get(cover) : undefined;
   if (now !== undefined && shown?.light !== now) setShown({ cover: cover!, light: now });
-  if (!cover) return without;
+  if (!cover) {
+    if (shown !== null) setShown(null);
+    return without;
+  }
   if (now !== undefined) return now;
   if (shown === null || (shown.cover === cover && shown.light === null)) return without;
   return shown.light ?? without;

@@ -77,6 +77,17 @@ describe("useLight", () => {
     expect(result.current).toBe(TONE);
   });
 
+  it("does not go back to a light from before a view without a cover", async () => {
+    pictures[address("d1")] = RED;
+    pictures[address("d2")] = BLUE;
+    const { result, rerender } = followed("d1");
+    await waitFor(() => expect(result.current).not.toBe(TONE));
+    rerender({ cover: null });
+    rerender({ cover: "d2" });
+    expect(result.current).toBe(TONE);
+    await waitFor(() => expect(result.current.hue).toBeGreaterThan(250));
+  });
+
   it("falls back when the picture cannot be read, and tries again after a change of the library", async () => {
     pictures[address("c1")] = RED;
     const { result, rerender } = followed("c1");
