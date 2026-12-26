@@ -1,5 +1,31 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 
+/*
+ * The window is lit by covers. A cover gives the hue and the chroma of a light (src/ui/light.ts),
+ * the theme gives its lightness and limits its chroma. So the contrast of what lies on a light does
+ * not depend on the picture; src/styles.test.ts proves it for every hue.
+ *
+ * --view-light is the light of the open view, --now-light that of the track that plays, and
+ * --now-ink the colour of the signs that a track plays. Registered, so that they can fade.
+ */
+@property --view-light {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: transparent;
+}
+
+@property --now-light {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: transparent;
+}
+
+@property --now-ink {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: transparent;
+}
+
 /* Design tokens. Components use only these names; the values change per theme below. */
 :root {
   color-scheme: light dark;
@@ -54,6 +80,7 @@
   /* Motion: short for state changes, medium for things that move in. */
   --motion-fast: 120ms;
   --motion-medium: 200ms;
+  --motion-light: 600ms;
   --ease-standard: cubic-bezier(0.2, 0, 0, 1);
   --ease-exit: cubic-bezier(0.3, 0, 1, 1);
   --transition: var(--motion-fast) ease-out;
@@ -65,89 +92,84 @@
   --z-menu: 30;
 
   /* Light theme. */
-  --color-bg: #f6f6f4;
-  --color-surface: #ffffff;
-  --color-surface-raised: #ececea;
-  --color-overlay: #ffffff;
-  --color-text: #1b1b1a;
-  --color-text-muted: #55554f;
-  --color-border: #d4d4cf;
-  --color-border-strong: #8c8c85;
-  --color-accent: #0b6b61;
-  --color-accent-hover: #095a52;
-  --color-accent-text: #ffffff;
-  --color-selected: #dcefeb;
-  --color-danger: #a8261d;
-  --color-danger-surface: #fbe9e7;
-  --color-warning: #7a4f00;
-  --color-warning-surface: #fbf0d9;
-  --color-focus: #1458c9;
-  --state-hover: rgb(27 27 26 / 0.06);
-  --state-pressed: rgb(27 27 26 / 0.12);
-  --scrim: rgb(0 0 0 / 0.4);
-  --cover-scrim: rgb(0 0 0 / 0.55);
-  --cover-scrim-ink: #ffffff;
-  --shadow-overlay: 0 0.5rem 1.5rem rgb(0 0 0 / 0.18), 0 0 0 1px rgb(0 0 0 / 0.04);
+  --color-bg: oklch(0.945 0.003 80);
+  --color-surface: oklch(0.99 0.001 80);
+  --color-surface-raised: oklch(0.92 0.004 80);
+  --color-overlay: oklch(1 0 0);
+  --color-text: oklch(0.215 0.006 70);
+  --color-text-soft: oklch(0.36 0.008 70);
+  --color-text-muted: oklch(0.45 0.008 70);
+  --color-border: oklch(0.86 0.004 80);
+  --color-border-strong: oklch(0.62 0.006 80);
+  /* The controls have no hue of their own beside the covers. */
+  --color-accent: oklch(0.215 0.006 70);
+  --color-accent-hover: oklch(0.33 0.008 70);
+  --color-accent-text: oklch(0.99 0.001 80);
+  --color-selected: oklch(0 0 0 / 0.09);
+  --color-danger: oklch(0.47 0.17 28);
+  --color-danger-surface: oklch(0.94 0.025 25);
+  --color-warning: oklch(0.46 0.1 70);
+  --color-warning-surface: oklch(0.95 0.04 85);
+  --color-focus: oklch(0.215 0.006 70);
+  --state-hover: oklch(0 0 0 / 0.05);
+  --state-pressed: oklch(0 0 0 / 0.11);
+  --scrim: oklch(0 0 0 / 0.4);
+  --cover-scrim: oklch(0 0 0 / 0.55);
+  --cover-scrim-ink: oklch(1 0 0);
+  --shadow-overlay: 0 0.75rem 2rem oklch(0 0 0 / 0.18), 0 0 0 1px oklch(0 0 0 / 0.05);
+  --shadow-cover: 0 0.75rem 2rem oklch(0 0 0 / 0.25);
 
-  /* Placeholder covers: muted duotone tiles, one per id. */
-  --tone-0-bg: #dde5f0;
-  --tone-0-ink: #3d5a80;
-  --tone-1-bg: #d6ebe7;
-  --tone-1-ink: #2f6b62;
-  --tone-2-bg: #e2e8d5;
-  --tone-2-ink: #55663a;
-  --tone-3-bg: #efe5d3;
-  --tone-3-ink: #7a5a2b;
-  --tone-4-bg: #f1dcd8;
-  --tone-4-ink: #8a4639;
-  --tone-5-bg: #e9dcec;
-  --tone-5-ink: #6b4677;
-  --tone-6-bg: #dfdff3;
-  --tone-6-ink: #4a4a8a;
-  --tone-7-bg: #e5e3df;
-  --tone-7-ink: #5b5750;
+  --view-lightness: 0.86;
+  --view-limit: 0.085;
+  --now-lightness: 0.9;
+  --now-limit: 0.06;
+  --ink-lightness: 0.42;
+  --ink-limit: 0.13;
+  /* How much of the light of the view is left where its rows start. */
+  --light-under-rows: 35%;
+
+  /* A placeholder is a record: its sleeve and its label have the tone of the id. */
+  --sleeve-lightness: 0.82;
+  --label-lightness: 0.7;
+  --tone-ink: oklch(0.25 0.01 70);
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --color-bg: #121212;
-    --color-surface: #1c1c1c;
-    --color-surface-raised: #2a2a2a;
-    --color-overlay: #262626;
-    --color-text: #ededea;
-    --color-text-muted: #b0b0aa;
-    --color-border: #3a3a38;
-    --color-border-strong: #77776f;
-    --color-accent: #5cd6c3;
-    --color-accent-hover: #7ee0d0;
-    --color-accent-text: #06231f;
-    --color-selected: #1d3632;
-    --color-danger: #ff8a80;
-    --color-danger-surface: #3a1f1d;
-    --color-warning: #f2c46b;
-    --color-warning-surface: #33291a;
-    --color-focus: #7ab0ff;
-    --state-hover: rgb(237 237 234 / 0.07);
-    --state-pressed: rgb(237 237 234 / 0.12);
-    --scrim: rgb(0 0 0 / 0.6);
-    --shadow-overlay: 0 0.5rem 1.5rem rgb(0 0 0 / 0.6), 0 0 0 1px rgb(255 255 255 / 0.06);
-    --tone-0-bg: #24324a;
-    --tone-0-ink: #a9c1e6;
-    --tone-1-bg: #1f3a36;
-    --tone-1-ink: #9fd3c9;
-    --tone-2-bg: #2e3624;
-    --tone-2-ink: #c0cf9f;
-    --tone-3-bg: #3b3222;
-    --tone-3-ink: #e0c79a;
-    --tone-4-bg: #3d2723;
-    --tone-4-ink: #e7b3a8;
-    --tone-5-bg: #352a3b;
-    --tone-5-ink: #d2b5dc;
-    --tone-6-bg: #2a2a48;
-    --tone-6-ink: #b9b9ec;
-    --tone-7-bg: #312f2b;
-    --tone-7-ink: #cfcac1;
+    --color-bg: oklch(0.155 0.004 70);
+    --color-surface: oklch(0.2 0.005 70);
+    --color-surface-raised: oklch(0.275 0.006 70);
+    --color-overlay: oklch(0.245 0.006 70);
+    --color-text: oklch(0.965 0.004 80);
+    --color-text-soft: oklch(0.88 0.006 80);
+    --color-text-muted: oklch(0.79 0.008 80);
+    --color-border: oklch(0.32 0.006 70);
+    --color-border-strong: oklch(0.56 0.008 70);
+    --color-accent: oklch(0.965 0.004 80);
+    --color-accent-hover: oklch(1 0 0);
+    --color-accent-text: oklch(0.17 0.005 70);
+    --color-selected: oklch(1 0 0 / 0.13);
+    --color-danger: oklch(0.78 0.13 25);
+    --color-danger-surface: oklch(0.3 0.05 25);
+    --color-warning: oklch(0.85 0.11 85);
+    --color-warning-surface: oklch(0.32 0.04 80);
+    --color-focus: oklch(0.965 0.004 80);
+    --state-hover: oklch(1 0 0 / 0.08);
+    --state-pressed: oklch(1 0 0 / 0.14);
+    --scrim: oklch(0 0 0 / 0.6);
+    --shadow-overlay: 0 0.75rem 2rem oklch(0 0 0 / 0.55), 0 0 0 1px oklch(1 0 0 / 0.07);
+    --shadow-cover: 0 0.75rem 2rem oklch(0 0 0 / 0.45);
+    --view-lightness: 0.39;
+    --view-limit: 0.12;
+    --now-lightness: 0.33;
+    --now-limit: 0.1;
+    --ink-lightness: 0.83;
+    --ink-limit: 0.13;
+    --light-under-rows: 35%;
+    --sleeve-lightness: 0.36;
+    --label-lightness: 0.72;
+    --tone-ink: oklch(0.95 0.01 80);
   }
 }
 
@@ -157,49 +179,46 @@
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --color-bg: #121212;
-  --color-surface: #1c1c1c;
-  --color-surface-raised: #2a2a2a;
-  --color-overlay: #262626;
-  --color-text: #ededea;
-  --color-text-muted: #b0b0aa;
-  --color-border: #3a3a38;
-  --color-border-strong: #77776f;
-  --color-accent: #5cd6c3;
-  --color-accent-hover: #7ee0d0;
-  --color-accent-text: #06231f;
-  --color-selected: #1d3632;
-  --color-danger: #ff8a80;
-  --color-danger-surface: #3a1f1d;
-  --color-warning: #f2c46b;
-  --color-warning-surface: #33291a;
-  --color-focus: #7ab0ff;
-  --state-hover: rgb(237 237 234 / 0.07);
-  --state-pressed: rgb(237 237 234 / 0.12);
-  --scrim: rgb(0 0 0 / 0.6);
-  --shadow-overlay: 0 0.5rem 1.5rem rgb(0 0 0 / 0.6), 0 0 0 1px rgb(255 255 255 / 0.06);
-  --tone-0-bg: #24324a;
-  --tone-0-ink: #a9c1e6;
-  --tone-1-bg: #1f3a36;
-  --tone-1-ink: #9fd3c9;
-  --tone-2-bg: #2e3624;
-  --tone-2-ink: #c0cf9f;
-  --tone-3-bg: #3b3222;
-  --tone-3-ink: #e0c79a;
-  --tone-4-bg: #3d2723;
-  --tone-4-ink: #e7b3a8;
-  --tone-5-bg: #352a3b;
-  --tone-5-ink: #d2b5dc;
-  --tone-6-bg: #2a2a48;
-  --tone-6-ink: #b9b9ec;
-  --tone-7-bg: #312f2b;
-  --tone-7-ink: #cfcac1;
+  --color-bg: oklch(0.155 0.004 70);
+  --color-surface: oklch(0.2 0.005 70);
+  --color-surface-raised: oklch(0.275 0.006 70);
+  --color-overlay: oklch(0.245 0.006 70);
+  --color-text: oklch(0.965 0.004 80);
+  --color-text-soft: oklch(0.88 0.006 80);
+  --color-text-muted: oklch(0.79 0.008 80);
+  --color-border: oklch(0.32 0.006 70);
+  --color-border-strong: oklch(0.56 0.008 70);
+  --color-accent: oklch(0.965 0.004 80);
+  --color-accent-hover: oklch(1 0 0);
+  --color-accent-text: oklch(0.17 0.005 70);
+  --color-selected: oklch(1 0 0 / 0.13);
+  --color-danger: oklch(0.78 0.13 25);
+  --color-danger-surface: oklch(0.3 0.05 25);
+  --color-warning: oklch(0.85 0.11 85);
+  --color-warning-surface: oklch(0.32 0.04 80);
+  --color-focus: oklch(0.965 0.004 80);
+  --state-hover: oklch(1 0 0 / 0.08);
+  --state-pressed: oklch(1 0 0 / 0.14);
+  --scrim: oklch(0 0 0 / 0.6);
+  --shadow-overlay: 0 0.75rem 2rem oklch(0 0 0 / 0.55), 0 0 0 1px oklch(1 0 0 / 0.07);
+  --shadow-cover: 0 0.75rem 2rem oklch(0 0 0 / 0.45);
+  --view-lightness: 0.39;
+  --view-limit: 0.12;
+  --now-lightness: 0.33;
+  --now-limit: 0.1;
+  --ink-lightness: 0.83;
+  --ink-limit: 0.13;
+  --light-under-rows: 35%;
+  --sleeve-lightness: 0.36;
+  --label-lightness: 0.72;
+  --tone-ink: oklch(0.95 0.01 80);
 }
 
 @media (prefers-reduced-motion: reduce) {
   :root {
     --motion-fast: 0s;
     --motion-medium: 0s;
+    --motion-light: 0s;
     --transition: 0s;
   }
 }
@@ -297,11 +316,10 @@ select {
   background: var(--color-accent-hover);
 }
 
-/* An action beside a text or above a title: no border, the colour says that it acts. */
+/* An action beside a text or above a title: no border until the pointer is on it. */
 .button--quiet {
   padding-inline: var(--space-2);
   border-color: transparent;
-  color: var(--color-accent);
 }
 
 .button--danger {
@@ -336,11 +354,28 @@ select {
   background: var(--state-pressed);
 }
 
-.icon-button[aria-pressed="true"] {
-  color: var(--color-accent);
+/* A mode that is off steps back; one that is on has the full colour and a dot below it. */
+.icon-button[aria-pressed] {
+  position: relative;
+  color: var(--color-text-muted);
 }
 
-/* The system replaces the accent, and with it the only sign that the button is on. */
+.icon-button[aria-pressed="true"] {
+  color: var(--color-text);
+}
+
+.icon-button[aria-pressed="true"]::after {
+  content: "";
+  position: absolute;
+  bottom: 0.125rem;
+  left: 50%;
+  width: 0.25rem;
+  height: 0.25rem;
+  margin-left: -0.125rem;
+  border-radius: 50%;
+  background: currentcolor;
+}
+
 @media (forced-colors: active) {
   .icon-button[aria-pressed="true"] {
     background: Highlight;
@@ -385,6 +420,11 @@ input[type="checkbox"] {
 .shell {
   position: relative;
   display: grid;
+  --now-light: oklch(var(--now-lightness) min(var(--now-chroma, 0), var(--now-limit)) var(--now-hue, 0));
+  --now-ink: oklch(var(--ink-lightness) min(var(--now-chroma, 0), var(--ink-limit)) var(--now-hue, 0));
+  transition:
+    --now-light var(--motion-light) linear,
+    --now-ink var(--motion-light) linear;
   grid-template-columns: var(--panel-width) minmax(0, 1fr) auto;
   grid-template-rows: auto minmax(0, 1fr) var(--player-height);
   grid-template-areas:
@@ -573,6 +613,16 @@ input[type="checkbox"] {
   background: var(--color-surface);
 }
 
+/* Stays while one view follows another, so that the light goes from one to the next. */
+.open-view {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  --view-light: oklch(var(--view-lightness) min(var(--view-chroma, 0), var(--view-limit)) var(--view-hue, 0));
+  transition: --view-light var(--motion-light) linear;
+}
+
 .shell__main:focus,
 .player:focus {
   outline: none;
@@ -617,6 +667,8 @@ input[type="checkbox"] {
   flex: none;
   place-items: center;
   overflow: hidden;
+  background: oklch(var(--sleeve-lightness) 0.07 var(--tone-hue, 0));
+  color: var(--tone-ink);
   font-family: var(--font-display);
 }
 
@@ -699,44 +751,37 @@ input[type="checkbox"] {
   color: var(--color-accent-text);
 }
 
+/* The hues of TONES in src/ui/light.ts. */
 .cover--tone-0 {
-  background: var(--tone-0-bg);
-  color: var(--tone-0-ink);
+  --tone-hue: 25;
 }
 
 .cover--tone-1 {
-  background: var(--tone-1-bg);
-  color: var(--tone-1-ink);
+  --tone-hue: 55;
 }
 
 .cover--tone-2 {
-  background: var(--tone-2-bg);
-  color: var(--tone-2-ink);
+  --tone-hue: 95;
 }
 
 .cover--tone-3 {
-  background: var(--tone-3-bg);
-  color: var(--tone-3-ink);
+  --tone-hue: 145;
 }
 
 .cover--tone-4 {
-  background: var(--tone-4-bg);
-  color: var(--tone-4-ink);
+  --tone-hue: 195;
 }
 
 .cover--tone-5 {
-  background: var(--tone-5-bg);
-  color: var(--tone-5-ink);
+  --tone-hue: 250;
 }
 
 .cover--tone-6 {
-  background: var(--tone-6-bg);
-  color: var(--tone-6-ink);
+  --tone-hue: 295;
 }
 
 .cover--tone-7 {
-  background: var(--tone-7-bg);
-  color: var(--tone-7-ink);
+  --tone-hue: 345;
 }
 
 /* Library panel. */
@@ -1084,7 +1129,7 @@ input[type="checkbox"] {
 .tracks__number .icon {
   width: 1rem;
   height: 1rem;
-  color: var(--color-accent);
+  color: var(--now-ink);
 }
 
 .tracks__main {
@@ -1192,7 +1237,7 @@ input[type="checkbox"] {
 }
 
 .tracks__row--current .tracks__title {
-  color: var(--color-accent);
+  color: var(--now-ink);
   font-weight: var(--weight-strong);
 }
 
@@ -2380,7 +2425,7 @@ input[type="checkbox"] {
 }
 
 .queue__row--current .queue__track {
-  color: var(--color-accent);
+  color: var(--now-ink);
   font-weight: var(--weight-strong);
 }
 

@@ -20,6 +20,7 @@ import { type Layout, useLayout } from "./layout";
 import { Notices } from "./Notices";
 import { OpenView } from "./OpenView";
 import { useShortcuts } from "./shortcuts";
+import { lightStyle, useNowLight } from "./windowLight";
 
 const CONNECTIONS = [connectPlayer, connectLibrary, connectImport, connectTools];
 
@@ -54,6 +55,7 @@ export function Shell() {
   const [drawerChoice, setDrawerChoice] = useState(false);
   const drawerOpen = layout === "narrow" && drawerChoice;
   const focusAfterOpen = useRef<string | null>(null);
+  const nowLight = useNowLight();
   useShortcuts();
   useConnections();
 
@@ -107,7 +109,7 @@ export function Shell() {
   };
 
   return (
-    <div className="shell" data-layout={layout}>
+    <div className="shell" data-layout={layout} style={lightStyle("now", nowLight)}>
       <a
         className="skip-link"
         href="#main"

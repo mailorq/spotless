@@ -1,0 +1,146 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The contrast of the tokens, for the light of every cover there can be.
+import { readFileSync } from "node:fs";
+import { MAX_CHROMA, TONES } from "./ui/light";
+
+type Rgb = [number, number, number];
+interface Colour {
+  rgb: Rgb;
+  alpha: number;
+}
+
+const css = readFileSync("src/styles.css", "utf8").replaceAll("\r\n", "\n");
+const HUES = Array.from({ length: 72 }, (_, index) => index * 5);
+
+function block(selector: string): Map<string, string> {
+  const start = css.indexOf(`${selector} {`);
+  expect(start).toBeGreaterThan(-1);
+  const text = css.slice(css.indexOf("{", start) + 1, css.indexOf("}", start)).replace(/\/\*[\s\S]*?\*\//g, "");
+  const pairs = text.split(";").flatMap((line) => {
+    const [name, value] = line.split(/:([\s\S]*)/);
+    return name && value ? [[name.trim(), value.trim().replace(/\s+/g, " ")] as const] : [];
+  });
+  return new Map(pairs);
+}
+
+const base = block("\n:root");
+const bySystem = block(':root:not([data-theme="light"])');
+const byChoice = block('\n:root[data-theme="dark"]');
+const themes = { light: base, dark: new Map([...base, ...byChoice]) };
+
+/** Linear sRGB, with what lies outside of it cut off like a screen does. */
+function oklch(lightness: number, chroma: number, hue: number): Rgb {
+  const a = chroma * Math.cos((hue * Math.PI) / 180);
+  const b = chroma * Math.sin((hue * Math.PI) / 180);
+  const long = (lightness + 0.3963377774 * a + 0.2158037573 * b) ** 3;
+  const medium = (lightness - 0.1055613458 * a - 0.0638541728 * b) ** 3;
+  const short = (lightness - 0.0894841775 * a - 1.291485548 * b) ** 3;
+  const cut = (value: number) => Math.min(1, Math.max(0, value));
+  return [
+    cut(4.0767416621 * long - 3.3077115913 * medium + 0.2309699292 * short),
+    cut(-1.2684380046 * long + 2.6097574011 * medium - 0.3413193965 * short),
+    cut(-0.0041960863 * long - 0.7034186147 * medium + 1.707614701 * short),
+  ];
+}
+
+const encode = (value: number) => (value <= 0.0031308 ? value * 12.92 : 1.055 * value ** (1 / 2.4) - 0.055);
+const decode = (value: number) => (value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
+
+/** `part` of one colour over the other. */
+function over(top: Rgb, part: number, under: Rgb): Rgb {
+  return under.map((value, index) => decode(part * encode(top[index]!) + (1 - part) * encode(value))) as Rgb;
+}
+
+function contrast(first: Rgb, second: Rgb): number {
+  const [dark, bright] = [first, second]
+    .map(([red, green, blue]) => 0.2126 * red + 0.7152 * green + 0.0722 * blue)
+    .sort((one, other) => one - other) as [number, number];
+  return (bright + 0.05) / (dark + 0.05);
+}
+
+/** The lowest contrast of any of the first with any of the second. */
+function least(first: readonly Rgb[], second: readonly Rgb[]): number {
+  let lowest = Infinity;
+  for (const one of first) for (const other of second) lowest = Math.min(lowest, contrast(one, other));
+  return lowest;
+}
+
+describe.each(["light", "dark"] as const)("the %s theme", (name) => {
+  const tokens = themes[name];
+  const number = (token: string) => {
+    const value = Number.parseFloat(tokens.get(token) ?? "");
+    expect(value, token).not.toBeNaN();
+    return value;
+  };
+  const colour = (token: string): Colour => {
+    const parts = /^oklch\(([\d.]+) ([\d.]+) ([\d.]+)(?: \/ ([\d.]+))?\)$/.exec(tokens.get(token) ?? "");
+    expect(parts, token).not.toBeNull();
+    const [lightness, chroma, hue] = parts!.slice(1, 4).map(Number) as [number, number, number];
+    return { rgb: oklch(lightness, chroma, hue), alpha: Number(parts![4] ?? 1) };
+  };
+  const solid = (token: string): Rgb => {
+    const { rgb, alpha } = colour(token);
+    expect(alpha, token).toBe(1);
+    return rgb;
+  };
+  /** Every light a cover can give, at its strongest and at half of that, and that of a grey one. */
+  const lights = (kind: "view" | "now" | "ink") => {
+    const most = Math.min(MAX_CHROMA, number(`--${kind}-limit`));
+    return HUES.flatMap((hue) => [0, most / 2, most].map((chroma) => oklch(number(`--${kind}-lightness`), chroma, hue)));
+  };
+  /** The surfaces as they are, under the pointer, pressed and selected. */
+  const touched = (surfaces: readonly Rgb[]) =>
+    ["--state-hover", "--state-pressed", "--color-selected"]
+      .map(colour)
+      .flatMap(({ rgb, alpha }) => surfaces.map((under) => over(rgb, alpha, under)))
+      .concat(surfaces);
+
+  const surfaces = ["--color-bg", "--color-surface", "--color-overlay"].map(solid);
+  const rowsOnLight = lights("view").map((light) =>
+    over(light, number("--light-under-rows") / 100, solid("--color-surface")),
+  );
+
+  it("keeps every text readable on the surfaces, touched or not", () => {
+    for (const text of ["--color-text", "--color-text-soft", "--color-text-muted"]) {
+      expect(least([solid(text)], touched(surfaces)), text).toBeGreaterThanOrEqual(4.5);
+      expect(least([solid(text)], [solid("--color-surface-raised")]), text).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it.each(["view", "now"] as const)("keeps a title, its caption and a button readable in every %s light", (kind) => {
+    expect(least([solid("--color-text")], touched(lights(kind)))).toBeGreaterThanOrEqual(4.5);
+    expect(least([solid("--color-text-soft")], lights(kind))).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("keeps the rows readable where the light of the header ends in them", () => {
+    expect(least([solid("--color-text-muted")], touched(rowsOnLight))).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("keeps the ink of the track that plays readable, whatever the open view is lit by", () => {
+    expect(least(lights("ink"), touched([...surfaces, ...rowsOnLight]))).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("keeps the controls and the focus ring in sight", () => {
+    const under = [...surfaces, ...lights("view"), ...lights("now")];
+    expect(least([solid("--color-accent-text")], [solid("--color-accent"), solid("--color-accent-hover")])).toBeGreaterThanOrEqual(4.5);
+    expect(least([solid("--color-accent"), solid("--color-focus")], under)).toBeGreaterThanOrEqual(3);
+    expect(least([solid("--color-border-strong")], surfaces)).toBeGreaterThanOrEqual(3);
+  });
+
+  it("keeps warnings and errors readable", () => {
+    expect(least([solid("--color-danger")], [...surfaces, solid("--color-danger-surface")])).toBeGreaterThanOrEqual(4.5);
+    expect(least([solid("--color-warning")], [solid("--color-warning-surface")])).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("sets the lights apart from the surface they fade into", () => {
+    expect(least(lights("view"), [solid("--color-surface")])).toBeGreaterThanOrEqual(1.4);
+  });
+});
+
+it("has one dark theme, chosen by the system or by the user", () => {
+  expect([...bySystem]).toEqual([...byChoice]);
+});
+
+it("gives the placeholders the hues of their light", () => {
+  TONES.forEach(({ hue }, tone) => expect(block(`\n.cover--tone-${tone}`).get("--tone-hue")).toBe(String(hue)));
+});
