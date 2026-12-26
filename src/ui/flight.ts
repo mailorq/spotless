@@ -9,8 +9,14 @@ function wanted(): boolean {
   return !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
-function name(element: HTMLElement | null, value: string) {
-  if (element) element.style.viewTransitionName = value;
+let named: HTMLElement | null = null;
+let moves = 0;
+
+/** Gives the name to one element and takes it from the last. Two with one name would call the move off. */
+function name(element: HTMLElement | null) {
+  if (named) named.style.viewTransitionName = "";
+  named = element;
+  if (named) named.style.viewTransitionName = NAME;
 }
 
 /**
@@ -23,16 +29,15 @@ export function moveCover(change: () => void, find: () => HTMLElement | null) {
     change();
     return;
   }
-  const from = find();
-  let to: HTMLElement | null = null;
-  name(from, NAME);
+  const move = (moves += 1);
+  name(find());
   const transition = document.startViewTransition(() => {
     flushSync(change);
-    // Two elements with one name would call the transition off.
-    name(from, "");
-    to = find();
-    name(to, NAME);
+    name(find());
   });
-  const end = () => name(to, "");
+  // A move that begins before this one has ended calls it off and still needs the name.
+  const end = () => {
+    if (move === moves) name(null);
+  };
   transition.finished.then(end, end);
 }

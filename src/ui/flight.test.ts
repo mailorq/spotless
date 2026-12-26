@@ -70,6 +70,25 @@ describe("moveCover", () => {
     expect(nameOf("to")).toBe("cover");
   });
 
+  it("keeps the name for a move that begins before the last one has ended", async () => {
+    const ends: (() => void)[] = [];
+    Object.defineProperty(document, "startViewTransition", {
+      configurable: true,
+      value: (update: () => void) => {
+        update();
+        return { finished: new Promise<void>((resolve) => ends.push(resolve)) };
+      },
+    });
+    moveCover(change, cover);
+    moveCover(() => {}, cover);
+    ends[0]!();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(nameOf("to")).toBe("cover");
+    ends[1]!();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(nameOf("to")).toBe("");
+  });
+
   it("changes a page without a cover", () => {
     Object.defineProperty(document, "startViewTransition", {
       configurable: true,
