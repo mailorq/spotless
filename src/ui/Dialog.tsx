@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { type ReactNode, useLayoutEffect, useRef } from "react";
+import { dragRegion } from "../ipc/window";
+import { WindowButtons } from "./WindowButtons";
 
 interface DialogProps {
   open: boolean;
@@ -36,12 +38,22 @@ export function Dialog({ open, onClose, labelledBy, className, children }: Dialo
       ref={ref}
       className={className ? `dialog ${className}` : "dialog"}
       aria-labelledby={labelledBy}
+      // One that is rendered in the header is not a part of it to take the window by.
+      data-tauri-drag-region="false"
       onCancel={(event) => {
         event.preventDefault();
         onClose();
       }}
     >
-      {open && children}
+      {open && (
+        <>
+          {children}
+          {/* The top edge of the window: the one of the page is inert now, like all of it. */}
+          <div className="dialog__edge" {...dragRegion()}>
+            <WindowButtons />
+          </div>
+        </>
+      )}
     </dialog>
   );
 }

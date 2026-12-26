@@ -111,6 +111,7 @@
   --color-danger-surface: oklch(0.94 0.025 25);
   --color-warning: oklch(0.46 0.1 70);
   --color-warning-surface: oklch(0.95 0.04 85);
+  --color-window-close: oklch(0.52 0.19 27);
   --color-focus: oklch(0.215 0.006 70);
   --color-track: oklch(0 0 0 / 0.24);
   --state-hover: oklch(0 0 0 / 0.05);
@@ -231,6 +232,23 @@
     --motion-medium: 0s;
     --motion-light: 0s;
     --transition: 0s;
+  }
+}
+
+/* The height of what the page draws of the frame of the window, see WindowFrame in src/ipc/window.ts. */
+
+:root {
+  --window-bar: 0.5rem;
+}
+
+:root[data-frame="none"] {
+  --window-bar: 3.25rem;
+}
+
+/* The header has two rows there, the first of them only for the window. */
+@media (max-width: 36em) {
+  :root[data-frame="none"] {
+    --window-bar: 2.25rem;
   }
 }
 
@@ -651,14 +669,125 @@ input[type="range"]::-webkit-slider-thumb {
 .shell__header {
   grid-area: header;
   display: grid;
-  grid-template-columns: calc(var(--panel-width) + var(--space-2)) minmax(0, 26rem) minmax(max-content, 1fr);
+  grid-template-columns: calc(var(--panel-width) + var(--space-2)) minmax(0, 26rem) minmax(max-content, 1fr) auto;
   align-items: center;
-  padding-block: var(--space-2);
+  min-height: 3.25rem;
 }
 
 .shell[data-layout="narrow"] .shell__header {
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  gap: var(--space-2);
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  column-gap: var(--space-2);
+}
+
+/*
+ * The top edge of the window, where the page draws it. Between the actions and the buttons there is
+ * always a place to take the window by.
+ */
+
+.window-buttons {
+  display: flex;
+  height: var(--window-bar);
+  color: var(--color-text-soft);
+}
+
+.shell__header > .window-buttons {
+  margin: 0 calc(-1 * var(--space-2)) 0 2.5rem;
+}
+
+.window-button {
+  display: grid;
+  place-items: center;
+  width: 2.875rem;
+  padding: 0;
+  border: 1px solid transparent;
+  background: none;
+  transition: background var(--transition);
+}
+
+.window-button .icon {
+  width: 1rem;
+  height: 1rem;
+}
+
+.window-button:hover {
+  background: var(--state-hover);
+  color: var(--color-text);
+}
+
+.window-button:active {
+  background: var(--state-pressed);
+}
+
+.window-button--close:is(:hover, :active) {
+  background: var(--color-window-close);
+  color: oklch(1 0 0);
+}
+
+.window-button:focus-visible {
+  outline-offset: -0.25rem;
+}
+
+/* Fixed in the window, and not in a dialog that still moves to its place. */
+.dialog__edge {
+  position: fixed;
+  inset: 0 0 auto;
+  display: flex;
+  justify-content: flex-end;
+  height: var(--window-bar);
+  animation: dialog-edge-in var(--motion-medium) step-end;
+}
+
+@keyframes dialog-edge-in {
+  from {
+    visibility: hidden;
+  }
+}
+
+@media (max-width: 36em) {
+  :root[data-frame="none"] .shell__header {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-rows: var(--window-bar) 3.25rem;
+  }
+
+  :root[data-frame="none"] .shell__header > .window-buttons {
+    grid-area: 1 / 2 / auto / span 2;
+    justify-self: end;
+  }
+
+  :root[data-frame="none"] .shell__header > :not(.window-buttons, .visually-hidden) {
+    grid-row: 2;
+  }
+}
+
+/* Not seen on a Mac so far: room for the buttons of the system over the page. */
+:root[data-frame="buttons"] .shell__header {
+  padding-left: 4.5rem;
+}
+
+.screen {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.title-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 2rem;
+}
+
+.title-bar__name {
+  padding-left: var(--space-6);
+  font-family: var(--font-display);
+  font-size: var(--text-lg);
+  font-weight: var(--weight-heavy);
+  letter-spacing: -0.01em;
+}
+
+:root[data-frame="buttons"] .title-bar__name {
+  visibility: hidden;
 }
 
 .shell__title {
@@ -1932,7 +2061,7 @@ input[type="range"]::-webkit-slider-thumb {
 
 .dialog {
   width: min(36rem, calc(100vw - 2rem));
-  --dialog-top: max(1rem, 10vh);
+  --dialog-top: max(var(--window-bar) + 0.5rem, 10vh);
   max-height: calc(100dvh - var(--dialog-top) - 1rem);
   /* Anchored near the top, so the dialog grows downwards when a step adds content. */
   margin-block: var(--dialog-top) auto;
@@ -2458,8 +2587,9 @@ input[type="range"]::-webkit-slider-thumb {
 
 .setup {
   display: grid;
+  flex: 1;
   place-items: center;
-  height: 100%;
+  min-height: 0;
   overflow: hidden auto;
   padding: var(--space-8) var(--space-6);
 }

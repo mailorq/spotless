@@ -4,9 +4,11 @@ import { useKeptFocus } from "./app/keptFocus";
 import { useNoPinch } from "./app/noPinch";
 import { Shell } from "./app/Shell";
 import { applyTheme, useThemeStore } from "./app/theme";
+import { TitleBar } from "./app/TitleBar";
 import { FirstRun } from "./features/setup/FirstRun";
 import { useLocaleStore, useT } from "./i18n";
 import { useLocationStore } from "./state/location";
+import { connectWindow } from "./state/window";
 
 /** A quiet screen for the moment before the Rust side says where the library is. */
 function Starting() {
@@ -32,9 +34,15 @@ export function App() {
     applyTheme(useThemeStore.getState().theme);
     document.documentElement.lang = useLocaleStore.getState().locale;
     void useLocationStore.getState().load();
+    const connected = connectWindow();
+    return () => void connected.then((stop) => stop());
   }, []);
 
   if (location?.state === "open") return <Shell />;
-  if (location === null && loadError === null) return <Starting />;
-  return <FirstRun />;
+  return (
+    <div className="screen">
+      <TitleBar />
+      {location === null && loadError === null ? <Starting /> : <FirstRun />}
+    </div>
+  );
 }

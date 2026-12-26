@@ -141,10 +141,17 @@ fn create_main_window(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>
         .iter()
         .find(|window| window.label == "main")
         .ok_or("the main window is not configured")?;
-    WebviewWindowBuilder::from_config(app.handle(), config)?
+    let window = WebviewWindowBuilder::from_config(app.handle(), config)?
         .on_permission_request(|_, _| PermissionResponse::Deny)
-        .on_download(|_, _| false)
-        .build()?;
+        .on_download(|_, _| false);
+    // The header of the page is the top of the window, see `windowFrame` in src/ipc/window.ts.
+    #[cfg(windows)]
+    let window = window.decorations(false);
+    #[cfg(target_os = "macos")]
+    let window = window
+        .title_bar_style(tauri::TitleBarStyle::Overlay)
+        .hidden_title(true);
+    window.build()?;
     Ok(())
 }
 

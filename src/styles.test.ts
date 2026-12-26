@@ -148,6 +148,11 @@ describe.each(["light", "dark"] as const)("the %s theme", (name) => {
     expect(least([solid("--color-warning")], [solid("--color-warning-surface")])).toBeGreaterThanOrEqual(4.5);
   });
 
+  it("keeps the buttons of the window readable, on the ground and on the red of the one that closes it", () => {
+    expect(least([solid("--color-text-soft")], touched(ground))).toBeGreaterThanOrEqual(4.5);
+    expect(least([oklch(1, 0, 0)], [solid("--color-window-close")])).toBeGreaterThanOrEqual(4.5);
+  });
+
   it("sets the lights apart from the surface they fade into", () => {
     expect(least(lights("view"), [solid("--color-surface")])).toBeGreaterThanOrEqual(1.4);
   });

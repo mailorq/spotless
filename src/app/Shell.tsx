@@ -10,12 +10,14 @@ import { SearchField } from "../features/search/SearchField";
 import { SettingsButton } from "../features/settings/SettingsButton";
 import { ToolsDialog } from "../features/tools/ToolsDialog";
 import { useT } from "../i18n";
+import { dragRegion } from "../ipc/window";
 import { connectLibrary, useBrowseStore, viewKey } from "../state/browse";
 import { connectImport } from "../state/import";
 import { useLocationStore } from "../state/location";
 import { connectPlayer, usePlayerStore } from "../state/player";
 import { connectTools } from "../state/tools";
 import { Icon } from "../ui/Icon";
+import { WindowButtons } from "../ui/WindowButtons";
 import { type Layout, useLayout } from "./layout";
 import { Notices } from "./Notices";
 import { OpenView } from "./OpenView";
@@ -125,7 +127,7 @@ export function Shell() {
       >
         {t("app.skip")}
       </a>
-      <header className="shell__header">
+      <header className="shell__header" {...dragRegion()}>
         {layout === "narrow" && (
           <button
             id="library-toggle"
@@ -146,6 +148,7 @@ export function Shell() {
           <ImportButton compact={layout === "narrow"} />
           <SettingsButton />
         </div>
+        <WindowButtons />
       </header>
       <nav
         id="library-panel"

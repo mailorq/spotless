@@ -5,6 +5,11 @@ export type Plural = Partial<Record<Intl.LDMLPluralRule, string>> & { other: str
 
 const en = {
   "app.title": "Spotless",
+  "window.buttons": "Window",
+  "window.minimize": "Minimize window",
+  "window.maximize": "Maximize window",
+  "window.restore": "Restore window",
+  "window.close": "Close window",
   "app.skip": "Skip to the open list",
   "common.close": "Close",
   "common.cancel": "Cancel",
