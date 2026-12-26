@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The contrast of the tokens, for the light of every cover there can be.
-import { readFileSync } from "node:fs";
+// The contrast of the tokens, for the light of every cover there can be, and what may move.
+import { globSync, readFileSync } from "node:fs";
 import { MAX_CHROMA, TONES } from "./ui/light";
 
 type Rgb = [number, number, number];
@@ -150,6 +150,30 @@ describe.each(["light", "dark"] as const)("the %s theme", (name) => {
 
   it("sets the lights apart from the surface they fade into", () => {
     expect(least(lights("view"), [solid("--color-surface")])).toBeGreaterThanOrEqual(1.4);
+  });
+});
+
+describe("what moves", () => {
+  it("is never pulled past its end", () => {
+    expect(block("\n*").get("overscroll-behavior")).toBe("none");
+    expect(css.match(/overscroll-behavior/g)).toHaveLength(1);
+  });
+
+  it("is a list along its axis, never to the side", () => {
+    const rules = [...css.matchAll(/^\s*overflow(?:-[xy]|-inline|-block)?: ([^;]+);/gm)].map(([rule]) => rule.trim());
+    expect(rules).toContain("overflow: hidden auto;");
+    expect(new Set(rules)).toEqual(new Set(["overflow: hidden;", "overflow: clip;", "overflow: hidden auto;"]));
+    for (const file of globSync("src/**/*.tsx")) {
+      expect(readFileSync(file, "utf8"), file).not.toMatch(/\boverflow[XY]?:/);
+    }
+  });
+
+  it("is not the page, which has the size of the window and cannot be enlarged by a pinch", () => {
+    expect(block("\nhtml,\nbody,\n#root").get("height")).toBe("100%");
+    expect(block("\nhtml").get("overflow")).toBe("hidden");
+    expect(block("\nhtml").get("touch-action")).toBe("pan-x pan-y");
+    expect(block("\nbody").get("overflow")).toBe("clip");
+    expect(css).not.toMatch(/height: 100d?vh/);
   });
 });
 
