@@ -14,10 +14,12 @@ import { dragRegion } from "../ipc/window";
 import { connectLibrary, useBrowseStore, viewKey } from "../state/browse";
 import { connectImport } from "../state/import";
 import { useLocationStore } from "../state/location";
+import { usePanels } from "../state/panels";
 import { connectPlayer, usePlayerStore } from "../state/player";
 import { connectTools } from "../state/tools";
 import { Icon } from "../ui/Icon";
 import { WindowButtons } from "../ui/WindowButtons";
+import { Divider, usePanelWidths } from "./Divider";
 import { type Layout, useLayout } from "./layout";
 import { Notices } from "./Notices";
 import { OpenView } from "./OpenView";
@@ -58,6 +60,11 @@ export function Shell() {
   const queueOpen = queueChoice?.layout === layout ? queueChoice.open : layout === "wide" && queued;
   const [drawerChoice, setDrawerChoice] = useState(false);
   const drawerOpen = layout === "narrow" && drawerChoice;
+  // The window decides about the covers where it has no room for more, the user where it has.
+  const covers = usePanels((store) => store.covers);
+  const collapsed = layout === "medium" || (layout === "wide" && covers);
+  const shellRef = useRef<HTMLDivElement>(null);
+  usePanelWidths(shellRef, layout === "wide", queueOpen);
   const focusAfterOpen = useRef<string | null>(null);
   const nowLight = useNowLight();
   useShortcuts();
@@ -113,7 +120,12 @@ export function Shell() {
   };
 
   return (
-    <div className="shell" data-layout={layout} style={lightStyle("now", nowLight)}>
+    <div
+      ref={shellRef}
+      className={collapsed ? "shell shell--covers" : "shell"}
+      data-layout={layout}
+      style={lightStyle("now", nowLight)}
+    >
       <a
         className="skip-link"
         href="#main"
@@ -158,14 +170,16 @@ export function Shell() {
         onKeyDown={onPanelKey}
       >
         <LibraryPanel
-          collapsed={layout === "medium"}
+          collapsed={collapsed}
           onNavigate={layout === "narrow" ? () => setDrawerChoice(false) : undefined}
         />
       </nav>
+      {layout === "wide" && <Divider panel="library" queueOpen={queueOpen} />}
       {drawerOpen && <div className="scrim" aria-hidden="true" onClick={closeDrawer} />}
       <main id="main" className="shell__main" aria-labelledby="view-title empty-title" tabIndex={-1}>
         <OpenView />
       </main>
+      {layout === "wide" && queueOpen && <Divider panel="queue" queueOpen />}
       {queueOpen && <QueuePanel onDismiss={layout === "wide" ? undefined : closeQueue} />}
       <PlayerBar queueOpen={queueOpen} onToggleQueue={toggleQueue} compact={layout === "narrow"} />
       <Notices />

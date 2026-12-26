@@ -12,6 +12,7 @@ import { useBrowseStore } from "./state/browse";
 import { useImportStore } from "./state/import";
 import { useAlbums, useArtists, usePlaylists } from "./state/library";
 import { useLocationStore } from "./state/location";
+import { usePanels } from "./state/panels";
 import { usePlayerStore } from "./state/player";
 import { usePlaylistDialogs } from "./state/playlistDialogs";
 import { clearSearch } from "./state/search";
@@ -112,6 +113,7 @@ describe("App", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     usePlayerStore.setState({ state: null, queue: null });
+    usePanels.setState({ library: null, covers: false, queue: null });
     Reflect.deleteProperty(window, "matchMedia");
     useLocaleStore.setState({ locale: "en" });
     useBrowseStore.setState({ view: { kind: "all" } });
@@ -388,6 +390,50 @@ describe("App", () => {
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
     fireEvent.keyDown(document.activeElement!, { key: "f", ctrlKey: true });
     expect(field).not.toHaveFocus();
+    await settle();
+  });
+
+  it("has a divider in each gap of a wide window, in the order of the areas", async () => {
+    vi.mocked(library.tracks).mockImplementation(pagesOf(tracks(3)));
+    queueUp("t0", "t1");
+    render(<App />);
+    await flush();
+    const areas = [...document.querySelectorAll("#library-panel, .divider, #main, #queue-panel")];
+    expect(areas.map((area) => area.id || area.getAttribute("aria-label"))).toEqual([
+      "library-panel",
+      "Width of the library",
+      "main",
+      "Width of the queue",
+      "queue-panel",
+    ]);
+    fireEvent.click(screen.getByRole("button", { name: "Hide the queue" }));
+    expect(screen.getAllByRole("separator")).toHaveLength(1);
+    await settle();
+  });
+
+  it.each(["medium", "narrow"] as const)("has no dividers in a %s window, whatever was chosen in a wide one", async (layout) => {
+    usePanels.setState({ library: 20, covers: true, queue: 28 });
+    setWidth(layout);
+    vi.mocked(library.tracks).mockImplementation(pagesOf(tracks(3)));
+    render(<App />);
+    await flush();
+    fireEvent.click(screen.getByRole("button", { name: "Show the queue" }));
+    expect(screen.queryByRole("separator")).toBeNull();
+    // The window decides about the covers there.
+    expect(document.querySelectorAll(".panel--collapsed")).toHaveLength(layout === "medium" ? 1 : 0);
+    expect(document.querySelector<HTMLElement>(".shell")!.style.getPropertyValue("--panel-width")).toBe("");
+    await settle();
+  });
+
+  it("shows only the covers of the library when the user wants it", async () => {
+    render(<App />);
+    await flush();
+    const divider = screen.getByRole("separator", { name: "Width of the library" });
+    fireEvent.keyDown(divider, { key: "Enter" });
+    expect(document.querySelector(".panel--collapsed")).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /All tracks/ })).toBeInTheDocument();
+    fireEvent.keyDown(divider, { key: "Enter" });
+    expect(document.querySelector(".panel--collapsed")).toBeNull();
     await settle();
   });
 

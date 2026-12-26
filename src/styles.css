@@ -649,6 +649,61 @@ input[type="range"]::-webkit-slider-thumb {
     "player";
 }
 
+/*
+ * The gaps beside the view, by which the library and the queue get another width. They are as wide
+ * as the gap, so that no scroll bar and no row is under them, and show a line while they are used.
+ */
+
+.divider {
+  position: relative;
+  width: var(--space-2);
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.divider--library {
+  grid-area: nav;
+  justify-self: end;
+}
+
+.divider--queue {
+  grid-area: queue;
+  justify-self: start;
+}
+
+.divider::before {
+  content: "";
+  position: absolute;
+  inset: var(--radius-lg) 0;
+  width: 2px;
+  margin-inline: auto;
+  border-radius: var(--radius-full);
+  background: var(--color-border-strong);
+  opacity: 0;
+  transition: opacity var(--transition);
+}
+
+.divider:is(:hover, :focus-visible)::before,
+.divider--moving::before {
+  opacity: 1;
+}
+
+.divider:focus-visible {
+  outline: none;
+}
+
+.divider:focus-visible::before {
+  background: var(--color-focus);
+}
+
+@media (forced-colors: active) {
+  .divider::before,
+  .divider:focus-visible::before {
+    background: Highlight;
+    forced-color-adjust: none;
+  }
+}
+
 .skip-link {
   position: absolute;
   top: var(--space-2);
@@ -799,7 +854,7 @@ input[type="range"]::-webkit-slider-thumb {
   letter-spacing: -0.01em;
 }
 
-.shell[data-layout="medium"] .shell__title {
+.shell--covers .shell__title {
   padding: 0 var(--space-2) 0 0;
   font-size: var(--text-md);
   text-align: center;
@@ -810,6 +865,11 @@ input[type="range"]::-webkit-slider-thumb {
   align-items: center;
   justify-content: flex-end;
   gap: var(--space-1);
+  padding-left: var(--space-3);
+}
+
+.shell[data-layout="narrow"] .shell__actions {
+  padding-left: 0;
 }
 
 /* The search field of the header. */

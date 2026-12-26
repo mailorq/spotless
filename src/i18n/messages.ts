@@ -25,6 +25,12 @@ const en = {
   "nav.artists": "Artists",
   "nav.loading": "Loading…",
   "nav.failed": "The list could not be loaded. Select to try again.",
+  "divider.library": "Width of the library",
+  "divider.queue": "Width of the queue",
+  "divider.covers": "Covers only",
+  "divider.hint":
+    "The left and right arrow keys move the divider, with Shift in larger steps. Home and End go to the limits, Delete restores the width.",
+  "divider.libraryHint": "Enter shows only the covers of the library, and opens it again.",
   "wall.back": "Back to the albums",
   "wall.hint": "The arrow keys, Home and End move between the albums, Enter opens one.",
   "card.playlist": "Playlist",
