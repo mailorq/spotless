@@ -159,9 +159,15 @@ describe.each(["light", "dark"] as const)("the %s theme", (name) => {
 });
 
 describe("what moves", () => {
-  it("is never pulled past its end", () => {
-    expect(block("\n*").get("overscroll-behavior")).toBe("none");
-    expect(css.match(/overscroll-behavior/g)).toHaveLength(1);
+  it("is never pulled past its end, and only that, or the wheel would not reach the list over a cover", () => {
+    const blocks = [...css.matchAll(/([^{}]*)\{([^{}]*)\}/g)].map(([, selector, rules]) => ({
+      selector: selector!.replace(/\/\*.*?\*\//gs, "").trim(),
+      scrolls: rules!.includes("overflow: hidden auto;"),
+      held: rules!.includes("overscroll-behavior: none;"),
+    }));
+    const held = blocks.filter((rule) => rule.held).map((rule) => rule.selector);
+    expect(held).toEqual(["html", "textarea", ...blocks.filter((rule) => rule.scrolls).map((rule) => rule.selector)]);
+    expect(css.match(/overscroll-behavior/g)).toHaveLength(held.length);
   });
 
   it("is a list along its axis, never to the side", () => {

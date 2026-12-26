@@ -260,24 +260,26 @@
   box-sizing: border-box;
 }
 
-/*
- * Only what is scrolled moves, along its axis and up to its ends. The web view would let a touchpad
- * pull the page and every scroller past their ends and to the sides, also with nothing to scroll.
- */
-* {
-  overscroll-behavior: none;
-}
-
 html,
 body,
 #root {
   height: 100%;
 }
 
-/* Without a pinch, which would enlarge the page like a picture that can be pushed around. */
+/*
+ * Only lists move, along their axis and up to their ends. The web view would let a touchpad pull the
+ * page and every scroller past their ends and to the sides, also with nothing to scroll. The page and
+ * each scroller say so for themselves: a cover or a cut title that said it too would keep the wheel
+ * from the list around it. A pinch would enlarge the page like a picture that can be pushed around.
+ */
 html {
   overflow: hidden;
+  overscroll-behavior: none;
   touch-action: pan-x pan-y;
+}
+
+textarea {
+  overscroll-behavior: none;
 }
 
 body {
@@ -1260,6 +1262,7 @@ input[type="range"]::-webkit-slider-thumb {
   flex: 1;
   min-height: 0;
   overflow: hidden auto;
+  overscroll-behavior: none;
   padding: 0 var(--space-2) var(--space-2);
 }
 
@@ -1415,6 +1418,7 @@ input[type="range"]::-webkit-slider-thumb {
   flex: 1;
   min-height: 0;
   overflow: hidden auto;
+  overscroll-behavior: none;
   scroll-timeline: --view-scroll;
   container-type: inline-size;
   /* The list keeps its rows in place itself when what is above them changes its height. */
@@ -2127,6 +2131,7 @@ input[type="range"]::-webkit-slider-thumb {
   margin-block: var(--dialog-top) auto;
   padding: var(--space-6);
   overflow: hidden auto;
+  overscroll-behavior: none;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
   background: var(--color-overlay);
@@ -2448,6 +2453,7 @@ input[type="range"]::-webkit-slider-thumb {
 .files {
   max-height: 14rem;
   overflow: hidden auto;
+  overscroll-behavior: none;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
   background: var(--color-surface);
@@ -2519,6 +2525,7 @@ input[type="range"]::-webkit-slider-thumb {
 .picker {
   max-height: min(24rem, 45vh);
   overflow: hidden auto;
+  overscroll-behavior: none;
 }
 
 .picker__new,
@@ -2651,6 +2658,7 @@ input[type="range"]::-webkit-slider-thumb {
   place-items: center;
   min-height: 0;
   overflow: hidden auto;
+  overscroll-behavior: none;
   padding: var(--space-8) var(--space-6);
 }
 
@@ -3005,6 +3013,7 @@ input[type="range"]::-webkit-slider-thumb {
   min-height: 0;
   margin-left: var(--space-2);
   overflow: hidden auto;
+  overscroll-behavior: none;
   padding: var(--space-4);
   border-radius: var(--radius-lg);
   background: linear-gradient(to bottom, var(--now-light), transparent 26rem), var(--color-surface);
