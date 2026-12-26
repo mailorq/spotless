@@ -4,7 +4,7 @@ Date verified: 2026-12-26 (MDN browser-compat-data, main branch; Microsoft Learn
 
 ## Context
 
-The application has no colour of its own beside the covers, which are the only pictures in it. The window is used all day next to other programs, in both themes, and from 800x520 up to a full screen, with the text up to twice as large.
+Beside its mark (decision 0027) the application has no colour of its own, and the covers are the only pictures in it. The window is used all day next to other programs, in both themes, and from 800x520 up to a full screen, with the text up to twice as large.
 
 ## Finding
 
