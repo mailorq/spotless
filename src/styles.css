@@ -42,8 +42,10 @@
 /* Design tokens. Components use only these names; the values change per theme below. */
 :root {
   color-scheme: light dark;
-  --font-text: "Segoe UI Variable Text", system-ui, "Segoe UI", -apple-system, sans-serif;
-  --font-display: "Segoe UI Variable Display", system-ui, "Segoe UI", -apple-system, sans-serif;
+  /* Titles, names and buttons have the display font, everything that is read the text one. The
+     system fonts stand in for the scripts that the bundled ones do not have. */
+  --font-text: "Manrope Variable", "Segoe UI Variable Text", system-ui, "Segoe UI", -apple-system, sans-serif;
+  --font-display: "Montserrat Variable", "Segoe UI Variable Display", system-ui, "Segoe UI", -apple-system, sans-serif;
   font-family: var(--font-text);
   font-size: 100%;
   line-height: var(--leading-body);
@@ -381,6 +383,7 @@ select {
   border: 1px solid var(--color-border-strong);
   border-radius: var(--radius-full);
   background: transparent;
+  font-family: var(--font-display);
   font-size: var(--text-sm);
   font-weight: var(--weight-strong);
   line-height: var(--leading-tight);
@@ -1300,6 +1303,7 @@ input[type="range"]::-webkit-slider-thumb {
   align-items: flex-end;
   padding: 0 var(--space-2) var(--space-1);
   color: var(--color-text-muted);
+  font-family: var(--font-display);
   font-size: var(--text-xs);
   font-weight: var(--weight-strong);
 }
@@ -1597,6 +1601,7 @@ input[type="range"]::-webkit-slider-thumb {
 /* The heights of these lines are part of those of the rows (`TEXT_REM` in useWall.ts). */
 .tile__title {
   margin-top: 0.625rem;
+  font-family: var(--font-display);
   font-size: var(--text-md);
   font-weight: var(--weight-strong);
   line-height: 1.35;
@@ -2257,6 +2262,7 @@ input[type="range"]::-webkit-slider-thumb {
 .dialog__subtitle {
   margin: 0 0 var(--space-2);
   padding: 0;
+  font-family: var(--font-display);
   font-size: var(--text-sm);
   font-weight: var(--weight-strong);
 }
@@ -2287,6 +2293,7 @@ input[type="range"]::-webkit-slider-thumb {
 
 .details__track {
   margin: 0 0 var(--space-4);
+  font-family: var(--font-display);
   font-weight: var(--weight-strong);
   overflow-wrap: anywhere;
 }
@@ -2475,6 +2482,7 @@ input[type="range"]::-webkit-slider-thumb {
 }
 
 .choice__label {
+  font-family: var(--font-display);
   font-weight: var(--weight-strong);
 }
 
@@ -2811,6 +2819,7 @@ input[type="range"]::-webkit-slider-thumb {
 
 .settings__heading {
   margin: 0 0 var(--space-3);
+  font-family: var(--font-display);
   font-size: var(--text-md);
   font-weight: var(--weight-strong);
 }
@@ -2941,6 +2950,7 @@ input[type="range"]::-webkit-slider-thumb {
 }
 
 .player__title {
+  font-family: var(--font-display);
   font-weight: var(--weight-strong);
 }
 
@@ -3106,6 +3116,7 @@ input[type="range"]::-webkit-slider-thumb {
 .queue__heading {
   margin: var(--space-6) 0 var(--space-2);
   color: var(--color-text-soft);
+  font-family: var(--font-display);
   font-size: var(--text-sm);
   font-weight: var(--weight-strong);
 }
@@ -3146,6 +3157,7 @@ input[type="range"]::-webkit-slider-thumb {
 }
 
 .queue__row--current .queue__track {
+  font-family: var(--font-display);
   font-size: var(--text-lg);
   font-weight: var(--weight-heavy);
 }

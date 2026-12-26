@@ -65,6 +65,17 @@ function least(first: readonly Rgb[], second: readonly Rgb[]): number {
   return lowest;
 }
 
+it.each([
+  ["--font-text", "manrope"],
+  ["--font-display", "montserrat"],
+])("%s begins with a bundled font that has Cyrillic letters", (token, name) => {
+  const faces = readFileSync(`node_modules/@fontsource-variable/${name}/wght.css`, "utf8");
+  const family = /^"([^"]+)"/.exec(base.get(token) ?? "")?.[1];
+  expect(faces.match(/font-family: '([^']+)'/)?.[1]).toBe(family);
+  expect(faces).toMatch(/unicode-range: [^;]*U\+400-45F/);
+  expect(readFileSync("src/main.tsx", "utf8")).toContain(`import "@fontsource-variable/${name}/wght.css";`);
+});
+
 describe.each(["light", "dark"] as const)("the %s theme", (name) => {
   const tokens = themes[name];
   const number = (token: string) => {

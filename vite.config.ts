@@ -11,7 +11,8 @@ export default defineConfig({
     strictPort: true,
     watch: { ignored: ["**/target/**", "**/src-tauri/**"] },
   },
-  build: { outDir: "dist", target: "es2022" },
+  // A small file would become a data URL, and the content security policy takes no font from one.
+  build: { outDir: "dist", target: "es2022", assetsInlineLimit: 0 },
   test: {
     environment: "jsdom",
     globals: true,

@@ -2,6 +2,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import viteConfig from "../vite.config.ts";
 
 const read = (path) => readFileSync(resolve(process.cwd(), path), "utf8");
 const tauriConfig = JSON.parse(read("src-tauri/tauri.conf.json"));
@@ -45,6 +46,10 @@ describe("Tauri security configuration", () => {
   it("pins the production and development CSP exactly", () => {
     expect(tauriConfig.app.security.csp).toBe(PRODUCTION_CSP);
     expect(tauriConfig.app.security.devCsp).toBe(DEVELOPMENT_CSP);
+  });
+
+  it("gets no asset as a data URL, from which the CSP takes no font", () => {
+    expect(viteConfig.build.assetsInlineLimit).toBe(0);
   });
 
   it("allows no security overrides", () => {
