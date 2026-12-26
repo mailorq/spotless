@@ -4,7 +4,7 @@ import { useTrackList, type View } from "../state/browse";
 import { useAlbums, useLibraryStore } from "../state/library";
 import { usePlayerStore } from "../state/player";
 import { album, artist, track } from "../test-fixtures";
-import { type Light, toneOf, TONES } from "../ui/light";
+import { type Light, OWN_RECORD, toneOf, TONES } from "../ui/light";
 import { lightStyle, useNowLight, useViewLight } from "./windowLight";
 
 vi.mock("../ipc/library", () => ({ MAX_PAGE: 500, library: {} }));
@@ -36,7 +36,7 @@ function play(id: string | null, albumId: string | null = null) {
 beforeEach(() => {
   play(null);
   useAlbums.setState({ items: [], complete: true, error: null });
-  useTrackList.setState({ items: [] });
+  useTrackList.setState({ items: [], complete: false });
 });
 
 describe("the light of the window", () => {
@@ -57,6 +57,8 @@ describe("the light of the window", () => {
   it("falls on the wall and on all tracks from what plays, else from the first cover in them", () => {
     expect(light({ kind: "albums" })).toEqual(QUIET);
     expect(light({ kind: "all" })).toEqual(QUIET);
+    act(() => useTrackList.setState({ complete: true }));
+    expect(light({ kind: "all" })).toEqual(toneFor(OWN_RECORD));
     act(() => {
       useAlbums.setState({ items: [album("al5"), album("al6")] });
       useTrackList.setState({ items: [{ id: "x", track: track("x", { albumId: "al8" }), item: null }] });

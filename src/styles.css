@@ -558,14 +558,23 @@ input[type="range"]::-webkit-slider-thumb {
  * columns of the header follow those below it.
  */
 
-.shell {
-  position: relative;
-  display: grid;
+.shell,
+.setup {
   --now-light: oklch(var(--now-lightness) min(var(--now-chroma, 0), var(--now-limit)) var(--now-hue, 0));
   --now-ink: oklch(var(--ink-lightness) min(var(--now-chroma, 0), var(--ink-limit)) var(--now-hue, 0));
+  background: linear-gradient(
+    to top,
+    color-mix(in srgb, var(--now-light) var(--light-on-ground), var(--color-bg)),
+    var(--color-bg) 20rem
+  );
   transition:
     --now-light var(--motion-light) linear,
     --now-ink var(--motion-light) linear;
+}
+
+.shell {
+  position: relative;
+  display: grid;
   grid-template-columns: calc(var(--panel-width) + var(--space-2)) minmax(0, 1fr) auto;
   grid-template-rows: auto minmax(0, 1fr) var(--player-height);
   grid-template-areas:
@@ -575,11 +584,6 @@ input[type="range"]::-webkit-slider-thumb {
   height: 100vh;
   height: 100dvh;
   padding: 0 var(--space-2);
-  background: linear-gradient(
-    to top,
-    color-mix(in srgb, var(--now-light) var(--light-on-ground), var(--color-bg)),
-    var(--color-bg) 20rem
-  );
 }
 
 .shell[data-layout="medium"] {
@@ -1781,6 +1785,19 @@ input[type="range"]::-webkit-slider-thumb {
   height: 3rem;
 }
 
+.open-view:has(> .empty--library) {
+  background: linear-gradient(to bottom, var(--view-light), transparent 75%);
+}
+
+.empty__record {
+  width: 10rem;
+  margin-bottom: var(--space-2);
+}
+
+.empty__record .cover {
+  box-shadow: var(--shadow-cover);
+}
+
 .empty__title {
   margin: 0;
   font-family: var(--font-display);
@@ -1790,7 +1807,7 @@ input[type="range"]::-webkit-slider-thumb {
 
 .empty__text {
   margin: 0 0 var(--space-2);
-  color: var(--color-text-muted);
+  color: var(--color-text-soft);
 }
 
 /* Context menu. */
@@ -2450,24 +2467,23 @@ input[type="range"]::-webkit-slider-thumb {
 }
 
 .setup__art {
+  width: 6rem;
+  margin-bottom: var(--space-5);
+}
+
+.setup__art--warning {
   display: grid;
   place-items: center;
   width: 3.5rem;
   height: 3.5rem;
-  margin-bottom: var(--space-5);
   border-radius: var(--radius-lg);
-  background: var(--color-selected);
-  color: var(--color-accent);
-}
-
-.setup__art .icon {
-  width: 1.75rem;
-  height: 1.75rem;
-}
-
-.setup__art--warning {
   background: var(--color-warning-surface);
   color: var(--color-warning);
+}
+
+.setup__art--warning .icon {
+  width: 1.75rem;
+  height: 1.75rem;
 }
 
 .setup__title {

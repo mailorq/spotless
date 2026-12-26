@@ -4,7 +4,7 @@ import type { View } from "../state/browse";
 import { useTrackList } from "../state/browse";
 import { useAlbums, useLibraryStore } from "../state/library";
 import { usePlayerStore } from "../state/player";
-import { type Light, toneOf, TONES } from "../ui/light";
+import { type Light, OWN_RECORD, toneOf, TONES } from "../ui/light";
 import { useLight } from "../ui/useLight";
 
 /** What has no colour to give: the window before anything plays. */
@@ -34,6 +34,7 @@ export function useNowLight(): Light {
 export function useViewLight(view: View): Light {
   const first = useTrackList((store) => store.items[0]?.track);
   const firstAlbum = useAlbums((store) => store.items[0]);
+  const nothing = useTrackList((store) => store.complete && store.items.length === 0);
   const { id, track } = useCurrentTrack();
   let cover: string | null | undefined;
   let seed: string | null;
@@ -60,6 +61,7 @@ export function useViewLight(view: View): Light {
       } else {
         cover = first?.cover;
         seed = first ? (first.albumId ?? first.id) : null;
+        if (view.kind === "all" && nothing) seed = OWN_RECORD;
       }
   }
   return useLight(cover, seed === null ? QUIET : TONES[toneOf(seed)]!);

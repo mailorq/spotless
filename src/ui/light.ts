@@ -51,6 +51,9 @@ export function toneOf(seed: string): number {
   return (hash >>> 0) % TONES.length;
 }
 
+/** The id of the record that the window shows while there is no other: at the first start and in an empty library. */
+export const OWN_RECORD = "spotless";
+
 /** The light of a picture given as RGBA pixels: that of the hue with the most colour in it. */
 export function lightOf(pixels: ArrayLike<number>): Light {
   const count = Math.floor(pixels.length / 4);
