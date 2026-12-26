@@ -4,7 +4,7 @@ Date verified: 2026-12-26 (MDN browser-compat-data, main branch; Microsoft Learn
 
 ## Context
 
-The application has no colour of its own beside the covers, which are the only pictures in it. The window is used all day next to other programs, in both themes, and from 640x520 up to a full screen.
+The application has no colour of its own beside the covers, which are the only pictures in it. The window is used all day next to other programs, in both themes, and from 800x520 up to a full screen, with the text up to twice as large.
 
 ## Finding
 
@@ -70,7 +70,7 @@ Widths:
 
 - A divider lies in each gap beside the view. The library gets 14 to 26 rem or only its covers, the queue 16 to 30 rem, and the view keeps at least 24 rem.
 - The dividers move by the pointer and by the keys, as separators with a value. A double click or Delete restores the width.
-- The widths are kept in the storage of the web view, apart from what is shown: a small window narrows the queue and a large one gives the chosen width back.
+- The widths are kept in the storage of the web view, apart from what is shown: a small window narrows the queue and a large one gives the chosen width back, unless the library was given another width in the small one. The queue then stays as wide as it was seen.
 - They exist from 68.75 em on, where the three areas lie side by side. Below that the window decides: covers only, or a library that slides in.
 - During a drag only the widths in the shell change, once per frame, and they are not inherited. The tiles of the wall take their place and size from properties of the wall, so none of them renders.
 
