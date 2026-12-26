@@ -13,7 +13,7 @@ import { useT } from "../i18n";
 import { connectLibrary, useBrowseStore, viewKey } from "../state/browse";
 import { connectImport } from "../state/import";
 import { useLocationStore } from "../state/location";
-import { connectPlayer } from "../state/player";
+import { connectPlayer, usePlayerStore } from "../state/player";
 import { connectTools } from "../state/tools";
 import { Icon } from "../ui/Icon";
 import { type Layout, useLayout } from "./layout";
@@ -49,9 +49,11 @@ function focusFirst(selector: string) {
 export function Shell() {
   const { t } = useT();
   const layout = useLayout();
-  // A choice holds for the layout it was made in; the queue starts open only beside the list.
+  const queued = usePlayerStore(({ queue }) => queue !== null && (queue.current !== null || queue.upcomingTotal > 0));
+  // A choice holds for the layout it was made in. Without one the queue is open where it has a
+  // place of its own beside the list and something to show.
   const [queueChoice, setQueueChoice] = useState<{ open: boolean; layout: Layout } | null>(null);
-  const queueOpen = queueChoice?.layout === layout ? queueChoice.open : layout === "wide";
+  const queueOpen = queueChoice?.layout === layout ? queueChoice.open : layout === "wide" && queued;
   const [drawerChoice, setDrawerChoice] = useState(false);
   const drawerOpen = layout === "narrow" && drawerChoice;
   const focusAfterOpen = useRef<string | null>(null);

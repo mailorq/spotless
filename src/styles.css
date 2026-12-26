@@ -2605,7 +2605,16 @@ input[type="checkbox"] {
   overflow: auto;
   padding: var(--space-4);
   border-radius: var(--radius-lg);
-  background: var(--color-surface);
+  background: linear-gradient(to bottom, var(--now-light), transparent 26rem), var(--color-surface);
+  container-type: inline-size;
+  animation: queue-in var(--motion-medium) var(--ease-standard);
+}
+
+@keyframes queue-in {
+  from {
+    opacity: 0;
+    transform: translateX(1rem);
+  }
 }
 
 .queue:focus {
@@ -2619,7 +2628,7 @@ input[type="checkbox"] {
   z-index: var(--z-overlay);
   width: min(var(--queue-width), 100%);
   margin-left: 0;
-  background: var(--color-overlay);
+  background-color: var(--color-overlay);
   box-shadow: var(--shadow-overlay);
 }
 
@@ -2643,8 +2652,8 @@ input[type="checkbox"] {
 }
 
 .queue__heading {
-  margin: var(--space-4) 0 var(--space-2);
-  color: var(--color-text-muted);
+  margin: var(--space-6) 0 var(--space-2);
+  color: var(--color-text-soft);
   font-size: var(--text-sm);
   font-weight: var(--weight-strong);
 }
@@ -2656,21 +2665,53 @@ input[type="checkbox"] {
 }
 
 .queue__row {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
+  gap: var(--space-3);
+  margin-inline: calc(-1 * var(--space-2));
   padding: var(--space-1) var(--space-2);
   border-radius: var(--radius);
 }
 
-.queue__row:hover {
+.queue__row:not(.queue__row--current):hover {
   background: var(--state-hover);
 }
 
+.queue__row .icon-button:not(:hover, :focus-visible) {
+  color: var(--color-text-soft);
+}
+
+.queue__row--current {
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-4) var(--space-2);
+}
+
+.queue__row--current .cover {
+  grid-column: 1 / -1;
+  width: min(100%, 45vh);
+  box-shadow: var(--shadow-cover);
+}
+
 .queue__row--current .queue__track {
-  color: var(--now-ink);
-  font-weight: var(--weight-strong);
+  font-size: var(--text-lg);
+  font-weight: var(--weight-heavy);
+}
+
+.queue__row--current .queue__artist {
+  font-size: var(--text-md);
+}
+
+@container (min-width: 30rem) {
+  .queue__row--current {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: var(--space-4);
+  }
+
+  .queue__row--current .cover {
+    grid-column: auto;
+    width: min(14rem, 40vh);
+  }
 }
 
 .queue__text {
@@ -2686,13 +2727,14 @@ input[type="checkbox"] {
   white-space: nowrap;
 }
 
+/* The rows are scrolled over the light, on which the muted colour of other lists is too weak. */
 .queue__artist,
 .queue__more {
-  color: var(--color-text-muted);
+  color: var(--color-text-soft);
   font-size: var(--text-sm);
 }
 
 .queue .empty-state {
   margin: var(--space-4) 0 0;
-  color: var(--color-text-muted);
+  color: var(--color-text-soft);
 }

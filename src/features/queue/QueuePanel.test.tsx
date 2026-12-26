@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { mockConvertFileSrc } from "@tauri-apps/api/mocks";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { useKeptFocus } from "../../app/keptFocus";
 import { useLocaleStore } from "../../i18n";
@@ -70,6 +71,19 @@ describe("QueuePanel", () => {
     expect(within(next).getAllByRole("listitem")).toHaveLength(2);
     fireEvent.click(screen.getByRole("button", { name: "Remove First from the queue" }));
     expect(player.remove).toHaveBeenCalledWith(1);
+  });
+
+  it("shows the large cover of what plays and the small ones of what follows", () => {
+    mockConvertFileSrc("windows");
+    const byId = [track("t1", { cover: "c1" }), track("t2", { cover: "c2" }), track("t3")];
+    useLibraryStore.setState({ byId: new Map(byId.map((item) => [item.id, item])) });
+    const [current, ...upcoming] = entries(3);
+    usePlayerStore.setState({ state: null, queue: { current: current!, upcoming, upcomingTotal: upcoming.length } });
+    render(<QueuePanel />);
+    const pictures = (name: string) =>
+      [...screen.getByRole("region", { name }).querySelectorAll("img")].map((picture) => picture.getAttribute("src"));
+    expect(pictures("Now playing")).toEqual(["http://cover.localhost/c1"]);
+    expect(pictures("Next up")).toEqual(["http://cover.localhost/c2-small"]);
   });
 
   it("can be dismissed where it covers the list", () => {

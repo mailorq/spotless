@@ -12,6 +12,7 @@ import { useBrowseStore } from "./state/browse";
 import { useImportStore } from "./state/import";
 import { useAlbums, useArtists, usePlaylists } from "./state/library";
 import { useLocationStore } from "./state/location";
+import { usePlayerStore } from "./state/player";
 import { usePlaylistDialogs } from "./state/playlistDialogs";
 import { clearSearch } from "./state/search";
 import { useToolsStore } from "./state/tools";
@@ -101,9 +102,16 @@ function setWidth(layout: "wide" | "medium" | "narrow") {
   })) as unknown as typeof window.matchMedia;
 }
 
+/** Plays the first of the tracks and leaves the others in the queue. */
+function queueUp(...ids: string[]) {
+  const [current = null, ...upcoming] = ids.map((trackId, index) => ({ entryId: index + 1, trackId }));
+  usePlayerStore.setState({ queue: { current, upcoming, upcomingTotal: upcoming.length } });
+}
+
 describe("App", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    usePlayerStore.setState({ state: null, queue: null });
     Reflect.deleteProperty(window, "matchMedia");
     useLocaleStore.setState({ locale: "en" });
     useBrowseStore.setState({ view: { kind: "all" } });
@@ -166,6 +174,7 @@ describe("App", () => {
   });
 
   it("puts the regions in the order library, list, queue, player", async () => {
+    queueUp("a");
     render(<App />);
     await flush();
     const order = [
@@ -311,7 +320,36 @@ describe("App", () => {
     expect(screen.getByRole("dialog", { name: "Import a folder" })).toBeInTheDocument();
   });
 
+  it("opens the queue beside the list when something plays and folds it away when it runs out", async () => {
+    render(<App />);
+    await flush();
+    const shown = () => screen.queryByRole("complementary", { name: "Queue" });
+    expect(shown()).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Show the queue" })).toHaveAttribute("aria-expanded", "false");
+    act(() => queueUp("a", "b"));
+    expect(shown()).toBeInTheDocument();
+    act(() => within(shown()!).getAllByRole("button")[0]!.focus());
+    act(() => queueUp());
+    expect(shown()).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Show the queue" })).toHaveFocus();
+  });
+
+  it("keeps the queue as the user left it, whatever plays", async () => {
+    queueUp("a");
+    render(<App />);
+    await flush();
+    const shown = () => screen.queryByRole("complementary", { name: "Queue" });
+    fireEvent.click(screen.getByRole("button", { name: "Hide the queue" }));
+    act(() => queueUp());
+    act(() => queueUp("b"));
+    expect(shown()).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Show the queue" }));
+    act(() => queueUp());
+    expect(shown()).toHaveTextContent("The queue is empty");
+  });
+
   it("hides and shows the queue", async () => {
+    queueUp("a");
     render(<App />);
     expect(screen.getByRole("complementary", { name: "Queue" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Hide the queue" }));

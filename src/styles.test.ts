@@ -113,6 +113,10 @@ describe.each(["light", "dark"] as const)("the %s theme", (name) => {
     expect(least([solid("--color-text-soft")], lights(kind))).toBeGreaterThanOrEqual(4.5);
   });
 
+  it("keeps the rows of the queue readable over the light, also under the pointer", () => {
+    expect(least([solid("--color-text-soft")], touched(lights("now")))).toBeGreaterThanOrEqual(4.5);
+  });
+
   it("keeps the rows readable where the light of the header ends in them", () => {
     expect(least([solid("--color-text-muted")], touched(rowsOnLight))).toBeGreaterThanOrEqual(4.5);
   });
