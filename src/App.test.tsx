@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { App } from "./App";
 import { useLocaleStore } from "./i18n";
 import { listenToImport } from "./ipc/import";
@@ -17,7 +18,7 @@ import { usePlayerStore } from "./state/player";
 import { usePlaylistDialogs } from "./state/playlistDialogs";
 import { clearSearch } from "./state/search";
 import { useToolsStore } from "./state/tools";
-import { album, pagesOf, playlist, settle, tracks } from "./test-fixtures";
+import { album, deferred, pagesOf, playlist, settle, tracks } from "./test-fixtures";
 
 vi.mock("./ipc/player", () => ({
   MAX_QUEUE: 100_000,
@@ -562,6 +563,28 @@ describe("App before a library is open", () => {
     await screen.findByRole("heading", { level: 1, name: "Spotless" });
     expect(document.activeElement).toBe(screen.getByRole("main"));
     await settle();
+  });
+
+  it("keeps the buttons and the edge of a window without a frame on every screen", async () => {
+    const agent = vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Windows NT 10.0; Win64; x64)");
+    mockWindows("main");
+    mockIPC(() => false, { shouldMockEvents: true });
+    const answer = deferred<LibraryLocation>();
+    vi.mocked(locations.current).mockReturnValueOnce(answer.promise);
+    vi.mocked(locations.current).mockResolvedValue(open);
+    vi.mocked(locations.use).mockResolvedValue("opened");
+    const top = () => screen.getByRole("group", { name: "Window" }).closest("[data-tauri-drag-region='deep']");
+    const { unmount } = render(<App />);
+    expect(top()).toHaveClass("title-bar");
+    await act(async () => answer.resolve({ state: "notChosen", settingsLost: false }));
+    fireEvent.click(await screen.findByRole("button", { name: "Start" }));
+    await screen.findByRole("heading", { level: 1, name: "Spotless" });
+    expect(top()).toBe(screen.getByRole("banner"));
+    await settle();
+    unmount();
+    await settle();
+    agent.mockRestore();
+    clearMocks();
   });
 
   it("tries the recorded library again and opens it", async () => {

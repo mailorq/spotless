@@ -19,6 +19,7 @@ import {
   useSearchStore,
 } from "./search";
 import { selectOnly, useSelectionStore } from "./selection";
+import { openFromWall, useWallStore } from "./wall";
 
 vi.mock("../ipc/library", () => ({
   MAX_PAGE: 500,
@@ -272,6 +273,15 @@ describe("search", () => {
       expect(library.search).toHaveBeenCalledOnce();
       clearSearch();
       expect(view()).toEqual(all);
+    });
+
+    it("leads back to the results from an album that was open from the wall before", async () => {
+      openFromWall(album("al1"));
+      await search("blue");
+      expect(useWallStore.getState().opened).toBe("album:al1");
+      openFound({ kind: "album", album: album("al1") });
+      expect(useWallStore.getState().opened).toBeNull();
+      expect(store().opened).toBe("album:al1");
     });
 
     it("keeps an album that was opened from the results when the field is cleared", async () => {

@@ -41,6 +41,8 @@ describe("entry point", () => {
     });
     await settle();
     expect(screen.getByRole("heading", { level: 1, name: "Spotless" })).toBeInTheDocument();
+    // The stylesheet makes room for the edge of the window by this.
+    expect(document.documentElement.dataset.frame).toBe("system");
   });
 
   it("fails loudly when the root element is missing", async () => {
