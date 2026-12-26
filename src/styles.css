@@ -129,6 +129,7 @@
   --state-pressed: oklch(0 0 0 / 0.11);
   --scroll-thumb: oklch(0 0 0 / 0.28);
   --scrim: oklch(0 0 0 / 0.4);
+  --cover-edge: oklch(0.6 0 0 / 0.3);
   --cover-scrim: oklch(0 0 0 / 0.55);
   --cover-scrim-ink: oklch(1 0 0);
   --shadow-overlay: 0 0.75rem 2rem oklch(0 0 0 / 0.18), 0 0 0 1px oklch(0 0 0 / 0.05);
@@ -1168,11 +1169,25 @@ input[type="range"]::-webkit-slider-thumb {
   height: 100%;
 }
 
-/* The tone of a placeholder is gone there, and its edge with it. */
+/* The edge of a white cover on a white sheet, and of a black one on a dark sheet. */
+.cover::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px var(--cover-edge);
+  pointer-events: none;
+}
+
+/* The tone of a placeholder is gone there, and its edge with it. The record is a picture and stays. */
 @media (forced-colors: active) {
   .cover {
     outline: 1px solid CanvasText;
     outline-offset: -1px;
+  }
+
+  .cover__record {
+    forced-color-adjust: none;
   }
 }
 
