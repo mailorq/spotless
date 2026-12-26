@@ -2,16 +2,17 @@
 import { mockConvertFileSrc } from "@tauri-apps/api/mocks";
 import { act, fireEvent, render } from "@testing-library/react";
 import { libraryChanged } from "../state/changes";
-import { Cover, COVER_TONES, initialOf, toneOf } from "./Cover";
+import { Cover, initialOf } from "./Cover";
+import { toneOf, TONES } from "./light";
 
 describe("Cover", () => {
   it("gives an id the same tone every time and spreads ids over all tones", () => {
     expect(toneOf("al-1")).toBe(toneOf("al-1"));
     const tones = new Set(Array.from({ length: 200 }, (_, index) => toneOf(`album-${index}`)));
-    expect(tones.size).toBe(COVER_TONES);
+    expect(tones.size).toBe(TONES.length);
     for (const tone of tones) {
       expect(tone).toBeGreaterThanOrEqual(0);
-      expect(tone).toBeLessThan(COVER_TONES);
+      expect(tone).toBeLessThan(TONES.length);
     }
   });
 

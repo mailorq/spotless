@@ -3,19 +3,7 @@ import { useState, useSyncExternalStore } from "react";
 import { coverAddress } from "../ipc/covers";
 import { followLibrary, libraryVersion } from "../state/changes";
 import { Icon, type IconName } from "./Icon";
-
-/** Number of placeholder tones defined in the stylesheet (`.cover--tone-N`). */
-export const COVER_TONES = 8;
-
-/** A stable tone for an id (FNV-1a), so an album and its tracks always share one. */
-export function toneOf(seed: string): number {
-  let hash = 0x811c9dc5;
-  for (let index = 0; index < seed.length; index += 1) {
-    hash ^= seed.charCodeAt(index);
-    hash = Math.imul(hash, 0x01000193);
-  }
-  return (hash >>> 0) % COVER_TONES;
-}
+import { toneOf } from "./light";
 
 const segmenter = typeof Intl.Segmenter === "function" ? new Intl.Segmenter() : null;
 
@@ -42,13 +30,18 @@ interface CoverProps {
   accent?: boolean;
 }
 
+/** Changes when something in the library did, so what could not be read is worth another try. */
+export function useLibraryVersion(): number {
+  return useSyncExternalStore(followLibrary, libraryVersion);
+}
+
 /**
  * Lies over the placeholder, which stays in sight until the picture is there and when it cannot be
  * read. An import can make a missing file again under the same address, so each change of the
  * library gives a picture that failed another try.
  */
 function Picture({ address }: { address: string }) {
-  const version = useSyncExternalStore(followLibrary, libraryVersion);
+  const version = useLibraryVersion();
   const [failedAt, setFailedAt] = useState<number | null>(null);
   if (failedAt === version) return null;
   return (
