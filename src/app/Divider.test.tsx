@@ -244,6 +244,16 @@ describe("the dividers", () => {
     expect(widths()).toEqual(["26rem", "30rem"]);
   });
 
+  it("say no width beyond the most they say", () => {
+    render(<Areas />);
+    act(() => resizeWindow(1100));
+    for (const name of ["library", "queue"]) {
+      act(() => usePanels.setState(NONE));
+      press(name, "End");
+      expect(value(name)).toBe(Number(divider(name).getAttribute("aria-valuemax")));
+    }
+  });
+
   it("leave the focus where it is when they are taken by the pointer", () => {
     render(<Areas />);
     expect(fireEvent.mouseDown(divider("library"))).toBe(false);

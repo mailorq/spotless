@@ -171,7 +171,7 @@ export function Divider({ panel, queueOpen }: { panel: Panel; queueOpen: boolean
         aria-orientation="vertical"
         aria-controls={`${panel}-panel`}
         aria-valuemin={LIMITS[panel].least}
-        aria-valuemax={Math.floor(shown.most[panel])}
+        aria-valuemax={Math.round(shown.most[panel])}
         aria-valuenow={covers ? LIMITS.library.least : Math.round(shown[panel])}
         aria-valuetext={covers ? t("divider.covers") : undefined}
         onPointerDown={onPointerDown}
