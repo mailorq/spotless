@@ -67,7 +67,7 @@ describe("Cover", () => {
       const { container, rerender } = render(<Cover seed="al-1" size="row" cover="gone" />);
       fireEvent.error(pictureIn(container)!);
       expect(pictureIn(container)).toBeNull();
-      expect(container.querySelector("svg")).toBeInTheDocument();
+      expect(container.querySelector(".cover__record")).toBeInTheDocument();
       rerender(<Cover seed="al-1" size="row" cover="gone" />);
       expect(pictureIn(container)).toBeNull();
       rerender(<Cover seed="al-2" size="row" cover="c2" />);

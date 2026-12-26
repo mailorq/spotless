@@ -62,10 +62,12 @@ function Picture({ address, atOnce }: { address: string; atOnce: boolean }) {
 export function Cover({ seed, size, cover, round = false, glyph = "disc", letter, accent = false }: CoverProps) {
   const shape = round ? "cover--round" : "cover--square";
   const tone = accent ? "cover--accent" : `cover--tone-${toneOf(seed)}`;
+  const record = letter === undefined && glyph === "disc" && !accent;
   const address = cover ? coverAddress(cover, size === "view" || size === "tile" ? "large" : "small") : null;
   return (
     <span className={`cover cover--${size} ${shape} ${tone}`} aria-hidden="true">
-      {letter !== undefined ? <span className="cover__letter">{letter}</span> : <Icon name={glyph} />}
+      {letter !== undefined && <span className="cover__letter">{letter}</span>}
+      {letter === undefined && (record ? <span className="cover__record" /> : <Icon name={glyph} />)}
       {/* The key starts another picture afresh, without the failure of the one before it. */}
       {address !== null && <Picture key={address} address={address} atOnce={size === "view"} />}
     </span>
