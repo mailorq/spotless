@@ -211,9 +211,11 @@ describe("what moves", () => {
   });
 });
 
-it("takes clicks beside the open view while a cover flies", () => {
+it("takes clicks beside the open view while a cover flies, and covers nothing that lies over it", () => {
+  expect(css).toMatch(/\n:root \{\n {2}view-transition-name: none;/);
   expect(block("\n::view-transition").get("pointer-events")).toBe("none");
-  expect(block("\n:root:active-view-transition #main").get("pointer-events")).toBe("none");
+  const named = [...css.matchAll(/([^{}]*)\{\s*view-transition-name: ([a-z]+);\s*\}/g)].map(([, selector, name]) => [selector!.split("*/").at(-1)!.trim(), name]);
+  expect(named).toEqual([[":root", "none"], ["#main", "view"], [".queue--overlay", "queue"], [".toast", "toast"]]);
 });
 
 it("has one dark theme, chosen by the system or by the user", () => {

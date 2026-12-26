@@ -344,15 +344,27 @@ select {
 }
 
 /*
- * A cover on its way to another place, over the page that fades from one view to the next. The
- * pictures of the pages would take the clicks for the player and the window meanwhile. The open view
- * takes none, or the second press of a double click would meet what the new view has in that place.
+ * A cover on its way to another place, over the open view that fades into the next one. What has a
+ * name is shown by pictures and takes no clicks meanwhile, so the page around the view has none. What
+ * can lie over the view has one too, or the pictures would cover it.
  */
-::view-transition {
-  pointer-events: none;
+:root {
+  view-transition-name: none;
 }
 
-:root:active-view-transition #main {
+#main {
+  view-transition-name: view;
+}
+
+.queue--overlay {
+  view-transition-name: queue;
+}
+
+.toast {
+  view-transition-name: toast;
+}
+
+::view-transition {
   pointer-events: none;
 }
 
@@ -361,8 +373,8 @@ select {
   animation-timing-function: var(--ease-standard);
 }
 
-::view-transition-old(root),
-::view-transition-new(root) {
+::view-transition-old(view),
+::view-transition-new(view) {
   animation-duration: var(--motion-medium);
 }
 
