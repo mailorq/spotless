@@ -6,6 +6,7 @@ import { useSelectionStore } from "../../state/selection";
 import { Cover } from "../../ui/Cover";
 import { Icon } from "../../ui/Icon";
 import { hasCommand } from "../../ui/keys";
+import { PlayingBars } from "../player/PlayingBars";
 import { formatTime } from "../player/time";
 import { selectByClick } from "./rowSelection";
 
@@ -118,7 +119,7 @@ export const TrackRow = memo(function TrackRow({
     >
       {number !== null && (
         <span role="gridcell" className="tracks__number">
-          <span className="tracks__index">{current ? <Icon name="bars" /> : number}</span>
+          <span className="tracks__index">{current ? <PlayingBars /> : number}</span>
           {inAlbum && playButton}
         </span>
       )}
@@ -131,6 +132,7 @@ export const TrackRow = memo(function TrackRow({
         )}
         <span className="tracks__text">
           <span className="tracks__title">
+            {current && number === null && <PlayingBars />}
             {current && <span className="visually-hidden">{t("queue.nowPlaying")}: </span>}
             {title}
           </span>

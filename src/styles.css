@@ -1409,7 +1409,6 @@ input[type="checkbox"] {
 .tracks__number .icon {
   width: 1rem;
   height: 1rem;
-  color: var(--now-ink);
 }
 
 .tracks__main {
@@ -1529,6 +1528,10 @@ input[type="checkbox"] {
 
 .tracks__title {
   font-size: var(--text-md);
+}
+
+.tracks__title .bars {
+  margin-inline-end: 0.375rem;
 }
 
 .tracks__row--current .tracks__title {
@@ -2503,6 +2506,64 @@ input[type="checkbox"] {
 
 .settings .choice {
   margin-bottom: 0;
+}
+
+/* The mark of the track in the player. */
+
+.bars {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 0.125rem;
+  width: 0.875rem;
+  height: 0.75rem;
+  color: var(--now-ink);
+}
+
+.bars > span {
+  flex: 1;
+  height: 100%;
+  border-radius: 1px;
+  background: currentcolor;
+  transform-origin: bottom;
+  animation: bar 850ms -200ms ease-in-out infinite alternate;
+}
+
+.bars > :nth-child(2) {
+  animation-duration: 620ms;
+  animation-delay: -450ms;
+}
+
+.bars > :nth-child(3) {
+  animation-duration: 740ms;
+  animation-delay: -80ms;
+}
+
+@keyframes bar {
+  from {
+    transform: scaleY(0.25);
+  }
+}
+
+.bars--standing > span {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bars > span {
+    transform: scaleY(0.55);
+    animation: none;
+  }
+
+  .bars > :nth-child(2) {
+    transform: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .bars > span {
+    background: CanvasText;
+    forced-color-adjust: none;
+  }
 }
 
 /* Player bar. */
