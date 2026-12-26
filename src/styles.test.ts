@@ -136,6 +136,14 @@ describe.each(["light", "dark"] as const)("the %s theme", (name) => {
     expect(least([solid("--color-border-strong")], surfaces)).toBeGreaterThanOrEqual(3);
   });
 
+  it("keeps the play button in sight on every cover, by its ring where the button is lost", () => {
+    const rule = block("\n.tile__play").get("box-shadow");
+    expect(rule).toContain("0 0 0 2px var(--color-accent-text)");
+    const greys = Array.from({ length: 101 }, (_, index) => Array<number>(3).fill(index / 100) as Rgb);
+    const parts = [solid("--color-accent"), solid("--color-accent-text")];
+    for (const cover of greys) expect(Math.max(...parts.map((part) => contrast(part, cover)))).toBeGreaterThanOrEqual(3);
+  });
+
   it("shows how far a track has played: the ink on the ground, and on the rest of the bar", () => {
     const { rgb, alpha } = colour("--color-track");
     const rest = ground.map((under) => over(rgb, alpha, under));
