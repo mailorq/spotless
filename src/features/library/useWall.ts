@@ -11,7 +11,7 @@ import { remToPx } from "../../ui/useVirtualRows";
 const TILE_REM = 10.5;
 const GAP_REM = 1.5;
 /** A narrow wall has smaller ones, so that it does not become a list of large pictures. */
-const NARROW = { width: 40, tile: 9, gap: 1 };
+const NARROW = { width: 40, tile: 8.5, gap: 1 };
 /** What is below the cover of a tile, with the space to the next row, as in the stylesheet (`.tile`). */
 const TEXT_REM = 4.75;
 
@@ -177,5 +177,5 @@ export function useWall({ ids, margin, start }: WallOptions) {
     virtualizer.scrollToIndex(Math.floor(next / columns), { align: "auto" });
   };
 
-  return { scrollRef, listRef, virtualizer, columns, tile, gap, active, setActive, focusActive, onKeyDown };
+  return { scrollRef, listRef, virtualizer, columns, tile, gap, rowHeight, active, setActive, focusActive, onKeyDown };
 }
