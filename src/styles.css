@@ -322,7 +322,9 @@ select {
   line-height: var(--leading-tight);
   text-align: center;
   cursor: pointer;
-  transition: background var(--transition);
+  transition:
+    background var(--transition),
+    scale var(--transition);
 }
 
 .button .icon {
@@ -376,7 +378,9 @@ select {
   border-radius: var(--radius-full);
   background: transparent;
   cursor: pointer;
-  transition: background var(--transition);
+  transition:
+    background var(--transition),
+    scale var(--transition);
 }
 
 .icon-button:hover {
@@ -425,6 +429,21 @@ select {
 /* Plays what the header names. */
 .play-button {
   display: inline-grid;
+/* What is pressed gives way a little. */
+
+.tile__open .cover {
+  transition: scale var(--transition);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .button:active,
+  .icon-button:active,
+  .play-button:active,
+  .tile__open:active .cover {
+    scale: 0.97;
+  }
+}
+
   place-items: center;
   width: 3.5rem;
   height: 3.5rem;
@@ -434,7 +453,9 @@ select {
   background: var(--color-accent);
   color: var(--color-accent-text);
   cursor: pointer;
-  transition: background var(--transition);
+  transition:
+    background var(--transition),
+    scale var(--transition);
 }
 
 .play-button:hover {
@@ -1344,6 +1365,7 @@ input[type="checkbox"] {
 
 .tracks__row:focus-visible {
   outline-offset: -2px;
+    scale var(--transition),
 }
 
 @media (forced-colors: active) {
