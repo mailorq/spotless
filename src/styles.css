@@ -284,16 +284,13 @@ body,
  * Only lists move, along their axis and up to their ends. The web view would let a touchpad pull the
  * page and every scroller past their ends and to the sides, also with nothing to scroll. The page and
  * each scroller say so for themselves: a cover or a cut title that said it too would keep the wheel
- * from the list around it. A pinch would enlarge the page like a picture that can be pushed around.
+ * from the list around it, and a list or a field inside a dialog would keep it from the dialog. A
+ * pinch would enlarge the page like a picture that can be pushed around.
  */
 html {
   overflow: hidden;
   overscroll-behavior: none;
   touch-action: pan-x pan-y;
-}
-
-textarea {
-  overscroll-behavior: none;
 }
 
 body {
@@ -2524,7 +2521,6 @@ input[type="range"]::-webkit-slider-thumb {
 .files {
   max-height: 14rem;
   overflow: hidden auto;
-  overscroll-behavior: none;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
   background: var(--color-surface);
@@ -2596,7 +2592,6 @@ input[type="range"]::-webkit-slider-thumb {
 .picker {
   max-height: min(24rem, 45vh);
   overflow: hidden auto;
-  overscroll-behavior: none;
 }
 
 .picker__new,

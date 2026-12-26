@@ -64,7 +64,7 @@ Motion:
 
 A fixed page:
 
-- Only lists move, along their axis and up to their ends. `overscroll-behavior: none` is on the page and on the elements with `overflow: hidden auto`, and on nothing else; a test compares the two sets.
+- Only lists move, along their axis and up to their ends. `overscroll-behavior: none` is on the page and on the elements with `overflow: hidden auto`, and on nothing else; a test compares the two sets. The lists inside a dialog are left out, or the wheel over a short one would not reach the dialog, which has it.
 - A pinch is stopped. The zoom by the keyboard and by Ctrl with the wheel lays the page out again and stays.
 
 Widths:
