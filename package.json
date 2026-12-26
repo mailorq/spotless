@@ -19,6 +19,8 @@
     "package": "npm run notice && tauri build --config src-tauri/tauri.release.conf.json"
   },
   "dependencies": {
+    "@fontsource-variable/manrope": "6.0.0",
+    "@fontsource-variable/montserrat": "6.0.0",
     "@tanstack/react-virtual": "3.14.22",
     "@tauri-apps/api": "2.12.4",
     "react": "19.3.1",

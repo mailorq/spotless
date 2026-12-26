@@ -8,8 +8,11 @@ const EDGE_PX = 56;
 const MAX_SPEED_PX_PER_MS = 1.2;
 
 interface RowDragOptions {
-  /** The scroll container; its first child holds the rows from top to bottom. */
   scrollRef: RefObject<HTMLElement | null>;
+  /** Holds the rows from top to bottom, inside of the scroll container. */
+  rowsRef: RefObject<HTMLElement | null>;
+  /** Height of what stays over the top of the scroll container, in pixels. */
+  cover: number;
   /** Every row has this height, in pixels. */
   rowHeight: number;
   /** Rows that can be dropped between. */
@@ -52,7 +55,7 @@ function swallowClickOnRelease() {
 }
 
 /** Dragging of rows by mouse or pen. A touch scrolls the list instead. */
-export function useRowDrag({ scrollRef, rowHeight, count, onStart, onDrop }: RowDragOptions) {
+export function useRowDrag({ scrollRef, rowsRef, cover, rowHeight, count, onStart, onDrop }: RowDragOptions) {
   const [dragging, setDragging] = useState(false);
   /** The place under the pointer; null while it is beside the list. */
   const [slot, setSlot] = useState<number | null>(null);
@@ -83,9 +86,14 @@ export function useRowDrag({ scrollRef, rowHeight, count, onStart, onDrop }: Row
     let lastFrame = 0;
     let current: number | null = null;
 
-    const follow = () => {
+    /** Where rows are in sight. */
+    const sight = () => {
       const { left, right, top, bottom } = scroller.getBoundingClientRect();
-      const firstRow = scroller.firstElementChild?.getBoundingClientRect().top ?? 0;
+      return { left, right, top: top + cover, bottom };
+    };
+    const follow = () => {
+      const { left, right, top, bottom } = sight();
+      const firstRow = rowsRef.current?.getBoundingClientRect().top ?? 0;
       const above = Math.round((Math.min(bottom, Math.max(top, pointer.y)) - firstRow) / rowHeight);
       current = pointer.x < left || pointer.x > right ? null : Math.min(rowCount.current, Math.max(0, above));
       setSlot(current);
@@ -93,7 +101,7 @@ export function useRowDrag({ scrollRef, rowHeight, count, onStart, onDrop }: Row
     };
     // Runs on every frame, since the wheel also moves the rows under a pointer that rests.
     const tick = (now: number) => {
-      const { top, bottom } = scroller.getBoundingClientRect();
+      const { top, bottom } = sight();
       const elapsed = Math.min(50, Math.max(0, now - lastFrame));
       if (current !== null) scroller.scrollTop += scrollSpeed(pointer.y, top, bottom) * elapsed;
       lastFrame = now;

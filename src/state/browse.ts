@@ -27,13 +27,17 @@ export interface AlbumRef {
   cover: string | null;
 }
 
-export type View =
+/** A view that lists tracks. */
+export type TrackView =
   | { kind: "all" }
   | { kind: "playlist"; playlist: PlaylistCard }
   | { kind: "album"; album: AlbumRef }
   | { kind: "artist"; artist: ArtistItem }
   | { kind: "search"; query: string; trackCount: number }
   | { kind: Group; trackCount: number };
+
+/** What the middle of the window shows: the wall of the album covers, or tracks. */
+export type View = { kind: "albums" } | TrackView;
 
 /** A row of the open view. */
 export interface ListedTrack {
@@ -44,7 +48,7 @@ export interface ListedTrack {
   item: number | null;
 }
 
-export function viewSource(view: View): ListSource {
+export function viewSource(view: TrackView): ListSource {
   switch (view.kind) {
     case "all":
       return { kind: "all" };
@@ -63,6 +67,7 @@ export function viewSource(view: View): ListSource {
 }
 
 export function viewKey(view: View): string {
+  if (view.kind === "albums") return view.kind;
   const source = viewSource(view);
   if (source.kind === "search") return `search:${source.query}`;
   return "id" in source ? `${source.kind}:${source.id}` : source.kind;
@@ -105,6 +110,10 @@ export interface ListPlace {
 
 export const TOP: ListPlace = { offset: 0, row: 0 };
 
+/** The wall lists albums, so there are no tracks while it is open. */
+const NO_TRACKS: LoadedRows<ListedTrack> = { items: [], offset: 0, complete: true };
+const noTracks: Fetch<ListedTrack> = () => Promise.resolve([]);
+
 interface BrowseStore {
   view: View;
   /** Where the list of the view starts. */
@@ -114,11 +123,13 @@ interface BrowseStore {
 }
 
 export const useBrowseStore = create<BrowseStore>((set) => ({
-  view: { kind: "all" },
+  view: { kind: "albums" },
   start: TOP,
   open: (view, rows, start = TOP) => {
     set({ view, start });
-    void useTrackList.getState().open(rowsOf(viewSource(view)), rows);
+    const tracks = useTrackList.getState();
+    if (view.kind === "albums") void tracks.open(noTracks, NO_TRACKS);
+    else void tracks.open(rowsOf(viewSource(view)), rows);
   },
 }));
 
@@ -153,6 +164,17 @@ usePlaylists.subscribe((list, before) => {
   if (open === null || list.items === before.items) return;
   const card = list.items.find(({ id }) => id === open.id);
   if (card && !sameCard(card, open)) updateOpenPlaylist(card);
+});
+
+export function isWithoutAlbums(): boolean {
+  const { items, complete, error } = useAlbums.getState();
+  return complete && error === null && items.length === 0;
+}
+
+/** A library without albums has no covers to show, so its tracks take the place of the wall. */
+useAlbums.subscribe(() => {
+  const { view, open } = useBrowseStore.getState();
+  if (view.kind === "albums" && isWithoutAlbums()) open({ kind: "all" });
 });
 
 let countings = 0;

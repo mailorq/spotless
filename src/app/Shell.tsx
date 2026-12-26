@@ -10,16 +10,22 @@ import { SearchField } from "../features/search/SearchField";
 import { SettingsButton } from "../features/settings/SettingsButton";
 import { ToolsDialog } from "../features/tools/ToolsDialog";
 import { useT } from "../i18n";
+import { dragRegion } from "../ipc/window";
 import { connectLibrary, useBrowseStore, viewKey } from "../state/browse";
 import { connectImport } from "../state/import";
 import { useLocationStore } from "../state/location";
-import { connectPlayer } from "../state/player";
+import { usePanels } from "../state/panels";
+import { connectPlayer, usePlayerStore } from "../state/player";
 import { connectTools } from "../state/tools";
+import { Brand } from "../ui/Brand";
 import { Icon } from "../ui/Icon";
+import { WindowButtons } from "../ui/WindowButtons";
+import { Divider, usePanelWidths } from "./Divider";
 import { type Layout, useLayout } from "./layout";
 import { Notices } from "./Notices";
 import { OpenView } from "./OpenView";
 import { useShortcuts } from "./shortcuts";
+import { lightStyle, useNowLight } from "./windowLight";
 
 const CONNECTIONS = [connectPlayer, connectLibrary, connectImport, connectTools];
 
@@ -48,12 +54,20 @@ function focusFirst(selector: string) {
 export function Shell() {
   const { t } = useT();
   const layout = useLayout();
-  // A choice holds for the layout it was made in; the queue starts open only beside the list.
+  const queued = usePlayerStore(({ queue }) => queue !== null && (queue.current !== null || queue.upcomingTotal > 0));
+  // A choice holds for the layout it was made in. Without one the queue is open where it has a
+  // place of its own beside the list and something to show.
   const [queueChoice, setQueueChoice] = useState<{ open: boolean; layout: Layout } | null>(null);
-  const queueOpen = queueChoice?.layout === layout ? queueChoice.open : layout === "wide";
+  const queueOpen = queueChoice?.layout === layout ? queueChoice.open : layout === "wide" && queued;
   const [drawerChoice, setDrawerChoice] = useState(false);
   const drawerOpen = layout === "narrow" && drawerChoice;
+  // The window decides about the covers where it has no room for more, the user where it has.
+  const covers = usePanels((store) => store.covers);
+  const collapsed = layout === "medium" || (layout === "wide" && covers);
+  const shellRef = useRef<HTMLDivElement>(null);
+  usePanelWidths(shellRef, layout === "wide", queueOpen);
   const focusAfterOpen = useRef<string | null>(null);
+  const nowLight = useNowLight();
   useShortcuts();
   useConnections();
 
@@ -107,19 +121,26 @@ export function Shell() {
   };
 
   return (
-    <div className="shell" data-layout={layout}>
+    <div
+      ref={shellRef}
+      className={collapsed ? "shell shell--covers" : "shell"}
+      data-layout={layout}
+      style={lightStyle("now", nowLight)}
+    >
       <a
         className="skip-link"
         href="#main"
         onClick={(event) => {
           event.preventDefault();
-          const row = document.querySelector<HTMLElement>('#main [role="row"][tabindex="0"]');
-          (row ?? document.getElementById("main"))?.focus();
+          const first = document.querySelector<HTMLElement>(
+            '#main [role="row"][tabindex="0"], #album-wall [tabindex="0"]',
+          );
+          (first ?? document.getElementById("main"))?.focus();
         }}
       >
         {t("app.skip")}
       </a>
-      <header className="shell__header">
+      <header className="shell__header" {...dragRegion()}>
         {layout === "narrow" && (
           <button
             id="library-toggle"
@@ -134,12 +155,15 @@ export function Shell() {
             <Icon name="library" />
           </button>
         )}
-        <h1 className={layout === "narrow" ? "visually-hidden" : "shell__title"}>{t("app.title")}</h1>
+        <h1 className={layout === "narrow" ? "visually-hidden" : "shell__title"}>
+          <Brand markOnly={collapsed} />
+        </h1>
         <SearchField onSearch={uncover} />
         <div className="shell__actions">
           <ImportButton compact={layout === "narrow"} />
           <SettingsButton />
         </div>
+        <WindowButtons />
       </header>
       <nav
         id="library-panel"
@@ -149,14 +173,16 @@ export function Shell() {
         onKeyDown={onPanelKey}
       >
         <LibraryPanel
-          collapsed={layout === "medium"}
+          collapsed={collapsed}
           onNavigate={layout === "narrow" ? () => setDrawerChoice(false) : undefined}
         />
       </nav>
+      {layout === "wide" && <Divider panel="library" queueOpen={queueOpen} />}
       {drawerOpen && <div className="scrim" aria-hidden="true" onClick={closeDrawer} />}
       <main id="main" className="shell__main" aria-labelledby="view-title empty-title" tabIndex={-1}>
         <OpenView />
       </main>
+      {layout === "wide" && queueOpen && <Divider panel="queue" queueOpen />}
       {queueOpen && <QueuePanel onDismiss={layout === "wide" ? undefined : closeQueue} />}
       <PlayerBar queueOpen={queueOpen} onToggleQueue={toggleQueue} compact={layout === "narrow"} />
       <Notices />

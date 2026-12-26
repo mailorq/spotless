@@ -114,7 +114,11 @@ describe("PlayerBar", () => {
   it("follows position updates", () => {
     renderBar();
     act(() => usePositionStore.setState({ positionMs: 125_000, durationMs: 200_000 }));
-    expect(screen.getByRole("slider", { name: "Position" })).toHaveAttribute("aria-valuetext", "2:05 of 3:20");
+    const slider = screen.getByRole("slider", { name: "Position" });
+    expect(slider).toHaveAttribute("aria-valuetext", "2:05 of 3:20");
+    expect(slider.style.getPropertyValue("--fill")).toBe("0.625");
+    act(() => usePositionStore.setState({ positionMs: 0, durationMs: null }));
+    expect(slider.style.getPropertyValue("--fill")).toBe("0");
   });
 
   it("sets the volume", () => {

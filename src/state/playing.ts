@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { commandError } from "../ipc/invoke";
 import { type ListStart, MAX_QUEUE, player } from "../ipc/player";
-import { type ListedTrack, type View, viewSource } from "./browse";
+import { type ListedTrack, type TrackView, viewSource } from "./browse";
 import { changesSettled } from "./changes";
 import { useNoticeStore } from "./notices";
 import { followRefusal } from "./playlists";
@@ -10,7 +10,7 @@ import { followRefusal } from "./playlists";
 let choices = 0;
 
 /** Plays the whole list of a view, loaded or not, from one of its rows or from its start for null. */
-export async function playView(view: View, from: ListStart | null): Promise<void> {
+export async function playView(view: TrackView, from: ListStart | null): Promise<void> {
   const choice = (choices += 1);
   // Rows moved or added here a moment ago play in the order the window shows.
   const pending = changesSettled();

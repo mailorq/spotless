@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import type { ReactNode } from "react";
 import { useT } from "../../i18n";
-import { useBrowseStore, useTrackList, type View, viewKey } from "../../state/browse";
+import { useBrowseStore, useTrackList, type TrackView, viewKey } from "../../state/browse";
 import { libraryProblem } from "../../state/library";
 import { playView } from "../../state/playing";
 import { expectedTracks } from "./listRows";
@@ -11,10 +12,10 @@ import { ViewHeader } from "./ViewHeader";
 /** Each view starts at its top with the first row as the tab stop. */
 export function TrackList() {
   const view = useBrowseStore((store) => store.view);
-  return <ViewTracks key={viewKey(view)} view={view} />;
+  return view.kind === "albums" ? null : <ViewTracks key={viewKey(view)} view={view} />;
 }
 
-function ViewTracks({ view }: { view: View }) {
+function ViewTracks({ view }: { view: TrackView }) {
   const { t } = useT();
   const tracks = useTrackList((store) => store.items);
   const complete = useTrackList((store) => store.complete);
@@ -30,13 +31,18 @@ function ViewTracks({ view }: { view: View }) {
   const firstPage = error === null ? <Loading /> : <LoadFailed onRetry={retry} />;
   if (view.kind === "all" && empty) return known ? <EmptyLibrary /> : firstPage;
   const total = complete ? tracks.length : expectedTracks(view);
+  let instead: ReactNode = null;
+  if (empty && !known) instead = firstPage;
+  else if (empty) instead = view.kind === "playlist" ? <EmptyPlaylist /> : <p className="state">{t("library.viewEmpty")}</p>;
 
   return (
     <div className="view">
-      <ViewHeader view={view} count={total} onPlay={empty ? null : () => void playView(view, null)} />
-      {empty && !known && firstPage}
-      {empty && known && (view.kind === "playlist" ? <EmptyPlaylist /> : <p className="state">{t("library.viewEmpty")}</p>)}
-      {!empty && <TrackGrid view={view} total={total} />}
+      <TrackGrid
+        view={view}
+        total={total}
+        lead={<ViewHeader view={view} count={total} onPlay={empty ? null : () => void playView(view, null)} />}
+        instead={instead}
+      />
       {error !== null && !empty && <LoadFailed onRetry={retry} />}
     </div>
   );

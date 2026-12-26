@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { App } from "./App";
 import { useLocaleStore } from "./i18n";
 import { listenToImport } from "./ipc/import";
@@ -12,10 +13,12 @@ import { useBrowseStore } from "./state/browse";
 import { useImportStore } from "./state/import";
 import { useAlbums, useArtists, usePlaylists } from "./state/library";
 import { useLocationStore } from "./state/location";
+import { usePanels } from "./state/panels";
+import { usePlayerStore } from "./state/player";
 import { usePlaylistDialogs } from "./state/playlistDialogs";
 import { clearSearch } from "./state/search";
 import { useToolsStore } from "./state/tools";
-import { album, pagesOf, playlist, settle, tracks } from "./test-fixtures";
+import { album, deferred, pagesOf, playlist, settle, tracks } from "./test-fixtures";
 
 vi.mock("./ipc/player", () => ({
   MAX_QUEUE: 100_000,
@@ -101,9 +104,17 @@ function setWidth(layout: "wide" | "medium" | "narrow") {
   })) as unknown as typeof window.matchMedia;
 }
 
+/** Plays the first of the tracks and leaves the others in the queue. */
+function queueUp(...ids: string[]) {
+  const [current = null, ...upcoming] = ids.map((trackId, index) => ({ entryId: index + 1, trackId }));
+  usePlayerStore.setState({ queue: { current, upcoming, upcomingTotal: upcoming.length } });
+}
+
 describe("App", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    usePlayerStore.setState({ state: null, queue: null });
+    usePanels.setState({ library: null, covers: false, queue: null });
     Reflect.deleteProperty(window, "matchMedia");
     useLocaleStore.setState({ locale: "en" });
     useBrowseStore.setState({ view: { kind: "all" } });
@@ -166,6 +177,7 @@ describe("App", () => {
   });
 
   it("puts the regions in the order library, list, queue, player", async () => {
+    queueUp("a");
     render(<App />);
     await flush();
     const order = [
@@ -189,6 +201,24 @@ describe("App", () => {
     await flush();
     expect(screen.getByRole("heading", { level: 2, name: "Blue" })).toBeInTheDocument();
     expect(screen.getByRole("grid", { name: "Blue" })).toBeInTheDocument();
+  });
+
+  it("starts with the wall of albums, or with the tracks where there are no albums", async () => {
+    useBrowseStore.setState({ view: { kind: "albums" } });
+    vi.mocked(library.albums).mockImplementation(pagesOf([album("al1", { title: "Blue" }), album("al2")]));
+    const { unmount } = render(<App />);
+    await flush();
+    const wall = screen.getByRole("list", { name: "Albums" });
+    fireEvent.click(screen.getByRole("link", { name: "Skip to the open list" }));
+    expect(within(wall).getByRole("button", { name: "Blue, Artist, 2001" })).toHaveFocus();
+    unmount();
+
+    vi.mocked(library.albums).mockImplementation(pagesOf([]));
+    render(<App />);
+    await flush();
+    expect(screen.queryByRole("list", { name: "Albums" })).not.toBeInTheDocument();
+    expect(useBrowseStore.getState().view).toEqual({ kind: "all" });
+    expect(screen.queryByRole("option", { name: /^Albums/ })).not.toBeInTheDocument();
   });
 
   it("makes a playlist from the library panel of a narrow window and shows it", async () => {
@@ -293,7 +323,36 @@ describe("App", () => {
     expect(screen.getByRole("dialog", { name: "Import a folder" })).toBeInTheDocument();
   });
 
+  it("opens the queue beside the list when something plays and folds it away when it runs out", async () => {
+    render(<App />);
+    await flush();
+    const shown = () => screen.queryByRole("complementary", { name: "Queue" });
+    expect(shown()).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Show the queue" })).toHaveAttribute("aria-expanded", "false");
+    act(() => queueUp("a", "b"));
+    expect(shown()).toBeInTheDocument();
+    act(() => within(shown()!).getAllByRole("button")[0]!.focus());
+    act(() => queueUp());
+    expect(shown()).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Show the queue" })).toHaveFocus();
+  });
+
+  it("keeps the queue as the user left it, whatever plays", async () => {
+    queueUp("a");
+    render(<App />);
+    await flush();
+    const shown = () => screen.queryByRole("complementary", { name: "Queue" });
+    fireEvent.click(screen.getByRole("button", { name: "Hide the queue" }));
+    act(() => queueUp());
+    act(() => queueUp("b"));
+    expect(shown()).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Show the queue" }));
+    act(() => queueUp());
+    expect(shown()).toHaveTextContent("The queue is empty");
+  });
+
   it("hides and shows the queue", async () => {
+    queueUp("a");
     render(<App />);
     expect(screen.getByRole("complementary", { name: "Queue" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Hide the queue" }));
@@ -332,6 +391,50 @@ describe("App", () => {
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
     fireEvent.keyDown(document.activeElement!, { key: "f", ctrlKey: true });
     expect(field).not.toHaveFocus();
+    await settle();
+  });
+
+  it("has a divider in each gap of a wide window, in the order of the areas", async () => {
+    vi.mocked(library.tracks).mockImplementation(pagesOf(tracks(3)));
+    queueUp("t0", "t1");
+    render(<App />);
+    await flush();
+    const areas = [...document.querySelectorAll("#library-panel, .divider, #main, #queue-panel")];
+    expect(areas.map((area) => area.id || area.getAttribute("aria-label"))).toEqual([
+      "library-panel",
+      "Width of the library",
+      "main",
+      "Width of the queue",
+      "queue-panel",
+    ]);
+    fireEvent.click(screen.getByRole("button", { name: "Hide the queue" }));
+    expect(screen.getAllByRole("separator")).toHaveLength(1);
+    await settle();
+  });
+
+  it.each(["medium", "narrow"] as const)("has no dividers in a %s window, whatever was chosen in a wide one", async (layout) => {
+    usePanels.setState({ library: 20, covers: true, queue: 28 });
+    setWidth(layout);
+    vi.mocked(library.tracks).mockImplementation(pagesOf(tracks(3)));
+    render(<App />);
+    await flush();
+    fireEvent.click(screen.getByRole("button", { name: "Show the queue" }));
+    expect(screen.queryByRole("separator")).toBeNull();
+    // The window decides about the covers there.
+    expect(document.querySelectorAll(".panel--collapsed")).toHaveLength(layout === "medium" ? 1 : 0);
+    expect(document.querySelector<HTMLElement>(".shell")!.style.getPropertyValue("--panel-width")).toBe("");
+    await settle();
+  });
+
+  it("shows only the covers of the library when the user wants it", async () => {
+    render(<App />);
+    await flush();
+    const divider = screen.getByRole("separator", { name: "Width of the library" });
+    fireEvent.keyDown(divider, { key: "Enter" });
+    expect(document.querySelector(".panel--collapsed")).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /All tracks/ })).toBeInTheDocument();
+    fireEvent.keyDown(divider, { key: "Enter" });
+    expect(document.querySelector(".panel--collapsed")).toBeNull();
     await settle();
   });
 
@@ -462,6 +565,28 @@ describe("App before a library is open", () => {
     await settle();
   });
 
+  it("keeps the buttons and the edge of a window without a frame on every screen", async () => {
+    const agent = vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Windows NT 10.0; Win64; x64)");
+    mockWindows("main");
+    mockIPC(() => false, { shouldMockEvents: true });
+    const answer = deferred<LibraryLocation>();
+    vi.mocked(locations.current).mockReturnValueOnce(answer.promise);
+    vi.mocked(locations.current).mockResolvedValue(open);
+    vi.mocked(locations.use).mockResolvedValue("opened");
+    const top = () => screen.getByRole("group", { name: "Window" }).closest("[data-tauri-drag-region='deep']");
+    const { unmount } = render(<App />);
+    expect(top()).toHaveClass("title-bar");
+    await act(async () => answer.resolve({ state: "notChosen", settingsLost: false }));
+    fireEvent.click(await screen.findByRole("button", { name: "Start" }));
+    await screen.findByRole("heading", { level: 1, name: "Spotless" });
+    expect(top()).toBe(screen.getByRole("banner"));
+    await settle();
+    unmount();
+    await settle();
+    agent.mockRestore();
+    clearMocks();
+  });
+
   it("tries the recorded library again and opens it", async () => {
     vi.mocked(locations.current).mockResolvedValueOnce({ state: "failed", path: "E:\\Music", error: "libraryMissing" });
     vi.mocked(locations.current).mockResolvedValue(open);
@@ -481,6 +606,16 @@ describe("App before a library is open", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "Spotless" })).toBeInTheDocument();
     expect(locations.suggest).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(document.body);
+    await settle();
+  });
+
+  it("shows an error in place of a screen that cannot be rendered", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.mocked(locations.current).mockResolvedValue(open);
+    vi.mocked(library.albums).mockImplementation(pagesOf([{ ...album("al1"), id: null as unknown as string }]));
+    render(<App />);
+    expect(await screen.findByRole("heading", { level: 1, name: "This window ran into an error" })).toHaveFocus();
+    log.mockRestore();
     await settle();
   });
 

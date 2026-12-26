@@ -5,7 +5,12 @@ export type Plural = Partial<Record<Intl.LDMLPluralRule, string>> & { other: str
 
 const en = {
   "app.title": "Spotless",
-  "app.skip": "Skip to the track list",
+  "window.buttons": "Window",
+  "window.minimize": "Minimize window",
+  "window.maximize": "Maximize window",
+  "window.restore": "Restore window",
+  "window.close": "Close window",
+  "app.skip": "Skip to the open list",
   "common.close": "Close",
   "common.cancel": "Cancel",
   "common.retry": "Try again",
@@ -20,6 +25,14 @@ const en = {
   "nav.artists": "Artists",
   "nav.loading": "Loading…",
   "nav.failed": "The list could not be loaded. Select to try again.",
+  "divider.library": "Width of the library",
+  "divider.queue": "Width of the queue",
+  "divider.covers": "Covers only",
+  "divider.hint":
+    "The left and right arrow keys move the divider, with Shift in larger steps. Home and End go to the limits, Delete restores the width.",
+  "divider.libraryHint": "Enter shows only the covers of the library, and opens it again.",
+  "wall.back": "Back to the albums",
+  "wall.hint": "The arrow keys, Home and End move between the albums, Enter opens one.",
   "card.playlist": "Playlist",
   "card.album": "Album",
   "card.albumBy": "Album • {artist}",
@@ -176,6 +189,9 @@ const en = {
   "settings.log.text":
     "Spotless writes errors to a log on this computer and sends it nowhere. It holds no names of files, folders or tracks.",
   "settings.log.open": "Open the log folder",
+  "broken.title": "This window ran into an error",
+  "broken.text": "It could not show what comes next. Your library is as it was, and what plays goes on.",
+  "broken.reload": "Load the window again",
   "setup.loading": "Opening Spotless…",
   "setup.welcome.title": "Welcome to Spotless",
   "setup.welcome.about":

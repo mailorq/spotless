@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { useState } from "react";
+import { type CSSProperties, useState } from "react";
 import { useT } from "../../i18n";
 import { player } from "../../ipc/player";
 import { usePositionStore } from "../../state/player";
@@ -39,6 +39,7 @@ export function ProgressBar({ disabled }: { disabled: boolean }) {
         max={max}
         step={1000}
         value={shown}
+        style={{ "--fill": max === 0 ? 0 : shown / max } as CSSProperties}
         disabled={disabled || max === 0}
         onChange={(event) => setDragged(Number(event.currentTarget.value))}
         onPointerUp={commit}

@@ -4,7 +4,9 @@ import type { MessageKey } from "../../i18n/messages";
 import { useBrowseStore } from "../../state/browse";
 import type { LibraryProblem } from "../../state/library";
 import { openImport } from "../../state/tools";
+import { Cover } from "../../ui/Cover";
 import { Icon } from "../../ui/Icon";
+import { OWN_RECORD } from "../../ui/light";
 
 const UNAVAILABLE_MESSAGE: Record<LibraryProblem, MessageKey> = {
   locked: "library.locked",
@@ -79,9 +81,9 @@ export function EmptyPlaylist() {
 export function EmptyLibrary() {
   const { t } = useT();
   return (
-    <section className="empty" aria-labelledby="empty-title">
-      <span className="empty__art" aria-hidden="true">
-        <Icon name="folder" />
+    <section className="empty empty--library" aria-labelledby="empty-title">
+      <span className="empty__record">
+        <Cover seed={OWN_RECORD} size="tile" />
       </span>
       <h2 id="empty-title" className="empty__title">
         {t("library.empty")}

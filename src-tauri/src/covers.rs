@@ -5,7 +5,9 @@ use std::sync::Arc;
 use spotless_core::{ContentHash, PlaylistId};
 use spotless_import::choose_playlist_cover;
 use spotless_storage::{CoverSize, Library};
-use tauri::http::header::{CACHE_CONTROL, CONTENT_TYPE, HeaderValue, X_CONTENT_TYPE_OPTIONS};
+use tauri::http::header::{
+    ACCESS_CONTROL_ALLOW_ORIGIN, CACHE_CONTROL, CONTENT_TYPE, HeaderValue, X_CONTENT_TYPE_OPTIONS,
+};
 use tauri::http::{Method, Request, Response, StatusCode};
 use tauri::{
     AppHandle, Manager, Runtime, State, UriSchemeContext, UriSchemeResponder, WebviewWindow,
@@ -46,6 +48,9 @@ fn answer(library: Option<&Library>, request: &Request<Vec<u8>>) -> Response<Vec
         let forever = HeaderValue::from_static("max-age=31536000, immutable");
         headers.insert(CACHE_CONTROL, forever);
         headers.insert(CONTENT_TYPE, HeaderValue::from_static("image/jpeg"));
+        // The page reads the colours of a cover, and the scheme is another origin to it. Only this
+        // web view can ask the scheme, and it shows no page but the one of the application.
+        headers.insert(ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
         *response.body_mut() = image;
     } else {
         headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
@@ -183,6 +188,7 @@ mod tests {
             assert_eq!(response.status(), StatusCode::OK, "{suffix}");
             assert_eq!(response.body(), &image);
             assert_eq!(response.headers()[CONTENT_TYPE], "image/jpeg");
+            assert_eq!(response.headers()[ACCESS_CONTROL_ALLOW_ORIGIN], "*");
             assert_eq!(response.headers()[X_CONTENT_TYPE_OPTIONS], "nosniff");
         }
         let missing = ContentHash::from_bytes([8; 32]).to_hex();
@@ -202,6 +208,7 @@ mod tests {
             assert_eq!(response.status(), StatusCode::NOT_FOUND);
             assert_eq!(response.body(), &[0; 0]);
             assert_eq!(response.headers()[CACHE_CONTROL], "no-store");
+            assert!(!response.headers().contains_key(ACCESS_CONTROL_ALLOW_ORIGIN));
         }
     }
 }

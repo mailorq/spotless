@@ -1,17 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { useEffect, useRef } from "react";
 import { useLayout } from "../../app/layout";
+import { lightStyle } from "../../app/windowLight";
 import { useT } from "../../i18n";
 import { ERROR_MESSAGE } from "../../i18n/errors";
 import type { MessageKey } from "../../i18n/messages";
 import type { CommandError } from "../../ipc/invoke";
 import type { FolderOffer, LibraryLocation } from "../../ipc/location";
 import { type LocationBusy, useLocationStore } from "../../state/location";
+import { Cover } from "../../ui/Cover";
 import { Icon } from "../../ui/Icon";
+import { OWN_RECORD, toneOf, TONES } from "../../ui/light";
 import { FolderDetails } from "./FolderDetails";
 
 /** The first start, a lost settings file, a recorded library that did not open, or no answer at all. */
 type Variant = "welcome" | "lost" | "failed" | "unreadable";
+
+const OWN_LIGHT = TONES[toneOf(OWN_RECORD)]!;
 
 const TITLES: Record<Variant, MessageKey> = {
   welcome: "setup.welcome.title",
@@ -136,11 +141,11 @@ export function FirstRun() {
   const chooseFirst = offer === null && variant !== "failed";
 
   return (
-    <div className="setup" data-layout={layout}>
+    <div className="setup" data-layout={layout} style={warning ? undefined : lightStyle("now", OWN_LIGHT)}>
       {/* The sections that change are marked busy, not the card: the status in it has to be heard. */}
       <main className="setup__card" aria-labelledby="setup-title">
         <div className={warning ? "setup__art setup__art--warning" : "setup__art"} aria-hidden="true">
-          <Icon name={warning ? "warning" : "library"} />
+          {warning ? <Icon name="warning" /> : <Cover seed={OWN_RECORD} size="tile" />}
         </div>
         <h1 id="setup-title" className="setup__title" tabIndex={-1} ref={title}>
           {t(TITLES[variant])}

@@ -14,6 +14,7 @@ export interface PanelLists {
 export type ListName = keyof PanelLists;
 
 export type PanelRow =
+  | { kind: "albums"; albumCount: number | null }
   | { kind: "all" }
   | { kind: "heading"; list: ListName }
   | { kind: "playlist"; playlist: PlaylistCard }
@@ -46,12 +47,16 @@ function addList<T extends { id: string }>(
 }
 
 /**
- * "All tracks", then the playlists, the albums and the artists, each in the order they were
- * added, with the tracks without an album or an artist after them. A list follows once the one
- * before it is loaded to its end, because its length is not known before.
+ * The wall of covers, unless there are no albums, "All tracks", then the playlists, the albums and
+ * the artists, each in the order they were added, with the tracks without an album or an artist
+ * after them. A list follows once the one before it is loaded to its end, because its length is not
+ * known before.
  */
 export function panelRows({ playlists, albums, artists }: PanelLists, counts: GroupCounts | null): PanelRow[] {
   const rows: PanelRow[] = [{ kind: "all" }];
+  if (albums.items.length > 0 || !albums.complete) {
+    rows.unshift({ kind: "albums", albumCount: albums.complete ? albums.items.length : null });
+  }
   const groupRow = (group: Group): PanelRow | null => {
     const trackCount = counts?.[group] ?? 0;
     return trackCount > 0 ? { kind: "group", group, trackCount } : null;
@@ -67,8 +72,9 @@ export function panelRows({ playlists, albums, artists }: PanelLists, counts: Gr
 
 export function rowKey(row: PanelRow): string {
   switch (row.kind) {
+    case "albums":
     case "all":
-      return "all";
+      return row.kind;
     case "heading":
       return `heading:${row.list}`;
     case "playlist":
@@ -86,8 +92,9 @@ export function rowKey(row: PanelRow): string {
 
 export function isSelected(row: PanelRow, view: View): boolean {
   switch (row.kind) {
+    case "albums":
     case "all":
-      return view.kind === "all";
+      return view.kind === row.kind;
     case "playlist":
       return view.kind === "playlist" && view.playlist.id === row.playlist.id;
     case "album":

@@ -78,8 +78,7 @@ describe("the view of a playlist", () => {
     try {
       await showPlaylist(letters("aba"));
       expect(screen.getByRole("heading", { level: 2, name: "Road" })).toBeInTheDocument();
-      expect(screen.getByText("Playlist")).toBeInTheDocument();
-      expect(screen.getByText("3 tracks")).toBeInTheDocument();
+      expect(screen.getByText("Playlist • 3 tracks")).toBeInTheDocument();
       expect(rows().map((row) => row.querySelector(".tracks__number")?.textContent)).toEqual(["1", "2", "3"]);
       expect(onScreen()).toBe("aba");
       fireEvent.click(rowAt(2));
@@ -124,7 +123,7 @@ describe("removing from a playlist", () => {
     press("Delete");
     expect(onScreen()).toBe("acd");
     expect(title(document.activeElement)).toBe("c");
-    expect(screen.getByText("3 tracks")).toBeInTheDocument();
+    expect(screen.getByText("Playlist • 3 tracks")).toBeInTheDocument();
     expect(heard()).toBe("Removed 1 track");
     press("Delete", { repeat: true });
     expect(onScreen()).toBe("acd");

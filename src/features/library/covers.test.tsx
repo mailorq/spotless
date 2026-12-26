@@ -173,10 +173,7 @@ describe("the view of a group", () => {
       await settle();
       expect(heading()).toHaveTextContent(title);
       expect(screen.getByText("2 tracks")).toBeInTheDocument();
-      expect(inHeader()).toBeNull();
-      expect(document.querySelector(".view__header .cover")).toHaveClass(
-        kind === "noArtist" ? "cover--round" : "cover--square",
-      );
+      expect(document.querySelector(".view__header .cover")).toBeNull();
 
       fireEvent.click(screen.getByRole("button", { name: "Play" }));
       await settle();

@@ -2,6 +2,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import viteConfig from "../vite.config.ts";
 
 const read = (path) => readFileSync(resolve(process.cwd(), path), "utf8");
 const tauriConfig = JSON.parse(read("src-tauri/tauri.conf.json"));
@@ -47,6 +48,10 @@ describe("Tauri security configuration", () => {
     expect(tauriConfig.app.security.devCsp).toBe(DEVELOPMENT_CSP);
   });
 
+  it("gets no asset as a data URL, from which the CSP takes no font", () => {
+    expect(viteConfig.build.assetsInlineLimit).toBe(0);
+  });
+
   it("allows no security overrides", () => {
     expect(Object.keys(tauriConfig.app.security).sort()).toEqual(["csp", "devCsp", "freezePrototype"]);
     expect(tauriConfig.app.security.freezePrototype).toBe(true);
@@ -76,8 +81,40 @@ describe("Tauri security configuration", () => {
     expect(source).not.toMatch(/app_data_dir\(\)/);
   });
 
-  it("grants only the reviewed permissions to the main window from one capability file", () => {
-    expect(readdirSync(resolve(process.cwd(), "src-tauri/capabilities"))).toEqual(["default.json"]);
+  it("leaves the top of the window to the page on Windows only", () => {
+    const source = read("src-tauri/src/lib.rs");
+    expect(source).toMatch(/#\[cfg\(windows\)\]\s*let window = window\.decorations\(false\);/);
+    expect(source.match(/\.decorations\(/g)).toHaveLength(1);
+    expect(tauriConfig.app.windows[0].decorations).toBeUndefined();
+  });
+
+  it("grants the commands of the window by name, each to the platform that needs them", () => {
+    const granted = (name) => {
+      const { platforms, windows, permissions, webviews, remote } = JSON.parse(read(`src-tauri/capabilities/${name}.json`));
+      expect({ windows, webviews, remote }).toEqual({ windows: ["main"], webviews: undefined, remote: undefined });
+      return { platforms, permissions };
+    };
+    expect(granted("windows")).toEqual({
+      platforms: ["windows"],
+      permissions: [
+        "core:window:allow-start-dragging",
+        "core:window:allow-internal-toggle-maximize",
+        "core:window:allow-minimize",
+        "core:window:allow-toggle-maximize",
+        "core:window:allow-close",
+        "core:window:allow-is-maximized",
+      ],
+    });
+    expect(granted("macos")).toEqual({
+      platforms: ["macOS"],
+      permissions: ["core:window:allow-start-dragging", "core:window:allow-internal-toggle-maximize"],
+    });
+  });
+
+  it("grants only the reviewed permissions to the main window on every platform", () => {
+    const files = readdirSync(resolve(process.cwd(), "src-tauri/capabilities")).sort();
+    expect(files).toEqual(["default.json", "macos.json", "windows.json"]);
+    expect(capability.platforms).toBeUndefined();
     expect(capability.windows).toEqual(["main"]);
     expect(capability.webviews).toBeUndefined();
     expect(capability.remote).toBeUndefined();

@@ -97,8 +97,9 @@ export function LibraryPanel({ collapsed, onNavigate }: LibraryPanelProps) {
 
   const activate = (row: PanelRow) => {
     switch (row.kind) {
+      case "albums":
       case "all":
-        open({ kind: "all" });
+        open({ kind: row.kind });
         break;
       case "playlist":
         open({ kind: "playlist", playlist: row.playlist });

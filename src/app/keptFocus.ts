@@ -2,7 +2,7 @@
 import { useEffect } from "react";
 
 /** Lists with one tab stop, which moves to the entry that takes the place of one that is gone. */
-const LISTS = '[role="listbox"], [role="grid"], #queue-panel';
+const LISTS = '[role="listbox"], [role="grid"], #album-wall, #queue-panel';
 
 /** The element that had the focus last, then what is around it, the closest first. */
 let around: Element[] = [];

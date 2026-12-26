@@ -55,10 +55,11 @@ describe("LibraryPanel", () => {
     usePlaylistDialogs.setState({ dialog: null });
   });
 
-  it("puts the playlists right after all tracks and marks the open one", async () => {
+  it("puts the playlists right after the albums and all tracks and marks the open one", async () => {
     await withLists([album("al1")], [artist("ar1")], [playlist("pl1", { name: "Road" }), playlist("pl2")]);
     const { container } = render(<LibraryPanel collapsed={false} />);
     expect(options().map((option) => option.getAttribute("aria-label"))).toEqual([
+      "Albums, 1 album",
       "All tracks, In the order they were added",
       "Road, Playlist",
       "Playlist pl2, Playlist",
@@ -70,9 +71,12 @@ describe("LibraryPanel", () => {
       "Albums",
       "Artists",
     ]);
-    fireEvent.click(options()[1]!);
+    fireEvent.click(options()[2]!);
     expect(useBrowseStore.getState().view).toMatchObject({ kind: "playlist", playlist: { id: "pl1" } });
-    expect(options()[1]).toHaveAttribute("aria-selected", "true");
+    expect(options()[2]).toHaveAttribute("aria-selected", "true");
+    fireEvent.click(options()[0]!);
+    expect(useBrowseStore.getState().view).toEqual({ kind: "albums" });
+    expect(options()[0]).toHaveAttribute("aria-selected", "true");
     await settle();
   });
 
@@ -155,13 +159,14 @@ describe("LibraryPanel", () => {
     const pictures = () => options().map((option) => option.querySelector("img")?.getAttribute("src") ?? null);
     expect(pictures()).toEqual([
       null,
+      null,
       "http://cover.localhost/c1-small",
       "http://cover.localhost/c2-small",
       null,
       null,
     ]);
     act(() => usePlaylists.getState().edit((cards) => cards.map((card) => ({ ...card, cover: "c3" }))));
-    expect(pictures()[1]).toBe("http://cover.localhost/c3-small");
+    expect(pictures()[2]).toBe("http://cover.localhost/c3-small");
   });
 
   it("changes the cover of a playlist from its menu and returns to its card", async () => {
@@ -190,16 +195,17 @@ describe("LibraryPanel", () => {
     const { container, rerender } = render(<LibraryPanel collapsed={false} />);
     const names = () => options().map((option) => option.getAttribute("aria-label"));
     expect(names()).toEqual([
+      "Albums, 1 album",
       "All tracks, In the order they were added",
       "Album al1, Album • Artist",
       "No album, 12 tracks",
       "Artist ar1, Artist",
       "Unknown artist, 1 track",
     ]);
-    expect(options().map((option) => option.getAttribute("aria-posinset"))).toEqual(["1", "2", "3", "4", "5"]);
-    expect(options()[4]).toHaveAttribute("aria-setsize", "5");
+    expect(options().map((option) => option.getAttribute("aria-posinset"))).toEqual(["1", "2", "3", "4", "5", "6"]);
+    expect(options()[5]).toHaveAttribute("aria-setsize", "6");
     rerender(<LibraryPanel collapsed />);
-    expect(options()[2]).toHaveAttribute("title", "No album\n12 tracks");
+    expect(options()[3]).toHaveAttribute("title", "No album\n12 tracks");
 
     // A library whose files have no tags at all has these cards only.
     await withLists([], []);
@@ -269,7 +275,7 @@ describe("LibraryPanel", () => {
     expect(screen.queryByRole("menu")).not.toBeInTheDocument();
   });
 
-  it("lists all tracks, then the albums, then the artists with a caption each", async () => {
+  it("lists the wall, all tracks, then the albums, then the artists with a caption each", async () => {
     await withLists(
       [album("al1", { title: "First", artist: "Band" }), album("al2", { title: "Untagged", artist: null })],
       [artist("ar1", { name: "élan vital" })],
@@ -277,15 +283,16 @@ describe("LibraryPanel", () => {
     render(<LibraryPanel collapsed={false} />);
     const listbox = screen.getByRole("listbox", { name: "Library" });
     expect(within(listbox).getAllByRole("option").map((option) => option.getAttribute("aria-label"))).toEqual([
+      "Albums, 2 albums",
       "All tracks, In the order they were added",
       "First, Album • Band",
       "Untagged, Album",
       "élan vital, Artist",
     ]);
     expect(listbox.querySelector(".cover__letter")?.textContent).toBe("É");
-    expect(options()[0]).toHaveAttribute("aria-selected", "true");
-    expect(options()[0]).toHaveAttribute("aria-setsize", "4");
-    expect(options()[3]).toHaveAttribute("aria-posinset", "4");
+    expect(options()[1]).toHaveAttribute("aria-selected", "true");
+    expect(options()[1]).toHaveAttribute("aria-setsize", "5");
+    expect(options()[4]).toHaveAttribute("aria-posinset", "5");
   });
 
   it("holds the artists back until every album is loaded", async () => {
@@ -324,10 +331,13 @@ describe("LibraryPanel", () => {
   it("has one tab stop and moves with the arrow keys past the group labels", async () => {
     await withLists([album("al1")], [artist("ar1")]);
     render(<LibraryPanel collapsed={false} />);
-    const [all, first] = options();
-    expect(all).toHaveAttribute("tabindex", "0");
+    const [wall, all, first] = options();
+    expect(wall).toHaveAttribute("tabindex", "0");
+    expect(all).toHaveAttribute("tabindex", "-1");
     expect(first).toHaveAttribute("tabindex", "-1");
-    act(() => all!.focus());
+    act(() => wall!.focus());
+    fireEvent.keyDown(wall!, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(all);
     fireEvent.keyDown(all!, { key: "ArrowDown" });
     expect(document.activeElement).toHaveTextContent("Album al1");
     fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
@@ -335,7 +345,7 @@ describe("LibraryPanel", () => {
     fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
     expect(document.activeElement).toHaveTextContent("Artist ar1");
     fireEvent.keyDown(document.activeElement!, { key: "Home" });
-    expect(document.activeElement).toHaveTextContent("All tracks");
+    expect(document.activeElement).toBe(wall);
     await settle();
   });
 

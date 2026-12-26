@@ -3,10 +3,11 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { useLocaleStore } from "../../i18n";
 import { library } from "../../ipc/library";
 import { player } from "../../ipc/player";
-import { useBrowseStore, useTrackList } from "../../state/browse";
+import { type TrackView, useBrowseStore, useTrackList } from "../../state/browse";
 import { useImportStore } from "../../state/import";
 import { usePlayerStore } from "../../state/player";
 import { album, artist, listed, pagesOf, settle, track, tracks } from "../../test-fixtures";
+import { observedWidth } from "../../test-resize";
 import { listRows } from "./listRows";
 import { TrackList } from "./TrackList";
 
@@ -107,7 +108,7 @@ describe("TrackList", () => {
     expect(shown).toBeLessThan(60);
     expect(source).toHaveBeenCalledTimes(1);
 
-    const scroller = grid.querySelector<HTMLElement>(".tracks__scroller")!;
+    const scroller = document.querySelector<HTMLElement>(".view__scroller")!;
     await act(async () => {
       scroller.scrollTop = 500 * 56 - 700;
       scroller.dispatchEvent(new Event("scroll"));
@@ -246,6 +247,43 @@ describe("TrackList", () => {
     expect(screen.getByRole("main")).toHaveFocus();
   });
 
+  it("numbers the rows of a list only where it is wide enough, and those of an album always", async () => {
+    const { resize, restore } = observedWidth();
+    resize("*", 1024);
+    await showView(tracks(3));
+    const { unmount } = render(<TrackList />);
+    const numbers = () => trackRows().map((row) => row.querySelector(".tracks__number")?.textContent);
+    expect(numbers()).toEqual(["1", "2", "3"]);
+    expect(screen.getByRole("grid")).toHaveAttribute("aria-colcount", "3");
+    resize(".view__body", 400);
+    expect(numbers()).toEqual([undefined, undefined, undefined]);
+    expect(screen.getByRole("grid")).toHaveAttribute("aria-colcount", "2");
+    expect(screen.queryByRole("columnheader", { name: "Number" })).toBeNull();
+    resize(".view__body", 600);
+    expect(numbers()).toEqual(["1", "2", "3"]);
+    unmount();
+    resize("*", 400);
+    await showView([track("a", { trackNumber: 7 })], { kind: "album", album: album("al1") } as never);
+    render(<TrackList />);
+    expect(numbers()).toEqual(["7"]);
+    restore();
+    await settle();
+  });
+
+  it("shows no cover in the rows of an album and names only the artists that its header does not", async () => {
+    const items = [track("a"), track("b", { artists: ["Artist", "Guest"] })];
+    await showView(items, { kind: "album", album: album("al1") } as never);
+    render(<TrackList />);
+    const [own, other] = trackRows();
+    expect(document.querySelectorAll('[role="grid"] .cover')).toHaveLength(0);
+    expect(own!.querySelector(".tracks__artists")).toBeNull();
+    expect(own).toHaveAccessibleName("Track a, Artist, 3:05");
+    expect(other!.querySelector(".tracks__artists")).toHaveTextContent("Artist, Guest");
+    fireEvent.click(within(other!).getByRole("button", { name: "Play Track b" }));
+    expect(player.playList).toHaveBeenCalledWith({ kind: "album", id: "al1" }, { position: 1, trackId: "b" });
+    await settle();
+  });
+
   it("numbers album tracks by their tags and heads each disc", async () => {
     const items = [
       track("a", { albumId: "al1", discNumber: 1, trackNumber: 1 }),
@@ -255,7 +293,7 @@ describe("TrackList", () => {
     await showView(items, { kind: "album", album: album("al1", { title: "Two discs", trackCount: 3 }) } as never);
     render(<TrackList />);
     expect(screen.getByRole("heading", { name: "Two discs" })).toBeInTheDocument();
-    expect(screen.getByText("Artist • 2001 • 3 tracks")).toBeInTheDocument();
+    expect(screen.getByText("Album • Artist • 2001 • 3 tracks")).toBeInTheDocument();
     expect(screen.getAllByRole("rowheader").map((cell) => cell.textContent)).toEqual(["Disc 1", "Disc 2"]);
     const numbers = trackRows()
       .filter((row) => row.getAttribute("tabindex") !== null)
@@ -270,7 +308,7 @@ describe("TrackList", () => {
     await flush();
     expect(screen.getByRole("heading", { name: "Somebody" })).toBeInTheDocument();
     expect(screen.getByRole("grid")).toHaveAttribute("aria-rowcount", "901");
-    expect(listRows(useBrowseStore.getState().view, useTrackList.getState().items, false)).toHaveLength(900);
+    expect(listRows(useBrowseStore.getState().view as TrackView, useTrackList.getState().items, false)).toHaveLength(900);
   });
 
   it("marks the track that plays", async () => {

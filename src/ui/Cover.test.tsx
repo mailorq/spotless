@@ -2,16 +2,17 @@
 import { mockConvertFileSrc } from "@tauri-apps/api/mocks";
 import { act, fireEvent, render } from "@testing-library/react";
 import { libraryChanged } from "../state/changes";
-import { Cover, COVER_TONES, initialOf, toneOf } from "./Cover";
+import { Cover, initialOf } from "./Cover";
+import { toneOf, TONES } from "./light";
 
 describe("Cover", () => {
   it("gives an id the same tone every time and spreads ids over all tones", () => {
     expect(toneOf("al-1")).toBe(toneOf("al-1"));
     const tones = new Set(Array.from({ length: 200 }, (_, index) => toneOf(`album-${index}`)));
-    expect(tones.size).toBe(COVER_TONES);
+    expect(tones.size).toBe(TONES.length);
     for (const tone of tones) {
       expect(tone).toBeGreaterThanOrEqual(0);
-      expect(tone).toBeLessThan(COVER_TONES);
+      expect(tone).toBeLessThan(TONES.length);
     }
   });
 
@@ -48,12 +49,17 @@ describe("Cover", () => {
       expect(container.querySelector("svg")).toBeInTheDocument();
     });
 
-    it("is the small one in rows and cards and the large one in a header", () => {
+    it("is the small one in rows and cards and the large one on a tile and in a header", () => {
       const { container, rerender } = render(<Cover seed="al-1" size="row" cover="c1" />);
       expect(pictureIn(container)).toHaveAttribute("src", "http://cover.localhost/c1-small");
       rerender(<Cover seed="al-1" size="card" cover="c1" />);
       expect(pictureIn(container)).toHaveAttribute("src", "http://cover.localhost/c1-small");
+      rerender(<Cover seed="al-1" size="tile" cover="c1" />);
+      expect(pictureIn(container)).toHaveAttribute("src", "http://cover.localhost/c1");
+      expect(pictureIn(container)).toHaveAttribute("loading", "lazy");
       rerender(<Cover seed="al-1" size="view" cover="c1" />);
+      expect(pictureIn(container)).toHaveAttribute("loading", "eager");
+      expect(pictureIn(container)).toHaveAttribute("decoding", "sync");
       expect(pictureIn(container)).toHaveAttribute("src", "http://cover.localhost/c1");
     });
 
@@ -61,7 +67,7 @@ describe("Cover", () => {
       const { container, rerender } = render(<Cover seed="al-1" size="row" cover="gone" />);
       fireEvent.error(pictureIn(container)!);
       expect(pictureIn(container)).toBeNull();
-      expect(container.querySelector("svg")).toBeInTheDocument();
+      expect(container.querySelector(".cover__record")).toBeInTheDocument();
       rerender(<Cover seed="al-1" size="row" cover="gone" />);
       expect(pictureIn(container)).toBeNull();
       rerender(<Cover seed="al-2" size="row" cover="c2" />);
