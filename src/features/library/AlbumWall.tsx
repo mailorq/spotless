@@ -53,7 +53,7 @@ function Wall({ albums }: { albums: readonly AlbumItem[] }) {
     () => (
       <div className="view__header">
         <div className="view__text">
-          <h2 id="view-title" className="view__title view__title--wall">
+          <h2 id="view-title" className="view__title view__title--list">
             {t("nav.albums")}
           </h2>
           {complete && <p className="view__meta">{tn("albums.count", albums.length)}</p>}

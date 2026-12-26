@@ -525,11 +525,8 @@ input[type="range"]:disabled {
 input[type="range"]::-webkit-slider-runnable-track {
   height: 0.25rem;
   border-radius: var(--radius-full);
-  background: linear-gradient(
-    to right,
-    currentcolor calc(var(--thumb) / 2 + var(--fill, 0) * (100% - var(--thumb))),
-    var(--color-track) 0
-  );
+  /* Never further from the middle of the thumb than its edge. */
+  background: linear-gradient(to right, currentcolor calc(var(--fill, 0) * 100%), var(--color-track) 0);
 }
 
 input[type="range"]::-webkit-slider-thumb {
@@ -1250,6 +1247,11 @@ input[type="range"]::-webkit-slider-thumb {
   letter-spacing: -0.015em;
 }
 
+/* Without a cover beside it the title would be all there is, and what it names starts further down. */
+.view__title--list {
+  font-size: clamp(1.75rem, 4.5cqi, 3rem);
+}
+
 .view__meta {
   margin: var(--space-3) 0 0;
   color: var(--color-text-soft);
@@ -1305,10 +1307,6 @@ input[type="range"]::-webkit-slider-thumb {
   .wall {
     padding-inline: var(--space-4);
   }
-}
-
-.view__title--wall {
-  font-size: clamp(1.75rem, 4.5cqi, 3rem);
 }
 
 .tile__open {
@@ -1993,6 +1991,10 @@ input[type="range"]::-webkit-slider-thumb {
   margin-top: var(--space-6);
 }
 
+.details {
+  --cover-view: 10rem;
+}
+
 .details__body {
   display: flex;
   flex-wrap: wrap;
@@ -2046,7 +2048,7 @@ input[type="range"]::-webkit-slider-thumb {
 
 .counts {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(6rem, 1fr));
   gap: var(--space-2);
   margin: 0 0 var(--space-4);
 }

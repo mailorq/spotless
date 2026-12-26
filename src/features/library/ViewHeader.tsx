@@ -64,7 +64,6 @@ export function ViewHeader({ view, count, onPlay }: ViewHeaderProps) {
     if (fromWall && view.kind === "album") moveCover(backToWall, () => coverOf(view.album.id));
     else showResults("left");
   };
-  const longTitle = title.length > LONG_TITLE;
 
   // Lists that are no record and nobody's have no picture of their own.
   let cover: ReactNode = null;
@@ -75,6 +74,8 @@ export function ViewHeader({ view, count, onPlay }: ViewHeaderProps) {
   } else if (view.kind === "artist") {
     cover = <Cover seed={view.artist.id} size="view" round letter={initialOf(view.artist.name, locale)} />;
   }
+
+  const size = cover === null ? "view__title--list" : title.length > LONG_TITLE ? "view__title--long" : "";
 
   return (
     <div className="view__header">
@@ -88,7 +89,7 @@ export function ViewHeader({ view, count, onPlay }: ViewHeaderProps) {
       )}
       {cover}
       <div className="view__text">
-        <h2 id="view-title" className={longTitle ? "view__title view__title--long" : "view__title"} title={title}>
+        <h2 id="view-title" className={`view__title ${size}`} title={title}>
           {title}
         </h2>
         {meta.length > 0 && <p className="view__meta">{meta.join(" • ")}</p>}
