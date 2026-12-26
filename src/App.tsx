@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { useEffect } from "react";
+import { Guard } from "./app/Guard";
 import { useKeptFocus } from "./app/keptFocus";
 import { useNoPinch } from "./app/noPinch";
 import { Shell } from "./app/Shell";
@@ -38,11 +39,16 @@ export function App() {
     return () => void connected.then((stop) => stop());
   }, []);
 
-  if (location?.state === "open") return <Shell />;
   return (
-    <div className="screen">
-      <TitleBar />
-      {location === null && loadError === null ? <Starting /> : <FirstRun />}
-    </div>
+    <Guard>
+      {location?.state === "open" ? (
+        <Shell />
+      ) : (
+        <div className="screen">
+          <TitleBar />
+          {location === null && loadError === null ? <Starting /> : <FirstRun />}
+        </div>
+      )}
+    </Guard>
   );
 }

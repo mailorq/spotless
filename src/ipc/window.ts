@@ -31,6 +31,11 @@ export const appWindow = {
   isMaximized: () => getCurrentWindow().isMaximized(),
 };
 
+/** Starts the page anew. The player and the library are on the Rust side and go on. */
+export function reloadPage() {
+  window.location.reload();
+}
+
 /** Follows every change of the size, also one made by a key of the system or by snapping. */
 export function listenToSize(onChanged: () => void): Promise<UnlistenFn> {
   return getCurrentWindow().onResized(onChanged);

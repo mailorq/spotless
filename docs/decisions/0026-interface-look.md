@@ -76,7 +76,7 @@ Widths:
 
 The top edge:
 
-- On Windows the main window has no decorations. The header is the top of the window, with the buttons for minimizing, maximizing and closing at its right end. The first start and the failure screens have a bar in its place, and an open dialog has the same edge, since the browser makes the page behind it inert.
+- On Windows the main window has no decorations. The header is the top of the window, with the buttons for minimizing, maximizing and closing at its right end. The first start and the failure screens have a bar in its place, and an open dialog has the same edge, since the browser makes the page behind it inert. A screen that fails while it renders gives way to one with this edge and a button that loads the page again.
 - `data-tauri-drag-region` moves the window. The commands of the window are granted by name in `src-tauri/capabilities/windows.json` and `macos.json`.
 - The snap layouts do not open over the maximize button. Win+Z, Win with the arrow keys and dragging to an edge of the screen do the same. They could be had by a native window over the button, in unsafe code that the workspace forbids.
 - A right click on the header does not open the menu of the window; Alt+Space does.

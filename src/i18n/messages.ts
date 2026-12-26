@@ -189,6 +189,9 @@ const en = {
   "settings.log.text":
     "Spotless writes errors to a log on this computer and sends it nowhere. It holds no names of files, folders or tracks.",
   "settings.log.open": "Open the log folder",
+  "broken.title": "This window ran into an error",
+  "broken.text": "It could not show what comes next. Your library is as it was, and what plays goes on.",
+  "broken.reload": "Load the window again",
   "setup.loading": "Opening Spotless…",
   "setup.welcome.title": "Welcome to Spotless",
   "setup.welcome.about":

@@ -609,6 +609,16 @@ describe("App before a library is open", () => {
     await settle();
   });
 
+  it("shows an error in place of a screen that cannot be rendered", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.mocked(locations.current).mockResolvedValue(open);
+    vi.mocked(library.albums).mockImplementation(pagesOf([{ ...album("al1"), id: null as unknown as string }]));
+    render(<App />);
+    expect(await screen.findByRole("heading", { level: 1, name: "This window ran into an error" })).toHaveFocus();
+    log.mockRestore();
+    await settle();
+  });
+
   it("asks again when the location cannot be read", async () => {
     vi.mocked(locations.current).mockRejectedValueOnce("playerUnavailable");
     vi.mocked(locations.current).mockResolvedValue(open);
