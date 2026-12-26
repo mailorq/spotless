@@ -17,6 +17,7 @@ import { useLocationStore } from "../state/location";
 import { usePanels } from "../state/panels";
 import { connectPlayer, usePlayerStore } from "../state/player";
 import { connectTools } from "../state/tools";
+import { Brand } from "../ui/Brand";
 import { Icon } from "../ui/Icon";
 import { WindowButtons } from "../ui/WindowButtons";
 import { Divider, usePanelWidths } from "./Divider";
@@ -154,7 +155,9 @@ export function Shell() {
             <Icon name="library" />
           </button>
         )}
-        <h1 className={layout === "narrow" ? "visually-hidden" : "shell__title"}>{t("app.title")}</h1>
+        <h1 className={layout === "narrow" ? "visually-hidden" : "shell__title"}>
+          <Brand markOnly={collapsed} />
+        </h1>
         <SearchField onSearch={uncover} />
         <div className="shell__actions">
           <ImportButton compact={layout === "narrow"} />

@@ -854,11 +854,24 @@ input[type="range"]::-webkit-slider-thumb {
 }
 
 .title-bar__name {
-  padding-left: var(--space-6);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding-left: var(--space-4);
+}
+
+.brand__mark {
+  flex: none;
+  width: 1.75rem;
+  height: 1.75rem;
+}
+
+.brand__name {
   font-family: var(--font-display);
-  font-size: var(--text-lg);
-  font-weight: var(--weight-heavy);
-  letter-spacing: -0.01em;
+  font-size: 1.1875rem;
+  font-weight: 800;
+  line-height: var(--leading-tight);
+  letter-spacing: -0.02em;
 }
 
 :root[data-frame="buttons"] .title-bar__name {
@@ -866,18 +879,17 @@ input[type="range"]::-webkit-slider-thumb {
 }
 
 .shell__title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
   margin: 0;
   padding-left: var(--space-4);
-  font-family: var(--font-display);
-  font-size: var(--text-lg);
-  font-weight: var(--weight-heavy);
-  letter-spacing: -0.01em;
 }
 
+/* Over a column of covers there is room for the mark alone; the name stays the heading. */
 .shell--covers .shell__title {
+  justify-content: center;
   padding: 0 var(--space-2) 0 0;
-  font-size: var(--text-md);
-  text-align: center;
 }
 
 .shell__actions {
