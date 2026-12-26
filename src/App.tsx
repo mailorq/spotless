@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { useEffect } from "react";
 import { useKeptFocus } from "./app/keptFocus";
+import { useNoPinch } from "./app/noPinch";
 import { Shell } from "./app/Shell";
 import { applyTheme, useThemeStore } from "./app/theme";
 import { FirstRun } from "./features/setup/FirstRun";
@@ -11,11 +12,9 @@ import { useLocationStore } from "./state/location";
 function Starting() {
   const { t } = useT();
   return (
-    <div className="starting">
-      <p className="visually-hidden" role="status">
-        {t("setup.loading")}
-      </p>
-    </div>
+    <p className="visually-hidden" role="status">
+      {t("setup.loading")}
+    </p>
   );
 }
 
@@ -27,6 +26,7 @@ export function App() {
   const location = useLocationStore((store) => store.location);
   const loadError = useLocationStore((store) => store.loadError);
   useKeptFocus();
+  useNoPinch();
 
   useEffect(() => {
     applyTheme(useThemeStore.getState().theme);
