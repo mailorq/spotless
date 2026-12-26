@@ -1,10 +1,10 @@
-# 0019 FFmpeg fetched on request
+# FFmpeg fetched on request
 
 Date verified: 2026-12-13 (FFmpeg-Builds README and release assets; response headers of the download links; `checksums.sha256` of the release); 2026-12-14 (the shared build unpacked and run on Windows 11)
 
 ## Context
 
-Import needs `ffmpeg` and `ffprobe` (decision 0012). The static LGPL build for Windows is 138 MB for each of the two binaries, while the installer without them is 3.8 MB.
+Import needs `ffmpeg` and `ffprobe` ([running ffmpeg](sidecar-processes.md)). The static LGPL build for Windows is 138 MB for each of the two binaries, while the installer without them is 3.8 MB.
 
 ## Finding
 
@@ -20,10 +20,10 @@ Import needs `ffmpeg` and `ffprobe` (decision 0012). The static LGPL build for W
 - The offer opens at the first start and whenever the user asks to import without the tools. Once dismissed it does not open by itself again.
 - The download happens only on a click of the user. The offer names the source, the size and the license. GitHub sees the address of the user; nothing else about the user is sent.
 - The link, the BLAKE3 hash of the archive and of every file taken from it are part of the application. Nothing is taken from a floating `latest` release. The pinned hash of the archive is computed from a file whose SHA-256 equals the one the release publishes.
-- The download goes through `crates/net` (decision 0016) with `github.com` and `release-assets.githubusercontent.com` as the only hosts.
+- The download goes through `crates/net` ([network layer](network-layer.md)) with `github.com` and `release-assets.githubusercontent.com` as the only hosts.
 - The same archive can be picked from disk, for a computer without a network or behind a proxy, which the client does not use. It passes the same hash check.
 - The shared build is used on Windows: half the download and about 60% of the disk space of the static one. Its license text is installed with it.
-- Files are written to a folder of their own below the local application data folder of the user. Before a start that folder must hold exactly the pinned files, each matching its hash and held against change while in use (decision 0012). A process of the same user that adds a file between the check and the start is out of reach of this check.
+- Files are written to a folder of their own below the local application data folder of the user. Before a start that folder must hold exactly the pinned files, each matching its hash and held against change while in use ([running ffmpeg](sidecar-processes.md)). A process of the same user that adds a file between the check and the start is out of reach of this check.
 - The files are looked for and hashed after the window opened, off its thread: with files the disk has not read lately the hashes of the 162 MB take over a second. A command that needs the tools waits for the answer, and one that finds none looks again, so a folder that was repaired works without a restart.
 - What an installation leaves when its process is killed (the unfinished archive and the two folders beside the tool folder) is removed at the next start.
 - Two processes with different libraries share these folders. The one that installs or removes leftovers holds a lock on a file in the download folder: the other one leaves the folders alone and refuses to install at the same time.

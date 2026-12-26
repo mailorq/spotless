@@ -1,4 +1,4 @@
-# 0021 Playlists
+# Playlists
 
 Date: 2026-12-22 (measured with SQLite 3.54.1 as bundled by rusqlite 0.43.0, release build, Windows 11)
 
@@ -18,4 +18,4 @@ A playlist is an ordered list of entries. An entry points to a track, and one tr
 
 ## Measurements
 
-With 100,000 entries in one playlist: adding all of them 331 ms, moving the last entry to the top 210 ms, removing the first 196 ms, moving an entry by two places 41 ms, reading a page of 500 tracks 16 to 22 ms, reading all ids 22 ms. Rewriting the positions inside the transaction (decision 0006) is therefore kept instead of fractional positions.
+With 100,000 entries in one playlist: adding all of them 331 ms, moving the last entry to the top 210 ms, removing the first 196 ms, moving an entry by two places 41 ms, reading a page of 500 tracks 16 to 22 ms, reading all ids 22 ms. Rewriting the positions inside the transaction ([database engine](storage-engine.md)) is therefore kept instead of fractional positions.

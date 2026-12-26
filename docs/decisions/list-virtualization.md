@@ -1,4 +1,4 @@
-# 0015 List virtualization
+# List virtualization
 
 Date verified: 2026-11-02 (npm registry through `npm view <name> time license dependencies peerDependencies dist`, package sources in `node_modules`)
 

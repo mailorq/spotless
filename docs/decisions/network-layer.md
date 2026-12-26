@@ -1,4 +1,4 @@
-# 0016 Network layer
+# Network layer
 
 Date verified: 2026-11-07 (crates.io API; reqwest 0.13.5 sources; FSF license list; RustSec advisory database through cargo-deny)
 
@@ -12,7 +12,7 @@ Date verified: 2026-11-07 (crates.io API; reqwest 0.13.5 sources; FSF license li
 
 ## Decision
 
-- The application makes one kind of request, the download of the pinned ffmpeg build the user asks for (decision 0019). Otherwise the client is a library for track sources (decision 0018).
+- The application makes one kind of request, the download of the pinned ffmpeg build the user asks for ([FFmpeg on request](ffmpeg-on-request.md)). Otherwise the client is a library for track sources ([track sources](local-library-and-track-sources.md)).
 - One HTTP client (`crates/net`, `HttpClient`) for every request to an untrusted site. `get` and `download` are its only request methods, so every request passes the limits of its host. The limits live in the client, so a process keeps one client for a given host.
   - Links: https only and only to hosts the caller lists, through `check_url` (no credentials, no port, no IP literal). Listed hosts and the keys of per-host limits are compared in lowercase without a trailing dot, as `check_url` compares links.
   - Addresses: a resolver that keeps only public addresses (`is_public_address`); every connection goes through it, so a name that later resolves to a private address (DNS rebinding) is refused when the connection is made. Such a refusal is its own error (`PrivateAddress`) and is not tried again. Proxies are off, since a proxy would resolve names out of reach of this check.

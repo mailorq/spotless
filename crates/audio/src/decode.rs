@@ -413,7 +413,7 @@ mod tests {
         }
     }
 
-    /// Opus is not decoded by symphonia 0.6.1 (decision 0001); the file is refused cleanly.
+    /// Opus is not decoded by symphonia 0.6.1 (docs/decisions/codec-support.md); the file is refused cleanly.
     #[test]
     fn opus_is_refused_as_unsupported() {
         let dir = tempfile::tempdir().unwrap();

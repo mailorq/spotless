@@ -1,4 +1,4 @@
-# 0006 Library database engine and schema management
+# Library database engine and schema management
 
 Date verified: 2026-12-03 (crates.io API and packages of rusqlite 0.43.0 and libsqlite3-sys 0.40.0, bundled SQLite 3.54.1 sources, sqlite.org, RustSec RUSTSEC-2026-0459); log size findings 2026-10-27 (measurements on Windows 11)
 

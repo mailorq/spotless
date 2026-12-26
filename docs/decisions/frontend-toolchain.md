@@ -1,4 +1,4 @@
-# 0004 Frontend toolchain versions
+# Frontend toolchain versions
 
 Date verified: 2026-12-23 for typescript, typescript-eslint, eslint and vite, 2026-10-18 for the rest (npm registry metadata); typecheck, lint, test and build pass with Node.js 24.20.0
 

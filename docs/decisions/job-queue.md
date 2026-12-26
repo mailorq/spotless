@@ -1,4 +1,4 @@
-# 0017 Job queue
+# Job queue
 
 Date verified: 2026-11-07 (sqlite.org documentation; behaviour checked by the storage tests with the bundled SQLite 3.54.1)
 
@@ -13,7 +13,7 @@ Date verified: 2026-11-07 (sqlite.org documentation; behaviour checked by the st
 
 ## Decision
 
-- The application starts no jobs yet; the queue is a library for track sources and other long work (decision 0018).
+- The application starts no jobs yet; the queue is a library for track sources and other long work ([track sources](local-library-and-track-sources.md)).
 - Background work is stored in the `jobs` table of the library database, so it shares its transactions, its backups and its schema check. No new dependency.
 - States: `queued`, `running`, `paused`, `failed`, `done`, `cancelled`. The first three are active.
 - A job has a kind, an opaque payload of at most 64 KiB, an optional idempotency key and an optional parent; trees are at most 8 levels deep, far below the depth at which SQLite stops nested cascades. Kinds and error codes are short lowercase names. While a job with a given key and parent is active, enqueueing the same key under the same parent returns that job; a finished job releases the key (a partial unique index). Keys of different parents do not meet, so cancelling one import never takes work from another.

@@ -1,7 +1,7 @@
 ; SPDX-License-Identifier: GPL-3.0-or-later
 ; The uninstaller of Tauri deletes the whole data folder of the application when its box is
 ; checked, and the library with the music may lie in there. The hooks take that step over and
-; delete only what the application itself writes (decision 0025).
+; delete only what the application itself writes (docs/decisions/windows-installer.md).
 
 Var DeleteAppFiles
 

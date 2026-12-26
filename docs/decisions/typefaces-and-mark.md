@@ -1,4 +1,4 @@
-# 0027 Typefaces and the mark
+# Typefaces and the mark
 
 Date verified: 2026-12-26 (npm registry, package contents of the versions below, gnu.org, spdx.org; WebView2 runtime 159 on Windows 11)
 

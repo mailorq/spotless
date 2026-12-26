@@ -1,4 +1,4 @@
-# 0020 Library location and first start
+# Library location and first start
 
 Date verified: 2026-12-17 (SQLite: "Write-Ahead Logging"; Tauri 2.12.4 source: `AppHandle::request_restart`, `App::run`, `process::restart`; Microsoft Learn: `GetFinalPathNameByHandleW`)
 

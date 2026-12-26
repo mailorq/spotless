@@ -1,4 +1,4 @@
-# 0008 Library lock and single application instance
+# Library lock and single application instance
 
 Date verified: 2026-10-19 (doc.rust-lang.org, learn.microsoft.com, crates.io API, v2.tauri.app, rustsec.org)
 

@@ -1,4 +1,4 @@
-# 0024 Log
+# Log
 
 Date verified: 2026-12-23 (crates.io API; sources of tauri-plugin-log 2.10.2, open 5.4.5 and rusqlite 0.40.2)
 

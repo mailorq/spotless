@@ -1,10 +1,10 @@
-# 0026 Look and layout of the interface
+# Look and layout of the interface
 
 Date verified: 2026-12-26 (MDN browser-compat-data, main branch; Microsoft Learn; sources of Tauri 2.12.4, tauri-runtime-wry 2.12.2, wry 0.57.0 and tao 0.37.1; WebView2 runtime 159 on Windows 11)
 
 ## Context
 
-Beside its mark (decision 0027) the application has no colour of its own, and the covers are the only pictures in it. The window is used all day next to other programs, in both themes, and from 800x520 up to a full screen, with the text up to twice as large.
+Beside its mark ([typefaces and mark](typefaces-and-mark.md)) the application has no colour of its own, and the covers are the only pictures in it. The window is used all day next to other programs, in both themes, and from 800x520 up to a full screen, with the text up to twice as large.
 
 ## Finding
 

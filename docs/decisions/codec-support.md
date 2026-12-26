@@ -1,4 +1,4 @@
-# 0001 Decoder support in symphonia 0.6.1
+# Decoder support in symphonia 0.6.1
 
 Date verified: 2026-10-18
 

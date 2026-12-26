@@ -1,4 +1,4 @@
-# 0022 Search
+# Search
 
 Date: 2026-12-22 (measured in a release build on Windows 11)
 

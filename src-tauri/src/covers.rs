@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Serves covers to the webview and lets the user pick one for a playlist (decision 0023).
+//! Serves covers to the webview and lets the user pick one for a playlist (docs/decisions/covers.md).
 use std::sync::Arc;
 
 use spotless_core::{ContentHash, PlaylistId};

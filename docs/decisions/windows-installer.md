@@ -1,10 +1,10 @@
-# 0025 Windows installer
+# Windows installer
 
 Date verified: 2026-12-25 (installer templates inside `@tauri-apps/cli` 2.12.3; Tauri 2.12.4 source: `path/desktop.rs`)
 
 ## Context
 
-The first start suggests a library inside the local application data folder (decision 0020). Removing the application must not remove the music, wherever the library lies.
+The first start suggests a library inside the local application data folder ([library location](library-location.md)). Removing the application must not remove the music, wherever the library lies.
 
 ## Finding
 

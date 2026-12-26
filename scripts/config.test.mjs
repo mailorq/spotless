@@ -164,7 +164,7 @@ describe("Windows installer", () => {
   });
 
   it("is checked against the template of this version of the Tauri CLI", () => {
-    // The hooks and the texts depend on it: read decision 0025 before changing the number.
+    // The hooks and the texts depend on it: read docs/decisions/windows-installer.md before changing the number.
     expect(packageJson.devDependencies["@tauri-apps/cli"]).toBe("2.12.3");
   });
 

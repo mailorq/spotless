@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Media keys and the system media overlay (decision 0010). Windows only for now; elsewhere
+//! Media keys and the system media overlay (docs/decisions/media-controls.md). Windows only for now; elsewhere
 //! playback works without them.
 use std::path::Path;
 use std::time::{Duration, Instant};

@@ -1,4 +1,4 @@
-# 0009 Audio playback stack
+# Audio playback stack
 
 Date verified: 2026-10-20 (crates.io index through `cargo info`, crates.io API, crate sources of the listed versions)
 
@@ -13,7 +13,7 @@ Date verified: 2026-10-20 (crates.io index through `cargo info`, crates.io API, 
 
 ## Decision
 
-- Decoding uses symphonia 0.6.1 directly (features as in decision 0001) on a dedicated decode thread per playback session. rodio 0.23.0 is used with `default-features = false, features = ["playback"]` for device output and mixing only; rodio's own decoders and `Player` are not used.
+- Decoding uses symphonia 0.6.1 directly (features as in [decoder support](codec-support.md)) on a dedicated decode thread per playback session. rodio 0.23.0 is used with `default-features = false, features = ["playback"]` for device output and mixing only; rodio's own decoders and `Player` are not used.
 - The decode thread resamples to the output device rate with rubato 5.0.1 and writes interleaved `f32` samples into an rtrb 0.4.0 ring buffer. The playback source added to the mixer only pops from that buffer and reads atomics: pause, volume with a short ramp, position as a frame counter, and stop. It never blocks or allocates; an empty buffer yields silence, not the end of the track.
 - Seeking and changing tracks start a new session (new decode thread and source) and stop the previous one; gapless playback and crossfade are not implemented.
 - A decoder error mutes output (ramp to zero) and reports an error state instead of emitting noise.
