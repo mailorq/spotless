@@ -115,6 +115,13 @@ pub struct Place {
     pub existing: bool,
 }
 
+fn inspect(folder: &Path) -> Result<FolderState, CommandError> {
+    Library::inspect(folder).map_err(|error| {
+        journal::failed("the folder could not be read", &error);
+        CommandError::FolderUnavailable
+    })
+}
+
 /// Decides where the library goes for `folder`: into the folder itself when it holds a library
 /// or nothing, otherwise into its subfolder `Spotless`.
 pub fn place(folder: &Path, paths: Option<&Paths>) -> Result<Place, CommandError> {
@@ -125,8 +132,7 @@ pub fn place(folder: &Path, paths: Option<&Paths>) -> Result<Place, CommandError
     if on_network(folder) {
         return Err(CommandError::NetworkFolder);
     }
-    let state = |root: &Path| Library::inspect(root).map_err(|_| CommandError::FolderUnavailable);
-    let place = match state(folder)? {
+    let place = match inspect(folder)? {
         FolderState::Library => Place {
             root: folder.to_path_buf(),
             existing: true,
@@ -137,7 +143,7 @@ pub fn place(folder: &Path, paths: Option<&Paths>) -> Result<Place, CommandError
         },
         FolderState::Taken => {
             let root = folder.join(SUBFOLDER);
-            match state(&root)? {
+            match inspect(&root)? {
                 FolderState::Library => Place {
                     root,
                     existing: true,
@@ -240,11 +246,7 @@ pub fn open_failure(error: &StorageError) -> CommandError {
 /// Opens the library at `root`, or creates it when the folder is free. Decided from what the
 /// folder holds now, not when it was offered, so a library an earlier attempt created is opened.
 fn open_or_create(root: &Path) -> Result<Library, CommandError> {
-    let state = Library::inspect(root).map_err(|error| {
-        journal::failed("the folder could not be read", &error);
-        CommandError::FolderUnavailable
-    })?;
-    match state {
+    match inspect(root)? {
         FolderState::Library => Library::open(root).map_err(|error| {
             journal::failed("the library could not be opened", &error);
             open_failure(&error)
@@ -565,6 +567,7 @@ pub async fn library_retry(state: State<'_, AppState>) -> Result<(), CommandErro
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::journal::recorder::written;
 
     fn paths(dir: &Path) -> Paths {
         Paths::new(dir)
@@ -645,6 +648,20 @@ mod tests {
             place(Path::new("relative"), None),
             Err(CommandError::FolderUnavailable)
         );
+    }
+
+    #[test]
+    fn a_picked_folder_that_cannot_be_read_is_written_to_the_log_without_its_name() {
+        let dir = tempfile::tempdir().unwrap();
+        written();
+        assert_eq!(
+            place(&dir.path().join("Maria\0"), None),
+            Err(CommandError::FolderUnavailable)
+        );
+        let records = written();
+        assert_eq!(records.len(), 1, "{records:?}");
+        assert!(records[0].starts_with("the folder could not be read: "));
+        assert!(!records[0].contains("Maria"), "{records:?}");
     }
 
     #[test]

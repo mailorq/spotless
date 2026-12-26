@@ -30,7 +30,8 @@ pub enum ToolError {
 
 #[derive(Debug, thiserror::Error)]
 pub enum RunError {
-    #[error(transparent)]
+    // Not transparent: the source has to name the error itself, not what caused it.
+    #[error("{0}")]
     Tool(#[from] ToolError),
     #[error("the process could not be started: {0}")]
     Spawn(#[source] io::Error),

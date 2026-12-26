@@ -48,6 +48,15 @@
       "../LICENSE": "LICENSE",
       "../DISCLAIMER.md": "DISCLAIMER.md"
     },
-    "shortDescription": "Offline-first local audio player and importer"
+    "shortDescription": "Offline-first local audio player and importer",
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "installerHooks": "windows/hooks.nsh",
+        "customLanguageFiles": {
+          "English": "windows/English.nsh"
+        }
+      }
+    }
   }
 }

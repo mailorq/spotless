@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The log file: what failed and how, for a user who reports a problem (decision 0024). The
 //! texts of errors hold paths, links and values of the library, so none of them is written.
+use std::borrow::Borrow;
 use std::error::Error;
+use std::fs;
 use std::io;
 use std::panic;
+use std::path::Path;
 
 use log::{LevelFilter, error, info};
 use spotless_storage::StorageError;
@@ -65,6 +68,12 @@ pub fn warn(text: &str) {
 pub fn failed(what: &str, error: &(dyn Error + 'static)) {
     echo(&format!("{what}: {error}"));
     error!(target: TARGET, "{what}: {}", kind(error));
+}
+
+/// Writes why the open library gave no answer. The window only hears that it did not.
+pub fn unanswered(error: impl Borrow<StorageError>) -> CommandError {
+    failed("the library could not be read or written", error.borrow());
+    CommandError::StorageFailed
 }
 
 /// Names the error and what caused it: the variants, and the codes of the system and of SQLite.
@@ -129,16 +138,73 @@ pub fn log_open_folder(app: AppHandle) -> Result<(), CommandError> {
         CommandError::LogUnavailable
     };
     let folder = app.path().app_log_dir().map_err(|error| failed(&error))?;
-    open::that_detached(folder).map_err(|error| failed(&error))
+    open_folder(&folder).map_err(|error| failed(&error))
+}
+
+/// Reads the folder first: a file in its place would be handed to the program for such files.
+fn open_folder(folder: &Path) -> io::Result<()> {
+    fs::read_dir(folder)?;
+    open::that_detached(folder)
+}
+
+/// Keeps the records of the thread of a test in place of the file.
+#[cfg(test)]
+pub mod recorder {
+    use std::cell::RefCell;
+
+    use log::{LevelFilter, Log, Metadata, Record};
+
+    thread_local! {
+        static WRITTEN: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    }
+
+    struct Recorder;
+
+    impl Log for Recorder {
+        fn enabled(&self, _: &Metadata<'_>) -> bool {
+            true
+        }
+
+        fn log(&self, record: &Record<'_>) {
+            WRITTEN.with_borrow_mut(|written| written.push(record.args().to_string()));
+        }
+
+        fn flush(&self) {}
+    }
+
+    /// The records since the last call; the first one starts the recording.
+    pub fn written() -> Vec<String> {
+        if log::set_logger(&Recorder).is_ok() {
+            log::set_max_level(LevelFilter::Info);
+        }
+        WRITTEN.take()
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
 
-    use spotless_sidecar::InstallError;
+    use spotless_import::CoverError;
+    use spotless_ingest::IngestError;
+    use spotless_sidecar::{InstallError, RunError, ToolError};
 
+    use super::recorder::written;
     use super::*;
+
+    #[test]
+    fn a_failure_of_the_library_is_written_without_its_path() {
+        written();
+        let gone = StorageError::Io {
+            path: PathBuf::from(r"C:\Users\Maria\Music\tracks"),
+            source: io::Error::from_raw_os_error(21),
+        };
+        assert_eq!(unanswered(gone), CommandError::StorageFailed);
+        let records = written();
+        assert_eq!(records.len(), 1, "{records:?}");
+        assert!(records[0].starts_with("the library could not be read or written: Io, "));
+        assert!(records[0].ends_with(" (21)"), "{records:?}");
+    }
 
     #[test]
     fn an_error_is_named_without_the_path_and_the_text_it_holds() {
@@ -155,6 +221,12 @@ mod tests {
             "UnsafeDirectory"
         );
         assert_eq!(kind(&InstallError::WrongArchive), "WrongArchive");
+        let foreign = RunError::Tool(ToolError::Foreign(path()));
+        assert_eq!(kind(&foreign), "Tool, Foreign");
+        assert_eq!(
+            kind(&CoverError::Ingest(IngestError::Tool(foreign))),
+            "Ingest, Tool, Tool, Foreign"
+        );
         assert_eq!(kind(&io::Error::other("Maria")), "Other");
 
         #[derive(Debug, thiserror::Error)]
@@ -178,6 +250,15 @@ mod tests {
         let named = kind(&error);
         assert!(named.starts_with("Sqlite, SQLite "), "{named}");
         assert!(!named.contains("library"), "{named}");
+    }
+
+    #[test]
+    fn a_file_in_place_of_the_log_folder_is_not_opened() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("logs");
+        fs::write(&file, b"").unwrap();
+        assert!(open_folder(&file).is_err());
+        assert!(open_folder(&dir.path().join("missing")).is_err());
     }
 
     #[test]

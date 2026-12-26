@@ -13,9 +13,9 @@ use crate::session::Stop;
 
 #[derive(Debug, thiserror::Error)]
 pub enum CoverError {
-    #[error(transparent)]
+    #[error("{0}")]
     Ingest(#[from] IngestError),
-    #[error(transparent)]
+    #[error("{0}")]
     Storage(#[from] StorageError),
 }
 
@@ -63,6 +63,8 @@ pub(crate) struct Covers<'a> {
     library: &'a Library,
     cancel: &'a Cancel,
     pictures: Mutex<HashMap<ContentHash, (Kept, HeldCover<'a>)>>,
+    /// Why the first picture nothing was wrong with gave no cover.
+    failure: Mutex<Option<CoverError>>,
 }
 
 impl<'a> Covers<'a> {
@@ -72,6 +74,7 @@ impl<'a> Covers<'a> {
             library,
             cancel,
             pictures: Mutex::default(),
+            failure: Mutex::default(),
         }
     }
 
@@ -96,15 +99,20 @@ impl<'a> Covers<'a> {
                 Err(CoverError::Ingest(IngestError::NoSpace)) => Err(Stop::NoSpace),
                 Err(CoverError::Storage(error)) if error.is_disk_full() => Err(Stop::NoSpace),
                 // A track is worth more than its picture.
-                Err(_) => Ok(false),
+                Err(CoverError::Ingest(IngestError::Rejected(_))) => Ok(false),
+                Err(error) => {
+                    let mut failure = self.failure.lock().unwrap_or_else(PoisonError::into_inner);
+                    failure.get_or_insert(error);
+                    Ok(false)
+                }
             }
         });
         Ok(stored?.then_some(hash))
     }
 
     /// Removes the covers no track got: that of a copy whose tags lost to another file, or of
-    /// an import that stopped.
-    pub(crate) fn discard_unused(self) {
+    /// an import that stopped. Returns why the first cover that failed was not made.
+    pub(crate) fn finish(self) -> Option<CoverError> {
         let pictures = self
             .pictures
             .into_inner()
@@ -113,5 +121,8 @@ impl<'a> Covers<'a> {
             let covers: Vec<ContentHash> = pictures.into_keys().collect();
             self.library.discard_unused_covers(covers);
         }
+        self.failure
+            .into_inner()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 }

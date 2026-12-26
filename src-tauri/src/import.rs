@@ -47,6 +47,9 @@ struct Checks {
     /// The tools until the first use, which needs the quarantine of an open library.
     tools: Option<Toolset>,
     ingest: Option<Arc<Ingest>>,
+    /// Opened once: opening it again would remove the files of an import that still runs with
+    /// the tools from before.
+    quarantine: Option<Quarantine>,
 }
 
 fn quarantine(library: &Library) -> Result<Quarantine, CommandError> {
@@ -98,10 +101,9 @@ impl Imports {
 
     /// Lets import use `tools` from now on.
     pub fn equip(&self, tools: Toolset) {
-        *self.checks() = Checks {
-            tools: Some(tools),
-            ingest: None,
-        };
+        let mut checks = self.checks();
+        checks.tools = Some(tools);
+        checks.ingest = None;
     }
 
     pub fn has_tools(&self) -> bool {
@@ -118,7 +120,10 @@ impl Imports {
         if checks.tools.is_none() {
             return Err(CommandError::ImportUnavailable);
         }
-        let quarantine = quarantine(library)?;
+        let quarantine = match &checks.quarantine {
+            Some(opened) => opened.clone(),
+            None => checks.quarantine.insert(quarantine(library)?).clone(),
+        };
         let tools = checks.tools.take().ok_or(CommandError::ImportUnavailable)?;
         let ingest = Arc::new(Ingest::new(
             tools,
@@ -134,7 +139,9 @@ impl Imports {
     /// Gives the tools up after one of them did not run, so that they are looked for again and
     /// can be replaced. What still uses them holds them until it ends.
     pub fn drop_tools(&self) {
-        *self.checks() = Checks::default();
+        let mut checks = self.checks();
+        checks.tools = None;
+        checks.ingest = None;
     }
 
     /// Keeps `path` as the folder to scan and import and returns its id. Only the latest
@@ -278,6 +285,12 @@ pub fn import_start(
         }
         if let Ok((report, _)) = &report {
             journal::note(&summary(report));
+            for (failure, cause) in &report.causes {
+                journal::failed(first_of(*failure), &**cause);
+            }
+            if let Some(error) = &report.cover_failure {
+                journal::failed("the first cover that could not be made", error);
+            }
         }
         let last = *last.lock().unwrap_or_else(PoisonError::into_inner);
         let _ = app.emit("import://finished", finished(report, last, playlist));
@@ -308,6 +321,15 @@ fn summary(report: &ImportReport) -> String {
         because(Failure::Io),
         because(Failure::Storage),
     )
+}
+
+/// Says which failures of an import the cause that follows stands for.
+fn first_of(failure: Failure) -> &'static str {
+    match failure {
+        Failure::Tool => "the first file ffmpeg or ffprobe did not run for",
+        Failure::Io => "the first file that could not be read or checked",
+        Failure::Storage => "the first file the library did not take",
+    }
 }
 
 fn a_tool_failed(report: &ImportReport) -> bool {
@@ -435,6 +457,28 @@ mod tests {
         imports.drop_tools();
         assert!(!imports.has_tools());
         assert_eq!(imports.ingest(&library).err(), missing());
+    }
+
+    #[test]
+    fn tools_found_again_leave_the_files_of_a_running_import_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = Library::create(dir.path().join("library")).unwrap();
+        let imports = Imports::new();
+        imports.equip(tools_in(dir.path()));
+        let _running = imports.ingest(&library).unwrap();
+        // The name of a work directory, as the import makes them.
+        let work = library
+            .quarantine_dir()
+            .unwrap()
+            .join("019b5f00-0000-7000-8000-000000000001");
+        std::fs::create_dir(&work).unwrap();
+
+        // What a cover does whose ffmpeg did not start.
+        imports.drop_tools();
+        let again = tempfile::tempdir().unwrap();
+        imports.equip(tools_in(again.path()));
+        imports.ingest(&library).unwrap();
+        assert!(work.exists());
     }
 
     #[test]

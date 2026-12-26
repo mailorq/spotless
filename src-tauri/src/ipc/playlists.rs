@@ -12,6 +12,7 @@ use spotless_storage::{MAX_PLAYLIST_ITEMS, StorageError};
 
 use super::library::cover_name;
 use super::{CommandError, TrackSummary, search_query, track_summary};
+use crate::journal;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -170,7 +171,7 @@ pub fn playlist_error(error: &StorageError) -> CommandError {
         StorageError::PlaylistTooLarge(_) => CommandError::PlaylistFull,
         StorageError::Invalid(_) => CommandError::PlaylistName,
         error if error.is_disk_full() => CommandError::NoSpace,
-        _ => CommandError::StorageFailed,
+        error => journal::unanswered(error),
     }
 }
 
@@ -182,9 +183,14 @@ pub fn cover_error(error: &CoverError, source: &Path) -> CommandError {
         CoverError::Ingest(IngestError::Io { path, .. }) if path == source => {
             CommandError::PictureRefused
         }
-        CoverError::Ingest(IngestError::Tool(_)) => CommandError::ImportUnavailable,
         CoverError::Ingest(IngestError::NoSpace) => CommandError::NoSpace,
-        CoverError::Ingest(IngestError::Cancelled | IngestError::Io { .. }) => {
+        CoverError::Ingest(IngestError::Cancelled) => CommandError::StorageFailed,
+        CoverError::Ingest(IngestError::Tool(error)) => {
+            journal::failed("a cover could not be made", error);
+            CommandError::ImportUnavailable
+        }
+        CoverError::Ingest(error @ IngestError::Io { .. }) => {
+            journal::failed("a cover could not be made", error);
             CommandError::StorageFailed
         }
     }
@@ -197,6 +203,7 @@ mod tests {
     use spotless_ingest::Rejection;
 
     use super::*;
+    use crate::journal::recorder::written;
 
     #[test]
     fn values_match_what_the_interface_expects() {
@@ -295,6 +302,7 @@ mod tests {
             path: path.to_path_buf(),
             source: std::io::ErrorKind::PermissionDenied.into(),
         };
+        written();
         for (error, expected) in [
             (
                 IngestError::Rejected(Rejection::Unreadable).into(),
@@ -313,6 +321,16 @@ mod tests {
         ] {
             assert_eq!(cover_error(&error, source), expected, "{error}");
         }
+        assert_eq!(
+            written(),
+            ["a cover could not be made: Io, PermissionDenied"]
+        );
+        let error = playlist_error(&StorageError::UnsafeDirectory("Maria".into()));
+        assert_eq!(error, CommandError::StorageFailed);
+        assert_eq!(
+            written(),
+            ["the library could not be read or written: UnsafeDirectory"]
+        );
     }
 
     #[test]

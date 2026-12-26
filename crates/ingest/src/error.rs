@@ -52,8 +52,8 @@ pub enum IngestError {
     Cancelled,
     #[error("there is not enough free space for the import")]
     NoSpace,
-    #[error(transparent)]
-    Tool(spotless_sidecar::RunError),
+    #[error("{0}")]
+    Tool(#[source] spotless_sidecar::RunError),
     #[error("I/O error at {path}: {source}")]
     Io {
         path: PathBuf,

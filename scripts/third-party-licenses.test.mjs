@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { licenseFiles, render, shippedCrates, withTexts } from "./third-party-licenses.mjs";
+import { licenseFiles, render, requireTexts, shippedCrates, withTexts } from "./third-party-licenses.mjs";
 
 const registry = (name, version = "1.0.0") => ({
   id: `registry+https://example.test/index#${name}@${version}`,
@@ -91,7 +91,7 @@ describe("render", () => {
     version: "1.0.0",
     license: "MIT",
     repository: null,
-    texts: text === null ? [] : [text],
+    texts: [text],
     ...extra,
   });
 
@@ -106,16 +106,19 @@ describe("render", () => {
     const list = [component("b", "one"), component("a", "two"), component("c", "one")];
     expect(render([...list].reverse())).toBe(render(list));
   });
+});
 
-  it("names the components that ship no license text", () => {
-    const notice = render([component("lonely", null, { repository: "https://example.test/lonely" }), component("a", "text")]);
-    expect(notice).toContain(
-      "Components without a license file in their package:\nlonely 1.0.0 (MIT) - https://example.test/lonely",
-    );
+describe("requireTexts", () => {
+  const component = (name, ...texts) => ({ name, version: "1.0.0", license: "MIT", texts });
+
+  it("refuses to write a notice that lacks a text and names every component without one", () => {
+    const list = [component("b"), component("fine", "text"), component("a")];
+    expect(() => requireTexts(list)).toThrow("no license text for a 1.0.0 (MIT), b 1.0.0 (MIT)");
   });
 
-  it("omits that section when every component has a text", () => {
-    expect(render([component("a", "text")])).not.toContain("without a license file");
+  it("passes on components that all have a text", () => {
+    const list = [component("a", "text")];
+    expect(requireTexts(list)).toBe(list);
   });
 });
 
