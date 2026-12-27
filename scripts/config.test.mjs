@@ -69,6 +69,12 @@ describe("Tauri security configuration", () => {
     });
   });
 
+  it("carries the public key that installed copies check an update with", () => {
+    // Without one they only open the page of the release.
+    const box = Buffer.from(tauriConfig.plugins.updater.pubkey, "base64").toString("utf8");
+    expect(box).toMatch(/^untrusted comment: minisign public key: [0-9A-F]+\nRW[A-Za-z0-9+/]{54}\n$/);
+  });
+
   it("defines a single main window", () => {
     expect(tauriConfig.app.windows.map((window) => window.label)).toEqual(["main"]);
     expect(tauriConfig.app.windows.some((window) => window.url !== undefined)).toBe(false);
