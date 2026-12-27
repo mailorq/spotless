@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// node scripts/update-manifest.mjs <setup.exe>: writes latest.json beside a signed setup, for
-// installed copies to find the release (docs/development.md).
+// node scripts/update-manifest.mjs <setup.exe> [notes.txt]: writes latest.json beside a signed
+// setup, for installed copies to find the release (docs/development.md).
 import { readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -14,7 +14,7 @@ function signedVersion(signature) {
   return /^trusted comment:(?:.*\t)?version:([^\t\r\n]+)/m.exec(text)?.[1];
 }
 
-export function manifest(setup, signature, published) {
+export function manifest(setup, signature, published, notes = "") {
   const version = SETUP.exec(setup)?.[1];
   if (version === undefined) throw new Error(`not the setup of a release: ${setup}`);
   const signed = signedVersion(signature);
@@ -23,6 +23,8 @@ export function manifest(setup, signature, published) {
   }
   return {
     version,
+    // Shown as plain text before the update is installed.
+    ...(notes.trim() && { notes: notes.trim() }),
     pub_date: published.toISOString(),
     platforms: {
       "windows-x86_64-nsis": { signature: signature.trim(), url: `${DOWNLOADS}/v${version}/${setup}` },
@@ -31,12 +33,12 @@ export function manifest(setup, signature, published) {
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
-  const [setup] = process.argv.slice(2);
+  const [setup, notes] = process.argv.slice(2);
   if (setup === undefined) {
-    console.error("usage: node scripts/update-manifest.mjs <setup.exe>");
+    console.error("usage: node scripts/update-manifest.mjs <setup.exe> [notes.txt]");
     process.exit(1);
   }
-  const written = manifest(basename(setup), readFileSync(`${setup}.sig`, "utf8"), new Date());
+  const written = manifest(basename(setup), readFileSync(`${setup}.sig`, "utf8"), new Date(), notes && readFileSync(notes, "utf8"));
   const target = join(dirname(setup), "latest.json");
   writeFileSync(target, `${JSON.stringify(written, null, 2)}\n`);
   console.log(target);

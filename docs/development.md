@@ -75,6 +75,8 @@ Write the manifest beside it:
 node scripts/update-manifest.mjs Spotless_0.2.0_x64-setup.exe
 ```
 
+A text file given as a second argument becomes the notes that the application shows before it updates.
+
 Attach `latest.json` to the draft and publish it, not as a pre-release. A later push to `main` builds a new draft with new packages, which need a new signature.
 
 ## Layout
