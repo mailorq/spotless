@@ -82,6 +82,8 @@ struct Keeper {
     position_ms: u64,
     duration_ms: Option<u64>,
     stamp: u64,
+    /// A place is written only beside a queue file of this run: any other stamp would orphan it.
+    queue_written: bool,
     queue_dirty: bool,
     place_dirty: bool,
     /// Something changed that should not wait for the next turn.
@@ -102,6 +104,7 @@ impl Keeper {
             stamp: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map_or(0, |since| since.as_nanos() as u64),
+            queue_written: false,
             queue_dirty: false,
             place_dirty: false,
             urgent: false,
@@ -112,6 +115,8 @@ impl Keeper {
     fn attach(&mut self, library: &Path) -> Option<Kept> {
         let kept = load(&self.folder, library);
         self.library = Some(library.to_path_buf());
+        // What was noted without a library is not listening in it, and must not replace its files.
+        (self.queue_dirty, self.place_dirty, self.urgent) = (false, false, false);
         kept
     }
 
@@ -156,7 +161,7 @@ impl Keeper {
     }
 
     fn dirty(&self) -> bool {
-        self.library.is_some() && (self.queue_dirty || self.place_dirty)
+        self.library.is_some() && (self.queue_dirty || (self.place_dirty && self.queue_written))
     }
 
     /// A failed write is logged and tried again with the next change.
@@ -180,11 +185,11 @@ impl Keeper {
                 shuffle: self.contents.shuffle,
             };
             match write(&self.folder.join(QUEUE_FILE), &queue) {
-                Ok(()) => self.queue_dirty = false,
+                Ok(()) => (self.queue_dirty, self.queue_written) = (false, true),
                 Err(error) => journal::failed("the queue could not be kept", &error),
             }
         }
-        if self.place_dirty && !self.queue_dirty {
+        if self.place_dirty && self.queue_written && !self.queue_dirty {
             let place = PlaceFile {
                 version: VERSION,
                 stamp: self.stamp,
@@ -433,6 +438,41 @@ mod tests {
         assert!(listening.attach(&library).is_some());
         assert!(listening.stop(Duration::from_secs(5)));
         assert_eq!(load(dir.path(), &library).unwrap().cursor, Some(1));
+    }
+
+    #[test]
+    fn what_happened_without_a_library_does_not_replace_its_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = dir.path().join("library");
+        listen(dir.path(), &library, &queue(3));
+        let before = load(dir.path(), &library);
+
+        let listening = Listening::start(Some(dir.path()));
+        listening.note(Change::Contents(QueueContents::default()));
+        listening.note(Change::State {
+            repeat: Repeat::One,
+            playing: false,
+        });
+        assert_eq!(listening.attach(&library), before);
+        assert!(listening.stop(Duration::from_secs(5)));
+        assert_eq!(load(dir.path(), &library), before);
+    }
+
+    #[test]
+    fn a_change_without_a_queue_leaves_the_place_of_another_library() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = dir.path().join("library");
+        listen(dir.path(), &library, &queue(3));
+        let before = load(dir.path(), &library);
+
+        let listening = Listening::start(Some(dir.path()));
+        assert_eq!(listening.attach(&dir.path().join("another")), None);
+        listening.note(Change::State {
+            repeat: Repeat::One,
+            playing: false,
+        });
+        assert!(listening.stop(Duration::from_secs(5)));
+        assert_eq!(load(dir.path(), &library), before);
     }
 
     #[test]
