@@ -6,8 +6,6 @@
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
-use std::sync::PoisonError;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -312,7 +310,7 @@ fn run(mut keeper: Keeper, messages: &Receiver<Message>) {
 /// thread cannot be started, nothing is kept.
 #[derive(Clone)]
 pub struct Listening {
-    sender: Option<std::sync::Arc<Mutex<Sender<Message>>>>,
+    sender: Option<Sender<Message>>,
 }
 
 impl Listening {
@@ -325,19 +323,15 @@ impl Listening {
                 .spawn(move || run(keeper, &messages))
                 .inspect_err(|error| journal::failed("the listening state is not kept", error))
                 .ok()?;
-            Some(std::sync::Arc::new(Mutex::new(sender)))
+            Some(sender)
         });
         Self { sender }
     }
 
     fn send(&self, message: Message) -> bool {
-        self.sender.as_ref().is_some_and(|sender| {
-            sender
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .send(message)
-                .is_ok()
-        })
+        self.sender
+            .as_ref()
+            .is_some_and(|sender| sender.send(message).is_ok())
     }
 
     /// Returns what was kept for `library` and keeps what happens from now on.
