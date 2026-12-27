@@ -89,6 +89,7 @@ mod platform {
     use tauri::utils::{config::BundleType, platform::bundle_type};
     use tauri::{AppHandle, Emitter, Manager, Url};
     use tauri_plugin_updater::{Error, UpdaterExt};
+    use tokio::sync::Notify;
 
     use super::{RELEASES, Updates};
     use crate::commands::AppState;
@@ -274,33 +275,56 @@ mod platform {
         }
     }
 
+    /// Runs a download until it ends, is cancelled or raises `too_large` and wakes the wait.
+    async fn unless_stopped<T>(
+        cancel: &Cancel,
+        too_large: &Cancel,
+        wake: &Notify,
+        download: impl Future<Output = Result<T, CommandError>>,
+    ) -> Result<T, CommandError> {
+        let result = tokio::select! {
+            // Looked at first, so that a cancelled download sends nothing.
+            biased;
+            () = cancelled(cancel) => Err(CommandError::UpdateCancelled),
+            () = wake.notified() => Err(CommandError::UpdateRefused),
+            result = download => result,
+        };
+        // The last bytes can arrive before either wait has noticed, and nothing may install then.
+        if cancel.is_cancelled() {
+            Err(CommandError::UpdateCancelled)
+        } else if too_large.is_cancelled() {
+            Err(CommandError::UpdateRefused)
+        } else {
+            result
+        }
+    }
+
     /// The bytes of the setup, once their signature and signed version hold.
     async fn download(
         app: &AppHandle,
         release: &Release,
         cancel: &Cancel,
     ) -> Result<Vec<u8>, CommandError> {
-        let oversized = Cancel::new();
-        let too_much = oversized.clone();
+        let too_large = Cancel::new();
+        let wake = Notify::new();
         let window = app.clone();
         let mut received = 0u64;
         let mut throttle = Throttle::default();
-        let on_chunk = move |chunk: usize, total: Option<u64>| {
+        let on_chunk = |chunk: usize, total: Option<u64>| {
             received += chunk as u64;
             if received.max(total.unwrap_or(0)) > MAX_SETUP_BYTES {
-                too_much.cancel();
+                too_large.cancel();
+                wake.notify_one();
             }
             if throttle.due(Instant::now(), Some(received) == total) {
                 report(&window, ipc::UpdatePhase::Downloading, received, total);
             }
         };
-        tokio::select! {
-            // Looked at first, so that a cancelled download sends nothing.
-            biased;
-            () = cancelled(cancel) => Err(CommandError::UpdateCancelled),
-            () = cancelled(&oversized) => Err(CommandError::UpdateRefused),
-            result = release.download(on_chunk, || {}) => result.map_err(download_error),
-        }
+        let download = async {
+            let ended = release.download(on_chunk, || {}).await;
+            ended.map_err(download_error)
+        };
+        unless_stopped(cancel, &too_large, &wake, download).await
     }
 
     pub async fn install(
@@ -337,6 +361,35 @@ mod platform {
 
         fn url(text: &str) -> Url {
             Url::parse(text).unwrap()
+        }
+
+        /// What `unless_stopped` makes of a download that does `meanwhile` and then succeeds.
+        fn ends(meanwhile: impl FnOnce(&Cancel, &Cancel, &Notify)) -> Result<u8, CommandError> {
+            let (cancel, too_large, wake) = (Cancel::new(), Cancel::new(), Notify::new());
+            tauri::async_runtime::block_on(unless_stopped(&cancel, &too_large, &wake, async {
+                meanwhile(&cancel, &too_large, &wake);
+                Ok(7)
+            }))
+        }
+
+        #[test]
+        fn a_download_that_was_left_alone_gives_its_setup() {
+            assert_eq!(ends(|_, _, _| {}), Ok(7));
+        }
+
+        #[test]
+        fn a_cancel_that_came_with_the_last_bytes_still_holds() {
+            let ended = ends(|cancel, _, _| cancel.cancel());
+            assert_eq!(ended, Err(CommandError::UpdateCancelled));
+        }
+
+        #[test]
+        fn a_setup_over_the_limit_is_refused_although_it_ended() {
+            let ended = ends(|_, too_large, wake| {
+                too_large.cancel();
+                wake.notify_one();
+            });
+            assert_eq!(ended, Err(CommandError::UpdateRefused));
         }
 
         #[test]
