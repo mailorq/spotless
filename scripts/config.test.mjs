@@ -237,6 +237,10 @@ describe("CI workflow", () => {
     expect(Object.keys(jobs).sort()).toEqual(["checks", "deny", "package", "publish", "release"]);
   });
 
+  it("builds the debug profile small enough for the disk of a hosted runner", () => {
+    expect(jobs.checks).toMatch(/^ {4}env:\n(?: {6}#.*\n)* {6}CARGO_PROFILE_DEV_DEBUG: line-tables-only$/m);
+  });
+
   it("pins every action to a full commit SHA", () => {
     const uses = [...workflow.matchAll(/^\s*- uses: (\S+)/gm)].map((match) => match[1]);
     expect(uses.length).toBeGreaterThan(0);
