@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The ffmpeg and ffprobe import needs: whether they are there and, at the user's request,
-//! installing the pinned build, downloaded or picked from disk (decision 0019). The webview
+//! installing the pinned build, downloaded or picked from disk (docs/decisions/ffmpeg-on-request.md). The webview
 //! sends neither a link nor a path.
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, ErrorKind};

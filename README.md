@@ -1,104 +1,81 @@
-# Spotless
+<p align="center">
+  <img src="assets/app-icon.svg" width="112" alt="">
+</p>
 
-Lightweight open-source desktop audio player for a local music library of your own files. It works without a network; the one download it offers, ffmpeg, can be replaced by an archive picked from disk.
+<h1 align="center">Spotless</h1>
 
-Status: early development. Implemented: the library storage layer (SQLite database, content-addressed file pool), the audio engine (FLAC, MP3, AAC, ALAC and Vorbis, queue, shuffle and repeat, seek, volume, output device handling), the import of a folder with a preview and a report, and an interface with track, album and artist lists, covers, playlists, a search, a queue, a player bar, settings, a first start that asks for the library folder, light and dark themes, an English interface, and the installation of ffmpeg on request. The editing of tags is not implemented.
+<p align="center">
+  A desktop player for the music files you already own.<br>
+  It works without a network, has no accounts and sends nothing about you anywhere.
+</p>
 
-Importing needs `ffmpeg` and `ffprobe`, which are not in the installer. On Windows the application offers to download a pinned build of them, or takes the same archive from disk (decision 0019). There is no pinned build for Linux and macOS yet, so release builds cannot import there. A development build takes them from the folder in `SPOTLESS_TOOLS_DIR`.
+<p align="center">
+  <a href="LICENSE"><img alt="License: GPL-3.0-or-later" src="https://img.shields.io/badge/license-GPL--3.0--or--later-2f6f4f"></a>
+  <img alt="Windows 10 and 11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-2b5797">
+  <a href="https://github.com/mailorq/spotless/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/mailorq/spotless/actions/workflows/ci.yml/badge.svg?branch=main"></a>
+</p>
 
-## How it works
+<p align="center">
+  <a href="docs/user-guide.md">User guide</a> |
+  <a href="https://github.com/mailorq/spotless/releases">Releases</a> |
+  <a href="CONTRIBUTING.md">Contributing</a> |
+  <a href="docs/README.md">Documentation</a>
+</p>
 
-- Put your music in a folder and import it. The files are copied into the library; yours are only read. Every file is checked and rewritten into a clean container before it enters.
-- Titles, artists and albums come from the tags of the files. A missing title is replaced by the file name, a missing artist is shown as unknown. Nothing is looked up online. Importing a folder again picks up tags you changed.
-- Covers come from the pictures inside the files. A playlist shows the cover of its first track until you choose a picture for it.
-- Playlists keep the order you give them, by dragging or with Alt and the arrow keys. The import of a folder can make a playlist of it in the order of its files.
-- The search finds tracks, albums, artists and playlists while you type. Case, accents and quotation marks do not matter, and the words can be in any order. Ctrl+F leads to it.
-- The library is a SQLite database plus a file pool. A track in many playlists is stored once. Keep the library on a local disk: network shares and cloud-synchronized folders are not supported.
-- Errors are written to a log on your computer, without names of files, folders or tracks. The settings open its folder, so that you can add it to a problem report.
-- No telemetry, no accounts, no server component. This describes the application's own code; the operating system's web component (WebView2 on Windows, WebKit elsewhere) is outside the project's control.
-- The application brings no music itself and downloads none. Other places to bring audio from can be added as [track sources](docs/extending.md).
+![The albums of a library with the queue and the player](docs/screenshots/library.webp)
 
-## Installation and files on Windows
+## Features
 
-The `.exe` installer works for the current user and needs no administrator rights. The `.msi` package installs for all users and does. When the system has no WebView2 runtime, which Windows 11 has, either of them downloads it from Microsoft.
+- **Your files, your library.** Import folders of MP3, FLAC, Ogg, WAV, MP4/M4A and Matroska files. Every file is checked before it enters, and the files in your folder are only read.
+- **The sound as it is.** By default the audio stays exactly as it is in the file. Converting to MP3 is a choice you make, with the loss stated.
+- **Albums, artists, playlists.** A wall of covers, playlists you reorder by dragging, and covers from the files or your own pictures.
+- **Search as you type.** Tracks, albums, artists and playlists. Case, accents and word order do not matter.
+- **A queue you can see.** Play next, add to queue, shuffle and repeat.
+- **Easy to live with.** Light and dark themes, colours taken from the cover, panels you can resize, and every action from the keyboard.
+- **Media keys and the system player** on Windows.
 
-| What | Where |
-|---|---|
-| Library: database, music, covers | the folder chosen at the first start; the suggestion is `%LOCALAPPDATA%\dev.spotless.player\library` |
-| Location of the library | `%LOCALAPPDATA%\dev.spotless.player\settings.json` |
-| ffmpeg and ffprobe | `%LOCALAPPDATA%\dev.spotless.player\tools` |
-| Log | `%LOCALAPPDATA%\dev.spotless.player\logs` |
-| Volume, theme and other choices of the interface | `%LOCALAPPDATA%\dev.spotless.player\EBWebView` |
+<table>
+  <tr>
+    <td width="50%"><img alt="An album with its cover and tracks" src="docs/screenshots/album.webp"></td>
+    <td width="50%"><img alt="A playlist in the light theme" src="docs/screenshots/playlist.webp"></td>
+  </tr>
+  <tr>
+    <td><img alt="Search results with albums, artists and tracks" src="docs/screenshots/search.webp"></td>
+    <td><img alt="The preview of a folder before the import" src="docs/screenshots/import.webp"></td>
+  </tr>
+</table>
 
-Removing Spotless never removes the library. Everything else in the table goes only when the box in the uninstaller is checked; the `.msi` package leaves it all. To get rid of the music too, delete the library folder yourself. An application installed again opens the library in the suggested folder at once; one in another folder has to be chosen again if the settings were deleted.
+The screenshots show a demo library of invented music.
 
-## Stack
+## Get Spotless
 
-Tauri v2, Rust workspace, React and TypeScript frontend. `ffmpeg` and `ffprobe` run as separate programs, whose files are checked against pinned hashes before they start.
+Windows packages are published on the [Releases](https://github.com/mailorq/spotless/releases) page. They are not code-signed, so Windows SmartScreen warns before the first start; each release lists SHA-256 sums. Until there is a release, [build from source](docs/development.md).
 
-## Layout
+Linux and macOS build from source, but a release build cannot import there yet, because there is no ffmpeg build for them that the application can fetch.
 
-| Path | Purpose |
-|---|---|
-| `crates/core` | Domain types and validation, the track source trait, no I/O |
-| `crates/audio` | Playback engine, queue, decoding, resampling, output device |
-| `crates/import` | Folder scan and import of the files found |
-| `crates/ingest` | Quarantine, container detection, ffprobe rules, remux or conversion, result checks, covers |
-| `crates/metadata` | Reading of the tags |
-| `crates/sidecar` | Lookup, hash check and constrained execution of ffmpeg and ffprobe |
-| `crates/storage` | SQLite library database, content-addressed file pool, playlists, job table, library lock |
-| `crates/net` | Checked https client: the download of ffmpeg, and track sources |
-| `crates/jobs` | Background job runner, unused by the application |
-| `src-tauri` | Tauri adapter: commands, events, window, navigation guard, media keys (Windows), log |
-| `src` | React frontend: lists, playlists, search, queue, player bar, settings, import and ffmpeg dialogs, themes, translations |
-| `docs/decisions` | Decision records with sources |
+## First steps
 
-## Development
+1. Start Spotless and choose the folder for your library.
+2. On the first import it offers to download FFmpeg, which it needs to check and copy files. The download happens only when you click Download; you can also pick the same archive from disk.
+3. Press **Import a folder** and choose your music.
+4. Open an album and press Play.
 
-Requirements: the Rust toolchain pinned in `rust-toolchain.toml` (the minimum supported version is 1.90, but only the pinned version is tested), Node.js 24 LTS (`^24.15.0`), `cargo-deny` (`cargo install --locked cargo-deny`), and the Tauri v2 platform prerequisites (https://v2.tauri.app/start/prerequisites/).
+The [user guide](docs/user-guide.md) covers importing, playlists, the queue, keyboard shortcuts, where your files are and what to do when something fails.
 
-```bash
-npm ci
-npm run tauri dev
-```
+## What Spotless does not do
 
-Production binary (use the Tauri CLI; a plain `cargo build --release` produces a development-mode binary that expects the dev server):
+It brings no music and downloads none. It does not stream, read the lists of streaming services, look up metadata online or circumvent digital rights management, and it has no accounts, telemetry or server. The one network request its code makes is the FFmpeg download you click. The operating system's web component (WebView2 on Windows, WebKit elsewhere) is outside the project's control.
 
-```bash
-npm run tauri build -- --no-bundle -- --locked
-```
+Other places to bring audio from can be written as separate [track sources](docs/extending.md); none are part of this repository.
 
-Installers carry a notice with the license texts of the bundled Rust crates and npm packages, written by `scripts/third-party-licenses.mjs` for the target being built. `npm run package` writes it and builds the installers with `src-tauri/tauri.release.conf.json`, which adds the file to the bundle; the base configuration does not list it, because a listed file that does not exist stops every cargo build.
+## Help
 
-Checks run in CI on pushes to `main`, `dev`, `feature/*`, `fix/*` and `hotfix/*` and on all pull requests:
-
-```bash
-node scripts/check-versions.mjs
-npm ci --ignore-scripts
-npm run typecheck
-npm run lint
-npm test
-npm run licenses
-npm run notice
-npm run build
-cargo fmt --all -- --check
-cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo test --workspace --locked
-cargo deny check
-```
-
-The codec and ingest tests run `ffmpeg` and `ffprobe` from `PATH` and are skipped when they are missing; with `SPOTLESS_REQUIRE_FFMPEG=1` a missing tool fails them, as on the Linux CI job.
-
-The development server (`npm run tauri dev`) is served by Vite without a Content Security Policy; the strict policy applies to production builds.
-
-## Releases
-
-Builds attached to GitHub releases are development builds and are not code-signed. Windows SmartScreen and macOS Gatekeeper warn about unsigned software. Each release lists SHA-256 sums in `SHA256SUMS.txt`. They detect damaged downloads; they are not a signature and do not prove who built the files. Packages are built by a job without write access to the repository and attached to the draft by a separate job.
+- Something does not work: [open an issue](https://github.com/mailorq/spotless/issues). The settings of the application open the folder of its log, which holds no names of files, folders or tracks.
+- A security problem: see [SECURITY.md](SECURITY.md), and do not open a public issue.
+- Fixes, tests and documentation are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
 Copyright (C) 2026 The Spotless contributors.
 
-This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See [LICENSE](LICENSE) and [DISCLAIMER.md](DISCLAIMER.md).
+This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. It comes without any warranty. See [LICENSE](LICENSE) and [DISCLAIMER.md](DISCLAIMER.md). FFmpeg is a separate program with its own license.

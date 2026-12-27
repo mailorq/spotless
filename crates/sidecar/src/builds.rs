@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The builds of ffmpeg and ffprobe the application downloads, one per target (decision 0019).
+//! The builds of ffmpeg and ffprobe the application downloads, one per target (docs/decisions/ffmpeg-on-request.md).
 
 /// A file of a pinned build.
 #[derive(Clone, Copy, Debug)]

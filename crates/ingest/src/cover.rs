@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Covers made from the pictures of audio files and from picture files (decision 0023).
+//! Covers made from the pictures of audio files and from picture files (docs/decisions/covers.md).
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
 use std::io::Read;

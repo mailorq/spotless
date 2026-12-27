@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Covers: their files in `covers/`, and which cover a track, an album or a playlist shows
-//! (decision 0023).
+//! (docs/decisions/covers.md).
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};

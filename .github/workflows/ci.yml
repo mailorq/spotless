@@ -37,7 +37,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libasound2-dev
       # The ingest tests run the pipeline with ffmpeg, so they use the build the app ships
-      # (decision 0003): distribution packages are older and word their errors differently.
+      # (docs/decisions/ffmpeg-build.md): distribution packages are older and word their errors differently.
       # BtbN keeps the last build of each month; the archive is checked against its digest.
       - name: Install the pinned ffmpeg build
         if: runner.os == 'Linux'
@@ -131,7 +131,7 @@ jobs:
               gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/${id}"
             fi
           done <<< "$listing"
-          notes="Development build, not functional yet. Unsigned: Windows SmartScreen and macOS Gatekeeper will warn about these files. Licensed under GPL-3.0-or-later and provided as is, without warranty (see DISCLAIMER.md in the repository). Corresponding source: commit ${GITHUB_SHA}. SHA256SUMS.txt is attached; it detects damaged downloads, it is not a signature."
+          notes="Unsigned: Windows SmartScreen and macOS Gatekeeper will warn about these files. Importing works in the Windows packages only. Licensed under GPL-3.0-or-later and provided as is, without warranty (see DISCLAIMER.md in the repository). Corresponding source: commit ${GITHUB_SHA}. SHA256SUMS.txt is attached; it detects damaged downloads, it is not a signature."
           release_id="$(gh api "repos/${GITHUB_REPOSITORY}/releases" \
             -f tag_name="${tag}" -f target_commitish="${GITHUB_SHA}" -f name="Spotless ${tag}" -f body="${notes}" \
             -F draft=true -F prerelease=true --jq .id)"

@@ -1,0 +1,30 @@
+name: Feature request
+description: An improvement of the player
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What you are trying to do, and where the player stands in the way.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you would like
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Other ways you considered
+  - type: checkboxes
+    id: scope
+    attributes:
+      label: Scope
+      options:
+        - label: It does not need downloading or streaming of music, a network lookup, an account or sending data anywhere.
+          required: true
+        - label: I searched the existing issues.
+          required: true

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The log file: what failed and how, for a user who reports a problem (decision 0024). The
+//! The log file: what failed and how, for a user who reports a problem (docs/decisions/log.md). The
 //! texts of errors hold paths, links and values of the library, so none of them is written.
 use std::borrow::Borrow;
 use std::error::Error;
