@@ -33,6 +33,7 @@
 - **A queue you can see.** Play next, add to queue, shuffle and repeat.
 - **Easy to live with.** Light and dark themes, colours taken from the cover, panels you can resize, and every action from the keyboard.
 - **Media keys and the system player** on Windows.
+- **Updates when you choose.** Spotless says when a newer release is out; nothing is downloaded until you click.
 
 <table>
   <tr>
@@ -64,7 +65,7 @@ The [user guide](docs/user-guide.md) covers importing, playlists, the queue, key
 
 ## What Spotless does not do
 
-It brings no music and downloads none. It does not stream, read the lists of streaming services, look up metadata online or circumvent digital rights management, and it has no accounts, telemetry or server. The one network request its code makes is the FFmpeg download you click. The operating system's web component (WebView2 on Windows, WebKit elsewhere) is outside the project's control.
+It brings no music and downloads none. It does not stream, read the lists of streaming services, look up metadata online or circumvent digital rights management, and it has no accounts, telemetry or server. Its code goes to the network for two things, both to GitHub: it asks at start whether a newer release is out, which you can turn off, and it downloads what you click, an update or FFmpeg. GitHub sees your IP address; nothing else about you is sent. The operating system's web component (WebView2 on Windows, WebKit elsewhere) is outside the project's control.
 
 Other places to bring audio from can be written as separate [track sources](docs/extending.md); none are part of this repository.
 

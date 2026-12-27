@@ -16,6 +16,7 @@ Spotless reads files the user imports and runs `ffmpeg` and `ffprobe` on them, s
 
 - a file that makes the application read or write outside its library, or run another program;
 - a way around the checks of an imported file, the pinned ffmpeg build or its download;
+- a way to make the application run an update the project did not sign, or fetch one from elsewhere;
 - the installer or uninstaller removing files that are not the application's;
 - the window loading content that is not the application's, or a command doing more than the interface offers.
 

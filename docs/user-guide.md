@@ -8,6 +8,7 @@
 - [Playlists](#playlists)
 - [Search](#search)
 - [Settings](#settings)
+- [Updates](#updates)
 - [Keyboard](#keyboard)
 - [Your files and uninstalling](#your-files-and-uninstalling)
 - [When something fails](#when-something-fails)
@@ -81,7 +82,14 @@ Type in the field at the top, or press `Ctrl+F`. The search finds tracks, albums
 - **Theme**: system, light or dark.
 - **Library**: move to another folder. Spotless restarts and opens it; the old library stays where it is.
 - **Import**: the storage format the import dialog starts with.
+- **Updates**: whether to look for a newer release at start, and a button to look now.
 - **Troubleshooting**: open the folder of the log.
+
+## Updates
+
+When it starts, Spotless asks GitHub whether a newer release is out and shows a notice if there is one. Nothing is downloaded until you choose **Update**. Spotless checks that the setup carries the signature of the project, closes, installs it and starts again. Your library, settings, queue and position are kept, and the installer is removed at the next start.
+
+The `.msi` package and builds from source show the page of the release instead. The question at start can be turned off under **Settings**.
 
 ## Keyboard
 
@@ -109,6 +117,7 @@ A divider with focus moves with the left and right arrows (`Shift` for larger st
 | The queue and the position in it | `%LOCALAPPDATA%\dev.spotless.player\listening-queue.json` and `listening-place.json` |
 | ffmpeg and ffprobe | `%LOCALAPPDATA%\dev.spotless.player\tools` |
 | Log | `%LOCALAPPDATA%\dev.spotless.player\logs` |
+| Installer of an update, until the next start | `%LOCALAPPDATA%\dev.spotless.player\update` |
 | Volume, theme and other choices of the interface | `%LOCALAPPDATA%\dev.spotless.player\EBWebView` |
 
 Removing Spotless never removes the library. Everything else in the table goes only when the box in the uninstaller is checked; the `.msi` package leaves it all. To get rid of the music too, delete the library folder yourself. An application installed again opens the library in the suggested folder at once; a library in another folder has to be chosen again if the settings were deleted.
