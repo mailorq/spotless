@@ -383,6 +383,7 @@ const en = {
   "error.updateCancelled": "The update was cancelled.",
   "error.updateBusy": "An update is already being downloaded.",
   "error.updateNotStarted": "The installer could not be started.",
+  "error.updateOtherWindow": "Another Spotless window is open. Close it and try again.",
   "error.updateImportRunning": "Finish or cancel the import first.",
   "error.updateToolsBusy": "Wait until ffmpeg is installed.",
   "error.playlistMissing": "This playlist no longer exists.",

@@ -200,6 +200,8 @@ describe("Windows installer", () => {
     }
     const lock = /^const LOCK: &str = "([^"]+)";/m.exec(read("src-tauri/src/listening.rs"))[1];
     expect(hooks).toContain(`Delete "$LOCALAPPDATA\\\${BUNDLEID}\\${lock}"`);
+    const running = /^\s*const RUNNING: &str = "([^"]+)";/m.exec(read("src-tauri/src/updates.rs"))[1];
+    expect(hooks).toContain(`Delete "$LOCALAPPDATA\\\${BUNDLEID}\\${running}"`);
   });
 
   it("deletes nothing behind a link", () => {

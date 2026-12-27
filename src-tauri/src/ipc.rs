@@ -78,6 +78,8 @@ pub enum CommandError {
     UpdateBusy,
     /// The installer of the update did not start.
     UpdateNotStarted,
+    /// Another copy of the application runs, and the installer would close it.
+    UpdateOtherWindow,
     PlaylistMissing,
     /// An entry or a track the interface named is gone; it shows an older list.
     ListChanged,

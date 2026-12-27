@@ -33,6 +33,7 @@ export const ERROR_MESSAGE: Record<CommandError, MessageKey> = {
   updateCancelled: "error.updateCancelled",
   updateBusy: "error.updateBusy",
   updateNotStarted: "error.updateNotStarted",
+  updateOtherWindow: "error.updateOtherWindow",
   playlistMissing: "error.playlistMissing",
   listChanged: "error.listChanged",
   playlistFull: "error.playlistFull",

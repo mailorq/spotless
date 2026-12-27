@@ -10,10 +10,11 @@ Verified 2026-12-27.
 - Requests go only to `github.com` and `release-assets.githubusercontent.com` over HTTPS, redirects included. The setup must come from the downloads of this project.
 - The setup is signed with the key of the project, together with its version (`requireSignedVersion`). A file without a matching signature, or an older setup announced as a newer version, is not run.
 - `pubkey` in `tauri.conf.json` is the public half of that key. While it is empty, and in a copy that the NSIS setup did not install, the application only offers to open the page of the release.
-- The download is held in memory and is stopped above 200 MiB.
+- The download of the setup is held in memory and is refused above 200 MiB. The plugin reads the manifest whole; only the 20 s time limit of the check bounds it.
 - The installer runs in passive mode with `/UPDATE`: no uninstaller runs, and the data of the application and the library are not touched. The queue and the position are written before the application ends.
-- An update does not start while an import or an ffmpeg download runs.
-- The plugin saves the installer in the default temporary folder and leaves it there. The application points that default at `update` in its data folder and empties the folder at the next start. The uninstaller removes it too.
+- An update does not start while an import or an ffmpeg download runs. The installer closes every running copy, so it also does not start beside another one: each copy holds `running.lock` in the data folder shared, and the update needs it alone. Closing the window cancels a download that runs.
+- The plugin saves the installer in the default temporary folder and leaves it there. The application points that default at `update` in its data folder and empties the folder at the next start of a copy that runs alone. The uninstaller removes it too.
+- An update writes the new files over the old ones. A release that stops shipping a file has to remove it in `src-tauri/windows/hooks.nsh`.
 - Linux and macOS builds do not look for releases: they have no package that could update itself.
 
 ## Signing

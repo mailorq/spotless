@@ -87,7 +87,7 @@ Type in the field at the top, or press `Ctrl+F`. The search finds tracks, albums
 
 ## Updates
 
-When it starts, Spotless asks GitHub whether a newer release is out and shows a notice if there is one. Nothing is downloaded until you choose **Update**. Spotless checks that the setup carries the signature of the project, closes, installs it and starts again. Your library, settings, queue and position are kept, and the installer is removed at the next start.
+When it starts, Spotless asks GitHub whether a newer release is out and shows a notice if there is one. Nothing is downloaded until you choose **Update**. Spotless checks that the setup carries the signature of the project, closes, installs it and starts again. Close other Spotless windows first. Your library, settings, queue and position are kept, and the installer is removed at the next start.
 
 The `.msi` package and builds from source show the page of the release instead. The question at start can be turned off under **Settings**.
 

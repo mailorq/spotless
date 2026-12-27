@@ -183,6 +183,7 @@ describe("the update dialog", () => {
     ["updateDownloadFailed", "The update could not be downloaded. Nothing was changed."],
     ["updateRefused", "The downloaded file is not the one the project published, so it was not installed."],
     ["updateNotStarted", "The installer could not be started."],
+    ["updateOtherWindow", "Another Spotless window is open. Close it and try again."],
     ["importRunning", "Finish or cancel the import first."],
     ["toolsBusy", "Wait until ffmpeg is installed."],
     ["updateBusy", "An update is already being downloaded."],

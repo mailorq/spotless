@@ -32,6 +32,7 @@ export const COMMAND_ERRORS = [
   "updateCancelled",
   "updateBusy",
   "updateNotStarted",
+  "updateOtherWindow",
   "playlistMissing",
   "listChanged",
   "playlistFull",

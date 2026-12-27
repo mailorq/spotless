@@ -70,7 +70,8 @@ pub fn update_open_page(updates: State<'_, Updates>) -> Result<(), CommandError>
 
 #[cfg(windows)]
 mod platform {
-    use std::fs;
+    use std::fs::{self, File};
+    use std::io;
     use std::os::windows::fs::MetadataExt;
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -97,6 +98,7 @@ mod platform {
     const MAX_SETUP_BYTES: u64 = 200 * 1024 * 1024;
     const MAX_REDIRECTS: usize = 5;
     const MAX_NOTES: usize = 4000;
+    const RUNNING: &str = "running.lock";
     /// When to try again to remove an installer that still runs.
     const RETRY_AFTER: [Duration; 3] = [
         Duration::ZERO,
@@ -106,7 +108,51 @@ mod platform {
 
     type Release = tauri_plugin_updater::Update;
     pub type Found = Latest<Release>;
-    pub type Folder = Option<PathBuf>;
+    pub type Folder = Option<Place>;
+
+    /// Where the installers are kept, and the copies of the application that share it.
+    pub struct Place {
+        installers: PathBuf,
+        copies: Copies,
+    }
+
+    /// Every running copy holds `running.lock` shared, so that one of them can tell whether it is
+    /// alone.
+    struct Copies(File);
+
+    impl Copies {
+        fn join(data: &Path) -> io::Result<Self> {
+            fs::create_dir_all(data)?;
+            let file = File::options()
+                .create(true)
+                .truncate(false)
+                .read(true)
+                .write(true)
+                .open(data.join(RUNNING))?;
+            // Fails only while another copy is alone for an update, which ends this one too.
+            let _ = file.try_lock_shared();
+            Ok(Self(file))
+        }
+
+        /// Holds the lock alone until the returned value is dropped; `None` beside another copy.
+        fn alone(&self) -> Option<Alone<'_>> {
+            let _ = self.0.unlock();
+            if self.0.try_lock().is_ok() {
+                return Some(Alone(&self.0));
+            }
+            let _ = self.0.try_lock_shared();
+            None
+        }
+    }
+
+    struct Alone<'a>(&'a File);
+
+    impl Drop for Alone<'_> {
+        fn drop(&mut self) {
+            let _ = self.0.unlock();
+            let _ = self.0.try_lock_shared();
+        }
+    }
 
     /// What the last question found. An answer to an earlier one is dropped, as the window drops
     /// it, so both name the same release.
@@ -149,18 +195,29 @@ mod platform {
 
     pub fn prepare(data: Option<&Path>) -> Folder {
         let data = data?;
-        let folder = data.join("update");
+        let installers = data.join("update");
         // The plugin writes the installer to the default temporary folder and leaves it there.
         // Nothing else in the application uses that default.
-        let _ = tempfile::env::override_temp_dir(&folder);
-        let stale = stale(&folder);
+        let _ = tempfile::env::override_temp_dir(&installers);
+        let copies = Copies::join(data)
+            .inspect_err(|error| journal::failed("updates cannot be installed", error))
+            .ok()?;
+        let stale = leftovers(&copies, &installers);
         if !stale.is_empty() {
-            let folder = folder.clone();
+            let folder = installers.clone();
             let _ = thread::Builder::new()
                 .name("update-cleanup".into())
                 .spawn(move || remove(stale, &folder));
         }
-        Some(folder)
+        Some(Place { installers, copies })
+    }
+
+    /// The installers of earlier updates, unless a copy that runs may be writing one.
+    fn leftovers(copies: &Copies, folder: &Path) -> Vec<PathBuf> {
+        copies
+            .alone()
+            .map(|_alone| stale(folder))
+            .unwrap_or_default()
     }
 
     fn is_link(metadata: &fs::Metadata) -> bool {
@@ -364,19 +421,24 @@ mod platform {
     ) -> Result<(), CommandError> {
         let release = updates.found.found().clone();
         let release = release.ok_or(CommandError::InvalidInput)?;
-        let folder = updates.folder.clone().filter(|_| can_install(app));
-        let folder = folder.ok_or(CommandError::InvalidInput)?;
+        let place = updates.folder.as_ref().filter(|_| can_install(app));
+        let place = place.ok_or(CommandError::InvalidInput)?;
         let running = state.updating.begin().ok_or(CommandError::UpdateBusy)?;
         // Held until the process ends: the installer would cut either of them off.
         let _import = state.imports.begin()?;
         let _tools = state.tools.running.begin().ok_or(CommandError::ToolsBusy)?;
         let bytes = download(app, &release, &running.cancel).await?;
+        // The installer closes every copy that runs, whatever it does. Held until the end.
+        let _alone = place
+            .copies
+            .alone()
+            .ok_or(CommandError::UpdateOtherWindow)?;
         report(app, ipc::UpdatePhase::Installing, 0, None);
         let not_started = |error: &(dyn std::error::Error + 'static)| {
             journal::failed("the installer could not be started", error);
             CommandError::UpdateNotStarted
         };
-        fs::create_dir_all(&folder).map_err(|error| not_started(&error))?;
+        fs::create_dir_all(&place.installers).map_err(|error| not_started(&error))?;
         // Ends the process when the installer starts.
         tauri::async_runtime::spawn_blocking(move || release.install(bytes))
             .await
@@ -470,6 +532,32 @@ mod platform {
 
             latest.answer(latest.ask(), None);
             assert_eq!(*latest.found(), None);
+        }
+
+        #[test]
+        fn an_update_needs_to_be_the_only_copy_that_runs() {
+            let dir = tempfile::tempdir().unwrap();
+            let first = Copies::join(dir.path()).unwrap();
+            let second = Copies::join(dir.path()).unwrap();
+            assert!(first.alone().is_none());
+            drop(second);
+            drop(first.alone().unwrap());
+
+            // The claim is given back, so another copy sees this one again.
+            let third = Copies::join(dir.path()).unwrap();
+            assert!(third.alone().is_none());
+        }
+
+        #[test]
+        fn a_copy_beside_another_leaves_the_installers() {
+            let dir = tempfile::tempdir().unwrap();
+            let folder = dir.path().join("update");
+            fs::create_dir_all(folder.join("Spotless-0.2.0-updater-abc")).unwrap();
+            let first = Copies::join(dir.path()).unwrap();
+            let second = Copies::join(dir.path()).unwrap();
+            assert_eq!(leftovers(&second, &folder), Vec::<PathBuf>::new());
+            drop(first);
+            assert_eq!(leftovers(&second, &folder).len(), 1);
         }
 
         #[test]

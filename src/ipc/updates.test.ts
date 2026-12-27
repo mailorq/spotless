@@ -35,6 +35,7 @@ describe("update commands", () => {
       "updateCancelled",
       "updateBusy",
       "updateNotStarted",
+      "updateOtherWindow",
       "importRunning",
       "toolsBusy",
       "invalidInput",
