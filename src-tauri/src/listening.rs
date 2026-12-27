@@ -328,6 +328,7 @@ fn load(folder: &Path, library: &Path) -> Option<Kept> {
 enum Message {
     Attach(PathBuf, Sender<Option<Kept>>),
     Change(Change),
+    #[cfg_attr(not(windows), allow(dead_code))]
     Flush(Sender<()>),
     Stop(Sender<()>),
 }
@@ -417,6 +418,7 @@ impl Listening {
     }
 
     /// Writes what is still unwritten and goes on; false when that did not end in time.
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub fn flush(&self, timeout: Duration) -> bool {
         let (done, ended) = mpsc::channel();
         !self.send(Message::Flush(done)) || ended.recv_timeout(timeout).is_ok()

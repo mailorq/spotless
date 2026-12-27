@@ -91,6 +91,7 @@ impl AppState {
 
     /// The updater ends the process without the events of an exit, so the listening state is
     /// written first. Nothing is stopped: the installer may still fail to start.
+    #[cfg(windows)]
     pub fn before_update(&self) {
         if !self.listening.flush(LISTENING_SHUTDOWN_TIMEOUT) {
             journal::warn("the listening state was not written in time");
