@@ -11,9 +11,9 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use spotless_audio::{MAX_QUEUE_LEN, QueueContents};
+use spotless_audio::{EntryId, MAX_QUEUE_LEN, QueueContents};
 
-use crate::ipc::Repeat;
+use crate::ipc::{self, Repeat};
 use crate::journal;
 use crate::location::replace_file;
 
@@ -60,7 +60,11 @@ pub struct Kept {
 #[derive(Debug)]
 pub enum Change {
     Contents(QueueContents),
-    Cursor(Option<usize>),
+    /// The current entry, and its place in the play order.
+    Current {
+        cursor: Option<usize>,
+        entry: Option<EntryId>,
+    },
     Position {
         position_ms: u64,
         duration_ms: Option<u64>,
@@ -77,6 +81,8 @@ struct Keeper {
     library: Option<PathBuf>,
     contents: QueueContents,
     cursor: Option<usize>,
+    /// `None` also right after a start, until the engine names the entry it took back.
+    entry: Option<EntryId>,
     repeat: Repeat,
     playing: bool,
     position_ms: u64,
@@ -97,6 +103,7 @@ impl Keeper {
             library: None,
             contents: QueueContents::default(),
             cursor: None,
+            entry: None,
             repeat: Repeat::Off,
             playing: false,
             position_ms: 0,
@@ -117,6 +124,13 @@ impl Keeper {
         self.library = Some(library.to_path_buf());
         // What was noted without a library is not listening in it, and must not replace its files.
         (self.queue_dirty, self.place_dirty, self.urgent) = (false, false, false);
+        // The engine reports the restored queue before its position: without this the place
+        // file would be rewritten from zero at once.
+        if let Some(kept) = &kept {
+            (self.cursor, self.entry, self.repeat) = (kept.cursor, None, kept.repeat);
+            self.position_ms = ipc::millis(kept.position);
+            self.duration_ms = kept.duration.map(ipc::millis);
+        }
         kept
     }
 
@@ -129,14 +143,14 @@ impl Keeper {
                 self.place_dirty = true;
                 self.urgent = true;
             }
-            Change::Cursor(cursor) if cursor != self.cursor => {
-                // A position belongs to the entry it was reported for. After a restore there was
-                // none before, and the kept one stays until the engine reports it.
-                if self.cursor.is_some() {
+            Change::Current { cursor, entry } if (cursor, entry) != (self.cursor, self.entry) => {
+                // A position belongs to the entry it was reported for. A shuffle moves that entry
+                // to another place in the order, and another queue may have its own at this one.
+                if self.entry.is_some() && entry != self.entry {
                     self.position_ms = 0;
                     self.duration_ms = None;
                 }
-                self.cursor = cursor;
+                (self.cursor, self.entry) = (cursor, entry);
                 self.place_dirty = true;
                 self.urgent = true;
             }
@@ -156,7 +170,7 @@ impl Keeper {
                 self.place_dirty = true;
                 self.urgent = true;
             }
-            Change::Cursor(_) | Change::Position { .. } | Change::State { .. } => {}
+            Change::Current { .. } | Change::Position { .. } | Change::State { .. } => {}
         }
     }
 
@@ -387,11 +401,18 @@ mod tests {
         }
     }
 
+    fn current(cursor: usize, entry: u64) -> Change {
+        Change::Current {
+            cursor: Some(cursor),
+            entry: Some(EntryId::from_raw(entry)),
+        }
+    }
+
     fn listen(folder: &Path, library: &Path, contents: &QueueContents) {
         let listening = Listening::start(Some(folder));
         assert_eq!(listening.attach(library), load(folder, library));
         listening.note(Change::Contents(contents.clone()));
-        listening.note(Change::Cursor(Some(1)));
+        listening.note(current(1, 1));
         listening.note(Change::State {
             repeat: Repeat::All,
             playing: true,
@@ -441,7 +462,10 @@ mod tests {
         listen(dir.path(), &library, &contents);
 
         let listening = Listening::start(Some(dir.path()));
-        listening.note(Change::Cursor(None));
+        listening.note(Change::Current {
+            cursor: None,
+            entry: None,
+        });
         listening.note(Change::State {
             repeat: Repeat::Off,
             playing: false,
@@ -487,13 +511,67 @@ mod tests {
     }
 
     #[test]
+    fn a_run_that_ends_right_after_a_start_keeps_the_position() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = dir.path().join("library");
+        listen(dir.path(), &library, &queue(3));
+
+        let listening = Listening::start(Some(dir.path()));
+        let kept = listening.attach(&library).unwrap();
+        // What the engine says on taking the queue back, before it reports the position.
+        listening.note(Change::Contents(kept.contents));
+        listening.note(current(kept.cursor.unwrap(), 7));
+        assert!(listening.flush(Duration::from_secs(5)));
+        let found = load(dir.path(), &library).unwrap();
+        assert_eq!(found.position, Duration::from_secs(42));
+    }
+
+    #[test]
+    fn another_queue_at_the_same_place_starts_at_zero() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = dir.path().join("library");
+        let listening = Listening::start(Some(dir.path()));
+        listening.attach(&library);
+        listening.note(Change::Contents(queue(3)));
+        listening.note(current(1, 1));
+        listening.note(Change::Position {
+            position_ms: 90_000,
+            duration_ms: None,
+        });
+        listening.note(Change::Contents(queue(2)));
+        listening.note(current(1, 4));
+        assert!(listening.flush(Duration::from_secs(5)));
+        let found = load(dir.path(), &library).unwrap();
+        assert_eq!(found.position, Duration::ZERO);
+    }
+
+    #[test]
+    fn a_shuffle_keeps_the_position_of_the_entry_that_plays() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = dir.path().join("library");
+        let listening = Listening::start(Some(dir.path()));
+        listening.attach(&library);
+        listening.note(Change::Contents(queue(3)));
+        listening.note(current(2, 1));
+        listening.note(Change::Position {
+            position_ms: 90_000,
+            duration_ms: None,
+        });
+        listening.note(Change::Contents(queue(3)));
+        listening.note(current(0, 1));
+        assert!(listening.flush(Duration::from_secs(5)));
+        let found = load(dir.path(), &library).unwrap();
+        assert_eq!(found.position, Duration::from_secs(90));
+    }
+
+    #[test]
     fn a_flush_writes_the_position_and_keeps_keeping() {
         let dir = tempfile::tempdir().unwrap();
         let library = dir.path().join("library");
         let listening = Listening::start(Some(dir.path()));
         listening.attach(&library);
         listening.note(Change::Contents(queue(2)));
-        listening.note(Change::Cursor(Some(0)));
+        listening.note(current(0, 1));
         listening.note(Change::Position {
             position_ms: 1500,
             duration_ms: None,
@@ -502,7 +580,7 @@ mod tests {
         let found = load(dir.path(), &library).unwrap();
         assert_eq!(found.position, Duration::from_millis(1500));
 
-        listening.note(Change::Cursor(Some(1)));
+        listening.note(current(1, 2));
         assert!(listening.stop(Duration::from_secs(5)));
         assert_eq!(load(dir.path(), &library).unwrap().cursor, Some(1));
     }

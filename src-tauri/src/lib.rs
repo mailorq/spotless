@@ -123,7 +123,10 @@ fn event_forwarder(
                 Ok(())
             }
             Event::Queue(view) => {
-                listening.note(Change::Cursor(view.cursor));
+                listening.note(Change::Current {
+                    cursor: view.cursor,
+                    entry: view.current.map(|entry| entry.id),
+                });
                 let queue = ipc::queue(&view);
                 latest.queue = Some(queue.clone());
                 app.emit("player://queue", queue)
