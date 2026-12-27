@@ -18,6 +18,7 @@ use crate::ipc::{
 use crate::journal;
 use crate::listening::Listening;
 use crate::location::{Location, SharedLibrary};
+use crate::slot::Slot;
 use crate::tools::Tools;
 
 /// How long the exit waits for the engine thread before it gives up on it.
@@ -36,6 +37,8 @@ pub struct AppState {
     pub snapshot: Arc<Mutex<Snapshot>>,
     pub imports: Imports,
     pub tools: Tools,
+    /// The download of an update; one at a time.
+    pub updating: Slot,
     listening: Listening,
 }
 
@@ -57,6 +60,7 @@ impl AppState {
             snapshot,
             imports,
             tools,
+            updating: Slot::default(),
             listening,
         }
     }
@@ -82,6 +86,15 @@ impl AppState {
                 position: kept.position,
                 duration: kept.duration,
             });
+        }
+    }
+
+    /// The updater ends the process without the events of an exit, so the listening state is
+    /// written first. Nothing is stopped: the installer may still fail to start.
+    #[cfg(windows)]
+    pub fn before_update(&self) {
+        if !self.listening.flush(LISTENING_SHUTDOWN_TIMEOUT) {
+            journal::warn("the listening state was not written in time");
         }
     }
 
@@ -121,6 +134,9 @@ impl AppState {
     /// event loop ends the process without running destructors, so the managed state is never
     /// dropped and this has to run from the exit event.
     pub(crate) fn shutdown(&self) {
+        // A download that goes on would end in an installer that starts the application again.
+        // It holds the two slots waited for below, so it is cancelled first.
+        self.updating.cancel();
         // Waited for, so that it removes its partial files.
         if !self.tools.running.stop(IMPORT_SHUTDOWN_TIMEOUT) {
             journal::warn("the installation of ffmpeg did not stop in time");

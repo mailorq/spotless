@@ -187,7 +187,7 @@ describe("what moves", () => {
     const held = blocks.filter((rule) => rule.held).map((rule) => rule.selector);
     const scrollers = blocks.filter((rule) => rule.scrolls).map((rule) => rule.selector);
     // What scrolls in a dialog hands the rest of the way to the dialog, which stops it.
-    const inDialogs = [".files", ".picker"];
+    const inDialogs = [".files", ".picker", ".update__notes"];
     expect(scrollers).toEqual(expect.arrayContaining([".dialog", ...inDialogs]));
     expect(held).toEqual(["html", ...scrollers.filter((selector) => !inDialogs.includes(selector))]);
     expect(css.match(/overscroll-behavior/g)).toHaveLength(held.length);

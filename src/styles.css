@@ -662,9 +662,10 @@ input[type="range"]::-webkit-slider-thumb {
   position: relative;
   display: grid;
   grid-template-columns: calc(var(--panel-width) + var(--space-2)) minmax(0, 1fr) auto;
-  grid-template-rows: auto minmax(0, 1fr) var(--player-height);
+  grid-template-rows: auto auto minmax(0, 1fr) var(--player-height);
   grid-template-areas:
     "header header header"
+    "update update update"
     "nav main queue"
     "player player player";
   height: 100%;
@@ -676,6 +677,7 @@ input[type="range"]::-webkit-slider-thumb {
   grid-template-columns: calc(var(--panel-width) + var(--space-2)) minmax(0, 1fr);
   grid-template-areas:
     "header header"
+    "update update"
     "nav main"
     "player player";
 }
@@ -684,6 +686,7 @@ input[type="range"]::-webkit-slider-thumb {
   grid-template-columns: minmax(0, 1fr);
   grid-template-areas:
     "header"
+    "update"
     "main"
     "player";
 }
@@ -2679,7 +2682,8 @@ input[type="range"]::-webkit-slider-thumb {
   field-sizing: content;
 }
 
-.tools__amount {
+.tools__amount,
+.update__amount {
   font-variant-numeric: tabular-nums;
 }
 
@@ -2884,6 +2888,41 @@ input[type="range"]::-webkit-slider-thumb {
 
 .settings .choice {
   margin-bottom: 0;
+}
+
+.settings__row + .button {
+  margin-top: var(--space-3);
+}
+
+/* A newer release: a strip under the header, or above the card while no library is open. */
+
+.update-notice {
+  grid-area: update;
+  margin: 0 0 var(--space-2);
+  padding-block: var(--space-2);
+}
+
+.screen > .update-notice {
+  flex: none;
+  margin: var(--space-2) var(--space-4) 0;
+}
+
+.update-notice > .error-text {
+  flex-basis: 100%;
+}
+
+/* The text of the release as it was written. It leaves room for the buttons in the smallest window. */
+.update__notes {
+  max-height: min(14rem, 25dvh);
+  margin: 0 0 var(--space-3);
+  overflow: hidden auto;
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
 /* The mark of the track in the player. */

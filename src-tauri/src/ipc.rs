@@ -68,6 +68,24 @@ pub enum CommandError {
     ToolsCancelled,
     /// Another installation of ffmpeg is running.
     ToolsBusy,
+    /// New releases could not be asked for, or the answer was not usable.
+    UpdateCheckFailed,
+    #[cfg_attr(not(windows), allow(dead_code))]
+    UpdateDownloadFailed,
+    /// The downloaded setup is not the one the project signed.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    UpdateRefused,
+    #[cfg_attr(not(windows), allow(dead_code))]
+    UpdateCancelled,
+    /// Another download of an update is running.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    UpdateBusy,
+    /// The installer of the update did not start.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    UpdateNotStarted,
+    /// Another copy of the application runs, and the installer would close it.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    UpdateOtherWindow,
     PlaylistMissing,
     /// An entry or a track the interface named is gone; it shows an older list.
     ListChanged,
@@ -182,6 +200,34 @@ pub struct ToolsProgress {
     /// Bytes of the archive downloaded so far.
     pub received: u64,
     pub total: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateInfo {
+    pub version: String,
+    /// The text of the release, shown as it is.
+    pub notes: Option<String>,
+    /// Whether this copy can install it, or only show its page.
+    pub can_install: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(not(windows), allow(dead_code))]
+pub enum UpdatePhase {
+    Downloading,
+    Installing,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(not(windows), allow(dead_code))]
+pub struct UpdateProgress {
+    pub phase: UpdatePhase,
+    /// Bytes of the setup downloaded so far.
+    pub received: u64,
+    pub total: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

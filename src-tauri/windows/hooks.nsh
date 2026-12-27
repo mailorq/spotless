@@ -33,11 +33,14 @@ Var DeleteAppFiles
     Delete "$LOCALAPPDATA\${BUNDLEID}\listening-queue.json.new"
     Delete "$LOCALAPPDATA\${BUNDLEID}\listening-place.json"
     Delete "$LOCALAPPDATA\${BUNDLEID}\listening-place.json.new"
+    Delete "$LOCALAPPDATA\${BUNDLEID}\listening.lock"
+    Delete "$LOCALAPPDATA\${BUNDLEID}\running.lock"
     !insertmacro DeleteOwnFolder "download"
     !insertmacro DeleteOwnFolder "logs"
     !insertmacro DeleteOwnFolder "tools"
     !insertmacro DeleteOwnFolder "tools.new"
     !insertmacro DeleteOwnFolder "tools.old"
+    !insertmacro DeleteOwnFolder "update"
     ; When the uninstaller closed the application, the processes of WebView2 end a little later.
     ${For} $R1 1 20
       !insertmacro DeleteOwnFolder "EBWebView"

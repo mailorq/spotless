@@ -54,6 +54,10 @@ const COMMANDS: &[&str] = &[
     "tools_download",
     "tools_pick_archive",
     "tools_cancel",
+    "update_check",
+    "update_install",
+    "update_cancel",
+    "update_open_page",
     "log_open_folder",
 ];
 

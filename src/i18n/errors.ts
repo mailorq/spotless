@@ -27,6 +27,13 @@ export const ERROR_MESSAGE: Record<CommandError, MessageKey> = {
   installFailed: "error.installFailed",
   toolsCancelled: "error.toolsCancelled",
   toolsBusy: "error.toolsBusy",
+  updateCheckFailed: "error.updateCheckFailed",
+  updateDownloadFailed: "error.updateDownloadFailed",
+  updateRefused: "error.updateRefused",
+  updateCancelled: "error.updateCancelled",
+  updateBusy: "error.updateBusy",
+  updateNotStarted: "error.updateNotStarted",
+  updateOtherWindow: "error.updateOtherWindow",
   playlistMissing: "error.playlistMissing",
   listChanged: "error.listChanged",
   playlistFull: "error.playlistFull",
@@ -39,4 +46,11 @@ export const ERROR_MESSAGE: Record<CommandError, MessageKey> = {
 /** The same for actions on tracks and playlists, where a refused argument is not about a folder. */
 export function actionError(code: CommandError): MessageKey {
   return code === "invalidInput" ? "error.unexpected" : ERROR_MESSAGE[code];
+}
+
+/** The same for an installation of an update, which the import and ffmpeg hold back. */
+export function updateError(code: CommandError): MessageKey {
+  if (code === "importRunning") return "error.updateImportRunning";
+  if (code === "toolsBusy") return "error.updateToolsBusy";
+  return actionError(code);
 }

@@ -9,6 +9,8 @@ import { type FolderOffer, type LibraryLocation, locations } from "./ipc/locatio
 import { listenToPlayer, player } from "./ipc/player";
 import { type PlaylistCard, playlists } from "./ipc/playlists";
 import { installer, listenToTools } from "./ipc/tools";
+import { updatesSupported } from "./ipc/platform";
+import { listenToUpdates, updater } from "./ipc/updates";
 import { useBrowseStore } from "./state/browse";
 import { useImportStore } from "./state/import";
 import { useAlbums, useArtists, usePlaylists } from "./state/library";
@@ -18,6 +20,7 @@ import { usePlayerStore } from "./state/player";
 import { usePlaylistDialogs } from "./state/playlistDialogs";
 import { clearSearch } from "./state/search";
 import { useToolsStore } from "./state/tools";
+import { useUpdateStore } from "./state/updates";
 import { album, deferred, pagesOf, playlist, settle, tracks } from "./test-fixtures";
 
 vi.mock("./ipc/player", () => ({
@@ -56,6 +59,11 @@ vi.mock("./ipc/tools", () => ({
 vi.mock("./ipc/location", () => ({
   locations: { current: vi.fn(), suggest: vi.fn(), chooseFolder: vi.fn(), use: vi.fn(), retry: vi.fn() },
 }));
+vi.mock("./ipc/updates", () => ({
+  updater: { check: vi.fn(), install: vi.fn(), cancel: vi.fn(), openPage: vi.fn() },
+  listenToUpdates: vi.fn(),
+}));
+vi.mock("./ipc/platform", () => ({ updatesSupported: vi.fn() }));
 
 const open: LibraryLocation = { state: "open", path: "D:\\Music\\Spotless", availableBytes: 500 * 1024 ** 3 };
 const suggested: FolderOffer = {
@@ -92,6 +100,14 @@ const missing = {
 };
 
 const flush = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+
+/** The start of the application as far as updates go: nothing asked, nothing newer. */
+function resetUpdates() {
+  useUpdateStore.setState({ started: false, release: null, putOff: false, visible: false });
+  vi.mocked(updatesSupported).mockReturnValue(true);
+  vi.mocked(listenToUpdates).mockResolvedValue(() => {});
+  vi.mocked(updater.check).mockResolvedValue(null);
+}
 
 function setWidth(layout: "wide" | "medium" | "narrow") {
   const matches = (query: string) =>
@@ -143,6 +159,7 @@ describe("App", () => {
     vi.mocked(library.artists).mockImplementation(pagesOf([]));
     vi.mocked(locations.current).mockResolvedValue(open);
     resetLocation(open);
+    resetUpdates();
   });
 
   it("renders the application title as a level 1 heading", async () => {
@@ -520,13 +537,14 @@ describe("App before a library is open", () => {
     vi.mocked(library.artists).mockImplementation(pagesOf([]));
     vi.mocked(locations.suggest).mockResolvedValue(suggested);
     resetLocation(null);
+    resetUpdates();
   });
 
   it("stays quiet until it knows where the library is", async () => {
     vi.mocked(locations.current).mockReturnValue(new Promise(() => {}));
     render(<App />);
     await flush();
-    expect(screen.getByRole("status")).toHaveTextContent("Opening Spotless…");
+    expect(screen.getAllByRole("status").map((region) => region.textContent)).toContain("Opening Spotless…");
     expect(screen.queryByRole("heading")).not.toBeInTheDocument();
     expect(listenToPlayer).not.toHaveBeenCalled();
   });
@@ -552,6 +570,53 @@ describe("App before a library is open", () => {
     expect(listenToTools).toHaveBeenCalledOnce();
     expect(screen.getByRole("dialog", { name: "Import needs FFmpeg" })).toBeInTheDocument();
     await settle();
+  });
+
+  it("offers a newer release before a library is open, and keeps the offer once it is", async () => {
+    vi.mocked(updater.check).mockResolvedValue({ version: "0.2.0", notes: null, canInstall: true });
+    vi.mocked(locations.current).mockResolvedValueOnce({ state: "notChosen", settingsLost: false });
+    vi.mocked(locations.current).mockResolvedValue(open);
+    vi.mocked(locations.use).mockResolvedValue("opened");
+    render(<App />);
+    const notice = () => screen.getByRole("region", { name: "Spotless 0.2.0 is available." });
+    await screen.findByRole("region", { name: "Spotless 0.2.0 is available." });
+    expect(notice().closest(".screen")).not.toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: "Start" }));
+    await screen.findByRole("heading", { level: 1, name: "Spotless" });
+    expect(notice().closest(".shell")).not.toBeNull();
+    expect(notice().previousElementSibling).toBe(screen.getByRole("banner"));
+    expect(updater.check).toHaveBeenCalledOnce();
+    await settle();
+  });
+
+  it("gives the focus to the title of the first screen when the offer is put off there", async () => {
+    vi.mocked(updater.check).mockResolvedValue({ version: "0.2.0", notes: null, canInstall: true });
+    vi.mocked(locations.current).mockResolvedValue({ state: "notChosen", settingsLost: false });
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Later" }));
+    expect(screen.queryByRole("region", { name: "Spotless 0.2.0 is available." })).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "Welcome to Spotless" })).toHaveFocus();
+    await flush();
+  });
+
+  it("does not ask for a newer release when that is turned off", async () => {
+    localStorage.setItem("spotless.updates", "off");
+    vi.mocked(locations.current).mockResolvedValue({ state: "notChosen", settingsLost: false });
+    render(<App />);
+    await flush();
+    expect(updater.check).not.toHaveBeenCalled();
+  });
+
+  it("starts as usual when a newer release cannot be asked for", async () => {
+    vi.mocked(updater.check).mockRejectedValue("updateCheckFailed");
+    vi.mocked(listenToUpdates).mockRejectedValue(new Error("no events"));
+    vi.mocked(locations.current).mockResolvedValue({ state: "notChosen", settingsLost: false });
+    render(<App />);
+    expect(await screen.findByRole("heading", { level: 1, name: "Welcome to Spotless" })).toBeInTheDocument();
+    await flush();
+    expect(updater.check).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: /is available/ })).not.toBeInTheDocument();
   });
 
   it("moves the focus from the first-run screen to the list", async () => {

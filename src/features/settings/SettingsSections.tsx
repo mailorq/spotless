@@ -7,9 +7,11 @@ import type { MessageKey } from "../../i18n/messages";
 import { openLogFolder } from "../../ipc/log";
 import { useImportStore } from "../../state/import";
 import { useLocationStore } from "../../state/location";
+import { useUpdateStore } from "../../state/updates";
 import { Icon } from "../../ui/Icon";
 import { StorageChoice } from "../import/StorageChoice";
 import { FolderDetails } from "../setup/FolderDetails";
+import { PageFailure, UpdateAction } from "../updates/UpdateAction";
 
 const THEME_LABEL: Record<Theme, MessageKey> = {
   system: "settings.theme.system",
@@ -168,6 +170,60 @@ export function ImportSection() {
         {t("settings.import")}
       </h3>
       <StorageChoice value={storage} onChange={setStorage} note={t("settings.storage.note")} />
+    </section>
+  );
+}
+
+/** Whether releases are looked for at start, and looking for one now. */
+export function UpdatesSection() {
+  const { t } = useT();
+  const id = useId();
+  const atStart = useUpdateStore((store) => store.checkAtStart);
+  const setAtStart = useUpdateStore((store) => store.setCheckAtStart);
+  const check = useUpdateStore((store) => store.check);
+  const release = useUpdateStore((store) => store.release);
+  const checkNow = useUpdateStore((store) => store.checkNow);
+  const checking = check === "checking";
+  // A known release is not offered while it is asked for anew, or after that failed.
+  const offered = check === "idle" ? release : null;
+
+  let status = "";
+  if (checking) status = t("update.checking");
+  else if (check === "upToDate") status = t("update.upToDate");
+  else if (offered) status = t("update.available", { version: offered.version });
+
+  return (
+    <section className="settings__section" aria-labelledby={id}>
+      <h3 id={id} className="settings__heading">
+        {t("settings.updates")}
+      </h3>
+      <label className="settings__row">
+        <span>{t("settings.updates.atStart")}</span>
+        <input
+          type="checkbox"
+          role="switch"
+          checked={atStart}
+          onChange={(event) => setAtStart(event.currentTarget.checked)}
+        />
+      </label>
+      <button type="button" className="button" aria-disabled={checking} onClick={() => void checkNow()}>
+        {t("settings.updates.check")}
+      </button>
+      <p className="dialog__status settings__status" role="status">
+        {status}
+      </p>
+      {check === "failed" && (
+        <div className="notice notice--error" role="alert">
+          <Icon name="warning" />
+          <p>{t("error.updateCheckFailed")}</p>
+        </div>
+      )}
+      {offered && (
+        <>
+          <UpdateAction canInstall={offered.canInstall} />
+          <PageFailure />
+        </>
+      )}
     </section>
   );
 }

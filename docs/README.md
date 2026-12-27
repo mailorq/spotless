@@ -23,6 +23,7 @@ How each part works and why, with sources.
 - [Playlists](decisions/playlists.md)
 - [Search](decisions/search.md)
 - [Listening state across starts](decisions/listening-state.md)
+- [Updates from releases](decisions/updates.md)
 
 **Import and checks**
 

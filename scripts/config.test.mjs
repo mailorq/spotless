@@ -56,7 +56,17 @@ describe("Tauri security configuration", () => {
     expect(Object.keys(tauriConfig.app.security).sort()).toEqual(["csp", "devCsp", "freezePrototype"]);
     expect(tauriConfig.app.security.freezePrototype).toBe(true);
     expect(tauriConfig.app.withGlobalTauri).toBeUndefined();
-    expect(tauriConfig.plugins ?? {}).toEqual({});
+  });
+
+  it("asks only the releases of the project for updates, and requires their signature", () => {
+    const releases = /^const RELEASES: &str = "([^"]+)";/m.exec(read("src-tauri/src/updates.rs"))[1];
+    expect(Object.keys(tauriConfig.plugins)).toEqual(["updater"]);
+    expect(tauriConfig.plugins.updater).toEqual({
+      pubkey: expect.any(String),
+      endpoints: [`${releases}/latest/download/latest.json`],
+      requireSignedVersion: true,
+      windows: { installMode: "passive" },
+    });
   });
 
   it("defines a single main window", () => {
@@ -174,7 +184,7 @@ describe("Windows installer", () => {
   });
 
   it("deletes every folder of the application by name and never the library", () => {
-    const sources = ["src-tauri/src/location.rs", "src-tauri/src/tools.rs"].map((path) => read(path).split("#[cfg(test)]")[0]).join("\n");
+    const sources = ["src-tauri/src/location.rs", "src-tauri/src/tools.rs", "src-tauri/src/updates.rs"].map((path) => read(path).split("#[cfg(test)]")[0]).join("\n");
     const folders = [...sources.matchAll(/\bdata\.join\("([^"]+)"\)/g)].map((match) => match[1]);
     expect(folders).toContain("library");
     const own = folders.filter((name) => name !== "library");
@@ -188,6 +198,10 @@ describe("Windows installer", () => {
     for (const name of names.flatMap((file) => [file, `${file}.new`])) {
       expect(hooks).toContain(`Delete "$LOCALAPPDATA\\\${BUNDLEID}\\${name}"`);
     }
+    const lock = /^const LOCK: &str = "([^"]+)";/m.exec(read("src-tauri/src/listening.rs"))[1];
+    expect(hooks).toContain(`Delete "$LOCALAPPDATA\\\${BUNDLEID}\\${lock}"`);
+    const running = /^\s*const RUNNING: &str = "([^"]+)";/m.exec(read("src-tauri/src/updates.rs"))[1];
+    expect(hooks).toContain(`Delete "$LOCALAPPDATA\\\${BUNDLEID}\\${running}"`);
   });
 
   it("deletes nothing behind a link", () => {
@@ -232,6 +246,10 @@ describe("CI workflow", () => {
       .map(([name]) => name)
       .sort();
     expect(writers).toEqual(["publish", "release"]);
+  });
+
+  it("drafts a full release, the only kind that installed copies find", () => {
+    expect(jobs.release).toContain("-F draft=true -F prerelease=false");
   });
 
   it("builds the packages without secrets and without a build action holding a token", () => {
