@@ -348,7 +348,8 @@ mod platform {
                 .body
                 .as_ref()
                 .map(|notes| notes.chars().take(MAX_NOTES).collect()),
-            can_install: can_install(app),
+            // Without a place for the installer only the page of the release is left.
+            can_install: updates.folder.is_some() && can_install(app),
         });
         updates.found.answer(question, found);
         Ok(info)
