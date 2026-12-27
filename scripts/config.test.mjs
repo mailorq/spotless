@@ -271,6 +271,10 @@ describe("CI workflow", () => {
     expect(workflow).not.toMatch(/TAURI_SIGNING|createUpdaterArtifacts|secrets:\s*inherit/);
   });
 
+  it("prints the checksums in the log, which a later change of the draft does not reach", () => {
+    expect(jobs.publish).toMatch(/sha256sum -- \* > SHA256SUMS\.txt\)\n {10}cat flat\/SHA256SUMS\.txt\n/);
+  });
+
   it("drafts a full release, the only kind that installed copies find", () => {
     expect(jobs.release).toContain("-F draft=true -F prerelease=false");
   });

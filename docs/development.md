@@ -67,7 +67,13 @@ Once, create the key, keep it and its password outside the repository with a bac
 npm run tauri signer generate -- -w "$HOME\spotless-release.key"
 ```
 
-For each release, download the setup from the draft and sign it with its version:
+For each release, download the setup from the draft. Before signing it, compare its checksum with the one in the log of the `publish` job; the files of a draft can be replaced, the log cannot:
+
+```powershell
+Get-FileHash -Algorithm SHA256 Spotless_0.2.0_x64-setup.exe
+```
+
+Sign it with its version:
 
 ```powershell
 npm run tauri signer sign -- -f "$HOME\spotless-release.key" --app-version 0.2.0 Spotless_0.2.0_x64-setup.exe
