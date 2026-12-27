@@ -21,6 +21,8 @@ export function manifest(setup, signature, published, notes = "") {
   if (signed !== version) {
     throw new Error(`the signature is for version ${signed ?? "none"}, the setup is ${version}: sign it with --app-version ${version}`);
   }
+  // UTF-16, which Windows PowerShell writes by default, reads as these.
+  if (notes.includes("\0") || notes.includes("\uFFFD")) throw new Error("the notes are not UTF-8 text");
   return {
     version,
     // Shown as plain text before the update is installed.

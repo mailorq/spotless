@@ -29,6 +29,12 @@ describe("manifest of a release", () => {
     expect(manifest(setup, signed, published)).not.toHaveProperty("notes");
   });
 
+  it("refuses notes that were not saved as UTF-8", () => {
+    const signed = signature("timestamp:1\tversion:1.2.3");
+    const utf16 = Buffer.from("\uFEFFFaster import.", "utf16le").toString("utf8");
+    expect(() => manifest("Spotless_1.2.3_x64-setup.exe", signed, published, utf16)).toThrow(/UTF-8/);
+  });
+
   it("refuses a signature made for no version or another one", () => {
     const setup = "Spotless_1.2.3_x64-setup.exe";
     expect(() => manifest(setup, signature("timestamp:1\tfile:x"), published)).toThrow(/--app-version 1\.2\.3/);
