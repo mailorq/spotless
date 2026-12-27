@@ -9,7 +9,8 @@ publish.workspace = true
 
 [lib]
 name = "spotless_app_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+# Only the desktop binary links the library. The staticlib and cdylib of the Tauri template
+# are for mobile targets and take over a gigabyte of the build directory.
 
 [build-dependencies]
 tauri-build = { version = "2.7.3", features = [] }
