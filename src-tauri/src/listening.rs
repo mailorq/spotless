@@ -208,7 +208,7 @@ impl Keeper {
 
 fn write<T: Serialize>(file: &Path, value: &T) -> io::Result<()> {
     let text = serde_json::to_string(value)?;
-    // One instance runs at a time, so one temporary name is enough and nothing piles up.
+    // Only the instance with the library writes, so one temporary name does and nothing piles up.
     replace_file(file, &file.with_extension("json.new"), text.as_bytes())
 }
 
@@ -272,6 +272,7 @@ fn load(folder: &Path, library: &Path) -> Option<Kept> {
 enum Message {
     Attach(PathBuf, Sender<Option<Kept>>),
     Change(Change),
+    Flush(Sender<()>),
     Stop(Sender<()>),
 }
 
@@ -295,6 +296,10 @@ fn run(mut keeper: Keeper, messages: &Receiver<Message>) {
                     let _ = answer.send(keeper.attach(&library));
                 }
                 Message::Change(change) => keeper.apply(change),
+                Message::Flush(done) => {
+                    keeper.flush();
+                    let _ = done.send(());
+                }
                 Message::Stop(done) => {
                     keeper.flush();
                     let _ = done.send(());
@@ -351,6 +356,12 @@ impl Listening {
     /// Never blocks: it is called for every event of the engine.
     pub fn note(&self, change: Change) {
         self.send(Message::Change(change));
+    }
+
+    /// Writes what is still unwritten and goes on; false when that did not end in time.
+    pub fn flush(&self, timeout: Duration) -> bool {
+        let (done, ended) = mpsc::channel();
+        !self.send(Message::Flush(done)) || ended.recv_timeout(timeout).is_ok()
     }
 
     /// Writes what is still unwritten; false when that did not end in time.
@@ -473,6 +484,27 @@ mod tests {
         });
         assert!(listening.stop(Duration::from_secs(5)));
         assert_eq!(load(dir.path(), &library), before);
+    }
+
+    #[test]
+    fn a_flush_writes_the_position_and_keeps_keeping() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = dir.path().join("library");
+        let listening = Listening::start(Some(dir.path()));
+        listening.attach(&library);
+        listening.note(Change::Contents(queue(2)));
+        listening.note(Change::Cursor(Some(0)));
+        listening.note(Change::Position {
+            position_ms: 1500,
+            duration_ms: None,
+        });
+        assert!(listening.flush(Duration::from_secs(5)));
+        let found = load(dir.path(), &library).unwrap();
+        assert_eq!(found.position, Duration::from_millis(1500));
+
+        listening.note(Change::Cursor(Some(1)));
+        assert!(listening.stop(Duration::from_secs(5)));
+        assert_eq!(load(dir.path(), &library).unwrap().cursor, Some(1));
     }
 
     #[test]

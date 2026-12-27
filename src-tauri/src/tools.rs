@@ -19,16 +19,15 @@ use crate::commands::AppState;
 use crate::dialogs;
 use crate::ipc::{self, CommandError};
 use crate::journal;
-use crate::slot::Slot;
+use crate::slot::{Slot, cancelled};
 
 /// A folder with ffmpeg and ffprobe for development builds, which use them without a hash
 /// check. Release builds only run the pinned build installed in the tool folder.
 const DEV_TOOLS_VAR: &str = "SPOTLESS_TOOLS_DIR";
 /// The host of the pinned link and the one it redirects to.
-const HOSTS: [&str; 2] = ["github.com", "release-assets.githubusercontent.com"];
+pub(crate) const GITHUB_HOSTS: [&str; 2] = ["github.com", "release-assets.githubusercontent.com"];
 const DOWNLOAD_TIME_LIMIT: Duration = Duration::from_secs(60 * 60);
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
-const CANCEL_POLL: Duration = Duration::from_millis(100);
 const PARTIAL_ARCHIVE: &str = "ffmpeg.zip.part";
 /// Beside the archive. Held by the process that installs or cleans up.
 const LOCK: &str = "lock";
@@ -210,12 +209,6 @@ fn install_error(error: InstallError) -> CommandError {
     }
 }
 
-async fn cancelled(cancel: &Cancel) {
-    while !cancel.is_cancelled() {
-        tokio::time::sleep(CANCEL_POLL).await;
-    }
-}
-
 /// Writes what `link` answers, at most `max_bytes`, to `target`.
 async fn download(
     link: &str,
@@ -224,7 +217,7 @@ async fn download(
     cancel: &Cancel,
     progress: &(dyn Fn(u64, Option<u64>) + Send + Sync),
 ) -> Result<(), CommandError> {
-    let client = HttpClient::new(ClientConfig::new(&HOSTS)).map_err(net_error)?;
+    let client = HttpClient::new(ClientConfig::new(&GITHUB_HOSTS)).map_err(net_error)?;
     if let Some(folder) = target.parent() {
         fs::create_dir_all(folder).map_err(|error| write_error(&error))?;
     }
@@ -254,10 +247,10 @@ fn install_archive(
 
 /// Which progress reports reach the interface: a few a second and the last one.
 #[derive(Default)]
-struct Throttle(Option<Instant>);
+pub(crate) struct Throttle(Option<Instant>);
 
 impl Throttle {
-    fn due(&mut self, now: Instant, last: bool) -> bool {
+    pub(crate) fn due(&mut self, now: Instant, last: bool) -> bool {
         let due = last
             || self
                 .0
@@ -412,7 +405,7 @@ mod tests {
     #[test]
     fn every_pinned_link_is_one_the_client_may_open() {
         for build in BUILDS {
-            assert!(check_url(build.url, &HOSTS).is_ok(), "{}", build.url);
+            assert!(check_url(build.url, &GITHUB_HOSTS).is_ok(), "{}", build.url);
         }
     }
 

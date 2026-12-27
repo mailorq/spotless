@@ -5,6 +5,15 @@ use std::time::{Duration, Instant};
 
 use spotless_core::Cancel;
 
+const CANCEL_POLL: Duration = Duration::from_millis(100);
+
+/// Ends when `cancel` is asked for, so that it can race an operation in `select!`.
+pub async fn cancelled(cancel: &Cancel) {
+    while !cancel.is_cancelled() {
+        tokio::time::sleep(CANCEL_POLL).await;
+    }
+}
+
 /// One long operation of a kind at a time, with the means to cancel it.
 #[derive(Default)]
 pub struct Slot(Arc<Mutex<Option<Cancel>>>);

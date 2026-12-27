@@ -85,6 +85,14 @@ impl AppState {
         }
     }
 
+    /// The updater ends the process without the events of an exit, so the listening state is
+    /// written first. Nothing is stopped: the installer may still fail to start.
+    pub fn before_update(&self) {
+        if !self.listening.flush(LISTENING_SHUTDOWN_TIMEOUT) {
+            journal::warn("the listening state was not written in time");
+        }
+    }
+
     pub(crate) fn send(&self, command: Command) -> Result<(), CommandError> {
         let player = self.player.lock().unwrap_or_else(PoisonError::into_inner);
         send_to(player.as_ref(), command)

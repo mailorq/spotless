@@ -68,6 +68,16 @@ pub enum CommandError {
     ToolsCancelled,
     /// Another installation of ffmpeg is running.
     ToolsBusy,
+    /// New releases could not be asked for, or the answer was not usable.
+    UpdateCheckFailed,
+    UpdateDownloadFailed,
+    /// The downloaded setup is not the one the project signed.
+    UpdateRefused,
+    UpdateCancelled,
+    /// Another download of an update is running.
+    UpdateBusy,
+    /// The installer of the update did not start.
+    UpdateNotStarted,
     PlaylistMissing,
     /// An entry or a track the interface named is gone; it shows an older list.
     ListChanged,
@@ -182,6 +192,32 @@ pub struct ToolsProgress {
     /// Bytes of the archive downloaded so far.
     pub received: u64,
     pub total: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateInfo {
+    pub version: String,
+    /// The text of the release, shown as it is.
+    pub notes: Option<String>,
+    /// Whether this copy can install it, or only show its page.
+    pub can_install: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum UpdatePhase {
+    Downloading,
+    Installing,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateProgress {
+    pub phase: UpdatePhase,
+    /// Bytes of the setup downloaded so far.
+    pub received: u64,
+    pub total: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

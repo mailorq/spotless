@@ -172,7 +172,7 @@ impl Imports {
         self.cover.stop(timeout) && ended
     }
 
-    fn begin(&self) -> Result<Running, CommandError> {
+    pub(crate) fn begin(&self) -> Result<Running, CommandError> {
         self.running.begin().ok_or(CommandError::ImportRunning)
     }
 }

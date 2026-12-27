@@ -15,6 +15,7 @@ mod playlists;
 mod search;
 mod slot;
 mod tools;
+mod updates;
 
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -33,6 +34,7 @@ use crate::listening::{Change, Listening};
 use crate::location::{Location, SharedLibrary};
 use crate::media_keys::MediaKeys;
 use crate::tools::Tools;
+use crate::updates::Updates;
 
 const DEV_SERVER_PORT: u16 = 1420;
 
@@ -200,6 +202,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     .inspect_err(|error| journal::failed("the player could not be started", error))
     .ok();
     let tools = Tools::new(data_dir.as_deref());
+    app.manage(Updates::new(data_dir.as_deref()));
     let opened = location.start();
     let state = AppState::new(
         player,
@@ -225,8 +228,11 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 
 pub fn run() {
     journal::watch_panics();
-    let app = tauri::Builder::default()
-        .plugin(navigation_guard())
+    let builder = tauri::Builder::default().plugin(navigation_guard());
+    // Its own commands are not granted to the window; updates.rs is the only way to it.
+    #[cfg(windows)]
+    let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+    let app = builder
         .register_asynchronous_uri_scheme_protocol(covers::SCHEME, covers::serve)
         .setup(setup)
         .invoke_handler(tauri::generate_handler![
@@ -282,6 +288,10 @@ pub fn run() {
             tools::tools_download,
             tools::tools_pick_archive,
             tools::tools_cancel,
+            updates::update_check,
+            updates::update_install,
+            updates::update_cancel,
+            updates::update_open_page,
             journal::log_open_folder,
         ])
         .build(tauri::generate_context!())

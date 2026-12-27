@@ -38,6 +38,7 @@ Var DeleteAppFiles
     !insertmacro DeleteOwnFolder "tools"
     !insertmacro DeleteOwnFolder "tools.new"
     !insertmacro DeleteOwnFolder "tools.old"
+    !insertmacro DeleteOwnFolder "update"
     ; When the uninstaller closed the application, the processes of WebView2 end a little later.
     ${For} $R1 1 20
       !insertmacro DeleteOwnFolder "EBWebView"

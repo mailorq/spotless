@@ -61,6 +61,10 @@
     "allow-tools-download",
     "allow-tools-pick-archive",
     "allow-tools-cancel",
+    "allow-update-check",
+    "allow-update-install",
+    "allow-update-cancel",
+    "allow-update-open-page",
     "allow-log-open-folder"
   ]
 }
