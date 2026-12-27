@@ -75,7 +75,12 @@ impl AppState {
 
     /// Plays the tracks unless something else was asked for since `request` began: reading a
     /// long list takes a while, and it must not replace what the user chose after it.
-    fn play(&self, request: u64, tracks: Vec<TrackId>, start: usize) -> Result<(), CommandError> {
+    fn play(
+        &self,
+        request: u64,
+        tracks: Vec<TrackId>,
+        start: Option<usize>,
+    ) -> Result<(), CommandError> {
         // Compared under the lock, so a later request always sends after this one.
         let player = self.player.lock().unwrap_or_else(PoisonError::into_inner);
         if self.plays.load(Ordering::SeqCst) != request {
@@ -140,7 +145,7 @@ pub fn player_play_tracks(
     if start >= tracks.len() {
         return Err(CommandError::InvalidInput);
     }
-    state.play(request, tracks, start)
+    state.play(request, tracks, Some(start))
 }
 
 /// Plays a whole list, whatever part of it the window has loaded. Runs on the async runtime,
@@ -156,27 +161,28 @@ pub fn player_play_list(
     state.play(request, tracks, start)
 }
 
-/// The part of the list that fits into the queue and the index to start at.
+/// The part of the list that fits into the queue and the index to start at, if a row was chosen.
 fn list_to_play(
     library: &Library,
     source: &ListSource,
     from: Option<&ListStart>,
-) -> Result<(Vec<TrackId>, usize), CommandError> {
+) -> Result<(Vec<TrackId>, Option<usize>), CommandError> {
     let tracks = library
         .track_ids(ipc::track_list(source)?)
         .map_err(|error| ipc::playlist_error(&error))?;
-    let start = match from {
+    let chosen = match from {
         Some(from) => {
             let track = from
                 .track_id
                 .parse()
                 .map_err(|_| CommandError::InvalidInput)?;
-            nearest_position(&tracks, track, from.position)
+            Some(nearest_position(&tracks, track, from.position).ok_or(CommandError::ListChanged)?)
         }
-        None => (!tracks.is_empty()).then_some(0),
+        None if tracks.is_empty() => return Err(CommandError::ListChanged),
+        None => None,
     };
-    let (window, start) = queue_window(&tracks, start.ok_or(CommandError::ListChanged)?);
-    Ok((window.to_vec(), start))
+    let (window, start) = queue_window(&tracks, chosen.unwrap_or(0));
+    Ok((window.to_vec(), chosen.map(|_| start)))
 }
 
 #[tauri::command]
@@ -450,13 +456,13 @@ mod tests {
         };
         let play = |from: Option<ListStart>| list_to_play(&library, &source, from.as_ref());
 
-        assert_eq!(play(None), Ok((vec![a, b, a], 0)));
-        assert_eq!(play(Some(from(2, a))), Ok((vec![a, b, a], 2)));
-        assert_eq!(play(Some(from(0, b))), Ok((vec![a, b, a], 1)));
+        assert_eq!(play(None), Ok((vec![a, b, a], None)));
+        assert_eq!(play(Some(from(2, a))), Ok((vec![a, b, a], Some(2))));
+        assert_eq!(play(Some(from(0, b))), Ok((vec![a, b, a], Some(1))));
         assert_eq!(play(Some(from(0, c))), Err(CommandError::ListChanged));
         assert_eq!(
             list_to_play(&library, &ListSource::All, Some(&from(9, c))),
-            Ok((vec![a, b, c], 2))
+            Ok((vec![a, b, c], Some(2)))
         );
 
         library.delete_playlist(playlist.id).unwrap();
@@ -511,9 +517,9 @@ mod tests {
         let slow = state.begin_play();
         let later = state.begin_play();
         // Without a player every command that is really sent is refused.
-        assert_eq!(state.play(slow, Vec::new(), 0), Ok(()));
+        assert_eq!(state.play(slow, Vec::new(), None), Ok(()));
         assert_eq!(
-            state.play(later, Vec::new(), 0),
+            state.play(later, Vec::new(), None),
             Err(CommandError::PlayerUnavailable)
         );
     }
