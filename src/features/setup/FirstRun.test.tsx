@@ -3,12 +3,14 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { translate, useLocaleStore } from "../../i18n";
 import { ERROR_MESSAGE } from "../../i18n/errors";
 import { type FolderOffer, type LibraryLocation, locations, type UseOutcome } from "../../ipc/location";
+import { updatesSupported } from "../../ipc/platform";
 import { useLocationStore } from "../../state/location";
 import { FirstRun } from "./FirstRun";
 
 vi.mock("../../ipc/location", () => ({
   locations: { current: vi.fn(), suggest: vi.fn(), chooseFolder: vi.fn(), use: vi.fn(), retry: vi.fn() },
 }));
+vi.mock("../../ipc/platform", () => ({ updatesSupported: vi.fn() }));
 
 const suggested: FolderOffer = {
   id: 1,
@@ -60,6 +62,7 @@ async function show(location: LibraryLocation) {
 describe("first-run screen", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(updatesSupported).mockReturnValue(true);
     useLocaleStore.setState({ locale: "en" });
     useLocationStore.setState({
       location: null,
@@ -76,6 +79,13 @@ describe("first-run screen", () => {
     vi.mocked(locations.chooseFolder).mockResolvedValue(picked);
     vi.mocked(locations.use).mockResolvedValue("opened");
     vi.mocked(locations.retry).mockResolvedValue(null);
+  });
+
+  it("speaks of releases only where they are looked for", async () => {
+    vi.mocked(updatesSupported).mockReturnValue(false);
+    await show({ state: "notChosen", settingsLost: false });
+    expect(card()).toHaveTextContent("The one exception is FFmpeg");
+    expect(card()).not.toHaveTextContent("newer release");
   });
 
   it("welcomes with what Spotless does and the folder it suggests", async () => {

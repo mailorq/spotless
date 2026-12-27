@@ -624,7 +624,8 @@ mod platform {
         _app: &AppHandle,
         _updates: &Updates,
     ) -> Result<Option<ipc::UpdateInfo>, CommandError> {
-        Ok(None)
+        // Not `Ok(None)`, which says that nothing newer is out.
+        Err(CommandError::UpdateCheckFailed)
     }
 
     pub async fn install(

@@ -7,6 +7,7 @@ import { ERROR_MESSAGE } from "../../i18n/errors";
 import type { MessageKey } from "../../i18n/messages";
 import type { CommandError } from "../../ipc/invoke";
 import type { FolderOffer, LibraryLocation } from "../../ipc/location";
+import { updatesSupported } from "../../ipc/platform";
 import { type LocationBusy, useLocationStore } from "../../state/location";
 import { Cover } from "../../ui/Cover";
 import { Icon } from "../../ui/Icon";
@@ -152,7 +153,7 @@ export function FirstRun() {
         </h1>
         {variant === "welcome" && (
           <>
-            <p className="setup__lede">{t("setup.welcome.about")}</p>
+            <p className="setup__lede">{t(updatesSupported() ? "setup.welcome.about" : "setup.welcome.aboutOffline")}</p>
             <p className="dialog__note">{t("setup.welcome.rights")}</p>
           </>
         )}

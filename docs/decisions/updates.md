@@ -15,7 +15,7 @@ Verified 2026-12-27.
 - An update does not start while an import or an ffmpeg download runs. The installer closes every running copy, so it also does not start beside another one: each copy holds `running.lock` in the data folder shared, and the update needs it alone. Closing the window cancels a download that runs.
 - The plugin saves the installer in the default temporary folder and leaves it there. The application points that default at `update` in its data folder and empties the folder at the next start of a copy that runs alone. The uninstaller removes it too.
 - An update writes the new files over the old ones. A release that stops shipping a file has to remove it in `src-tauri/windows/hooks.nsh`.
-- Linux and macOS builds do not look for releases: they have no package that could update itself.
+- Linux and macOS builds do not look for releases and show no settings for it: they have no package that could update itself.
 
 ## Signing
 

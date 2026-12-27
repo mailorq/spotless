@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { create } from "zustand";
 import { commandError, type CommandError } from "../ipc/invoke";
+import { updatesSupported } from "../ipc/platform";
 import { listenToUpdates, type UpdateInfo, type UpdateProgress, updater } from "../ipc/updates";
 
 const STORAGE_KEY = "spotless.updates";
@@ -93,7 +94,7 @@ export const useUpdateStore = create<UpdateStore>((set, get) => {
     checkOnStart: async () => {
       if (get().started) return;
       set({ started: true });
-      if (!storedCheckAtStart()) return;
+      if (!updatesSupported() || !storedCheckAtStart()) return;
       const current = begin();
       try {
         const release = await updater.check();

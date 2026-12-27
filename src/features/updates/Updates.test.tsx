@@ -2,6 +2,7 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { useLocaleStore } from "../../i18n";
 import { locations } from "../../ipc/location";
+import { updatesSupported } from "../../ipc/platform";
 import { type UpdateInfo, updater } from "../../ipc/updates";
 import { useLocationStore } from "../../state/location";
 import { useUpdateStore } from "../../state/updates";
@@ -14,6 +15,7 @@ vi.mock("../../ipc/updates", () => ({
   updater: { check: vi.fn(), install: vi.fn(), cancel: vi.fn(), openPage: vi.fn() },
   listenToUpdates: vi.fn(),
 }));
+vi.mock("../../ipc/platform", () => ({ updatesSupported: vi.fn() }));
 vi.mock("../../ipc/location", () => ({
   locations: { current: vi.fn(), suggest: vi.fn(), chooseFolder: vi.fn(), use: vi.fn(), retry: vi.fn() },
 }));
@@ -77,6 +79,7 @@ beforeEach(() => {
   });
   useLocationStore.setState({ location: null, offer: null, busy: null, error: null });
   vi.mocked(locations.current).mockResolvedValue({ state: "open", path: "D:\\Music", availableBytes: null });
+  vi.mocked(updatesSupported).mockReturnValue(true);
   vi.mocked(updater.check).mockResolvedValue(release);
   vi.mocked(updater.cancel).mockResolvedValue(null);
   vi.mocked(updater.openPage).mockResolvedValue(null);
@@ -236,6 +239,15 @@ describe("updates in the settings", () => {
     await flush();
     return within(screen.getByRole("dialog", { name: "Settings" })).getByRole("region", { name: "Updates" });
   }
+
+  it("has no section where no package updates itself", async () => {
+    vi.mocked(updatesSupported).mockReturnValue(false);
+    render(<SettingsButton />);
+    click("Settings");
+    await flush();
+    const settings = screen.getByRole("dialog", { name: "Settings" });
+    expect(within(settings).queryByRole("region", { name: "Updates" })).not.toBeInTheDocument();
+  });
 
   it("keeps whether to check at start", async () => {
     const section = await openSettings();

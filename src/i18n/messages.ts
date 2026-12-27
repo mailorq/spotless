@@ -216,6 +216,8 @@ const en = {
   "setup.welcome.title": "Welcome to Spotless",
   "setup.welcome.about":
     "Spotless plays music files you already have. It checks each file and copies it into its library folder. It does not download, upload or share music, and it sends nothing about you anywhere. It goes to GitHub to ask for a newer release when it starts, which you can turn off in Settings, and to download FFmpeg or an update when you click.",
+  "setup.welcome.aboutOffline":
+    "Spotless plays music files you already have. It checks each file and copies it into its library folder. It does not download, upload or share music, and it sends nothing about you anywhere. The one exception is FFmpeg, which Spotless downloads from GitHub only when you click Download.",
   "setup.welcome.rights": "Use Spotless only for files you have the right to use. It comes as is, without any warranty.",
   "setup.lost.title": "Where is your library?",
   "setup.lost.text":

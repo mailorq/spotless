@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { updatesSupported } from "../ipc/platform";
 import { listenToUpdates, type UpdateInfo, updater } from "../ipc/updates";
 import { deferred } from "../test-fixtures";
 import { connectUpdates, storedCheckAtStart, useUpdateStore } from "./updates";
@@ -7,6 +8,7 @@ vi.mock("../ipc/updates", () => ({
   updater: { check: vi.fn(), install: vi.fn(), cancel: vi.fn(), openPage: vi.fn() },
   listenToUpdates: vi.fn(),
 }));
+vi.mock("../ipc/platform", () => ({ updatesSupported: vi.fn() }));
 
 const release: UpdateInfo = { version: "0.2.0", notes: null, canInstall: true };
 const store = () => useUpdateStore.getState();
@@ -36,9 +38,16 @@ describe("updates", () => {
       stopping: false,
       error: null,
     });
+    vi.mocked(updatesSupported).mockReturnValue(true);
     vi.mocked(updater.check).mockResolvedValue(release);
     vi.mocked(updater.cancel).mockResolvedValue(null);
     vi.mocked(listenToUpdates).mockResolvedValue(() => {});
+  });
+
+  it("asks nothing where no package updates itself", async () => {
+    vi.mocked(updatesSupported).mockReturnValue(false);
+    await connectUpdates();
+    expect(updater.check).not.toHaveBeenCalled();
   });
 
   it("asks once per start and follows the download", async () => {

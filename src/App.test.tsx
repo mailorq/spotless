@@ -9,6 +9,7 @@ import { type FolderOffer, type LibraryLocation, locations } from "./ipc/locatio
 import { listenToPlayer, player } from "./ipc/player";
 import { type PlaylistCard, playlists } from "./ipc/playlists";
 import { installer, listenToTools } from "./ipc/tools";
+import { updatesSupported } from "./ipc/platform";
 import { listenToUpdates, updater } from "./ipc/updates";
 import { useBrowseStore } from "./state/browse";
 import { useImportStore } from "./state/import";
@@ -62,6 +63,7 @@ vi.mock("./ipc/updates", () => ({
   updater: { check: vi.fn(), install: vi.fn(), cancel: vi.fn(), openPage: vi.fn() },
   listenToUpdates: vi.fn(),
 }));
+vi.mock("./ipc/platform", () => ({ updatesSupported: vi.fn() }));
 
 const open: LibraryLocation = { state: "open", path: "D:\\Music\\Spotless", availableBytes: 500 * 1024 ** 3 };
 const suggested: FolderOffer = {
@@ -102,6 +104,7 @@ const flush = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
 /** The start of the application as far as updates go: nothing asked, nothing newer. */
 function resetUpdates() {
   useUpdateStore.setState({ started: false, release: null, putOff: false, visible: false });
+  vi.mocked(updatesSupported).mockReturnValue(true);
   vi.mocked(listenToUpdates).mockResolvedValue(() => {});
   vi.mocked(updater.check).mockResolvedValue(null);
 }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { useEffect } from "react";
 import { useT } from "../../i18n";
+import { updatesSupported } from "../../ipc/platform";
 import { useLocationStore } from "../../state/location";
 import { useUpdateStore } from "../../state/updates";
 import { Dialog } from "../../ui/Dialog";
@@ -49,7 +50,7 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () =
       <AppearanceSection />
       <LibrarySection />
       <ImportSection />
-      <UpdatesSection />
+      {updatesSupported() && <UpdatesSection />}
       <LogSection />
     </Dialog>
   );
