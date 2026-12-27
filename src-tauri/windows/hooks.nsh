@@ -33,6 +33,7 @@ Var DeleteAppFiles
     Delete "$LOCALAPPDATA\${BUNDLEID}\listening-queue.json.new"
     Delete "$LOCALAPPDATA\${BUNDLEID}\listening-place.json"
     Delete "$LOCALAPPDATA\${BUNDLEID}\listening-place.json.new"
+    Delete "$LOCALAPPDATA\${BUNDLEID}\listening.lock"
     !insertmacro DeleteOwnFolder "download"
     !insertmacro DeleteOwnFolder "logs"
     !insertmacro DeleteOwnFolder "tools"

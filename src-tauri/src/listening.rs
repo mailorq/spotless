@@ -3,7 +3,7 @@
 //! queue, written when it changes, and the place in it, written every few seconds while music
 //! plays (docs/decisions/listening-state.md). The library database is not involved.
 
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -19,6 +19,9 @@ use crate::location::replace_file;
 
 const QUEUE_FILE: &str = "listening-queue.json";
 const PLACE_FILE: &str = "listening-place.json";
+/// Every running copy shares the files, whatever library it has open: the one that holds this
+/// lock keeps them until it ends.
+const LOCK: &str = "listening.lock";
 const VERSION: u32 = 1;
 /// A full queue takes under 8 MiB.
 const MAX_FILE: u64 = 16 * 1024 * 1024;
@@ -79,6 +82,7 @@ pub enum Change {
 struct Keeper {
     folder: PathBuf,
     library: Option<PathBuf>,
+    lock: Option<File>,
     contents: QueueContents,
     cursor: Option<usize>,
     /// `None` also right after a start, until the engine names the entry it took back.
@@ -103,6 +107,7 @@ impl Keeper {
         Self {
             folder,
             library: None,
+            lock: None,
             contents: QueueContents::default(),
             cursor: None,
             entry: None,
@@ -125,6 +130,7 @@ impl Keeper {
     fn attach(&mut self, library: &Path) -> Option<Kept> {
         let kept = load(&self.folder, library);
         self.library = Some(library.to_path_buf());
+        self.claim();
         // What was noted without a library is not listening in it, and must not replace its files.
         (self.queue_dirty, self.place_dirty, self.urgent) = (false, false, false);
         // The engine reports the restored queue before its position: without this the place
@@ -186,12 +192,34 @@ impl Keeper {
             && (self.queue_dirty || (self.place_dirty && self.queue_written))
     }
 
+    /// Whether this copy is the one that writes.
+    fn claim(&mut self) -> bool {
+        if self.lock.is_none() {
+            self.lock = fs::create_dir_all(&self.folder)
+                .and_then(|()| {
+                    File::options()
+                        .create(true)
+                        .truncate(false)
+                        .write(true)
+                        .open(self.folder.join(LOCK))
+                })
+                .inspect_err(|error| journal::failed("the listening state is not kept", error))
+                .ok()
+                .filter(|file| file.try_lock().is_ok());
+        }
+        self.lock.is_some()
+    }
+
     /// A failed write is logged and tried again with the next change.
     fn flush(&mut self) {
         self.urgent = false;
         let Some(library) = self.library.clone() else {
             return;
         };
+        if !self.claim() {
+            self.stalled = true;
+            return;
+        }
         if self.queue_dirty {
             let queue = QueueFile {
                 version: VERSION,
@@ -236,7 +264,7 @@ impl Keeper {
 
 fn write<T: Serialize>(file: &Path, value: &T) -> io::Result<()> {
     let text = serde_json::to_string(value)?;
-    // Only the instance with the library writes, so one temporary name does and nothing piles up.
+    // One copy writes at a time, so one temporary name does and nothing piles up.
     replace_file(file, &file.with_extension("json.new"), text.as_bytes())
 }
 
@@ -330,6 +358,8 @@ fn run(mut keeper: Keeper, messages: &Receiver<Message>) {
                 }
                 Message::Stop(done) => {
                     keeper.flush();
+                    // Released before the answer: the caller may start another keeper at once.
+                    drop(keeper.lock.take());
                     let _ = done.send(());
                     return;
                 }
@@ -401,8 +431,6 @@ impl Listening {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
-
     use spotless_core::TrackId;
 
     use super::*;
@@ -596,6 +624,28 @@ mod tests {
             duration_ms: None,
         });
         assert!(keeper.dirty());
+    }
+
+    #[test]
+    fn a_second_copy_leaves_the_files_of_the_first_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let (first_library, second_library) = (dir.path().join("a"), dir.path().join("b"));
+        let first = Listening::start(Some(dir.path()));
+        first.attach(&first_library);
+        first.note(Change::Contents(queue(2)));
+        assert!(first.flush(Duration::from_secs(5)));
+
+        let second = Listening::start(Some(dir.path()));
+        second.attach(&second_library);
+        second.note(Change::Contents(queue(3)));
+        assert!(second.flush(Duration::from_secs(5)));
+        assert!(load(dir.path(), &first_library).is_some());
+
+        // Once the first copy is gone, the second keeps what it plays.
+        assert!(first.stop(Duration::from_secs(5)));
+        second.note(current(0, 1));
+        assert!(second.stop(Duration::from_secs(5)));
+        assert!(load(dir.path(), &second_library).is_some());
     }
 
     #[test]

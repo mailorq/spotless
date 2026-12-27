@@ -198,6 +198,8 @@ describe("Windows installer", () => {
     for (const name of names.flatMap((file) => [file, `${file}.new`])) {
       expect(hooks).toContain(`Delete "$LOCALAPPDATA\\\${BUNDLEID}\\${name}"`);
     }
+    const lock = /^const LOCK: &str = "([^"]+)";/m.exec(read("src-tauri/src/listening.rs"))[1];
+    expect(hooks).toContain(`Delete "$LOCALAPPDATA\\\${BUNDLEID}\\${lock}"`);
   });
 
   it("deletes nothing behind a link", () => {
