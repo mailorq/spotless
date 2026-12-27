@@ -47,6 +47,8 @@ cargo test --workspace --locked
 cargo deny check
 ```
 
+`cargo deny` reads the crate index cached on the machine, so a version yanked since the last refresh passes locally and fails in CI. `cargo update --dry-run` refreshes the index without changing `Cargo.lock`.
+
 The debug builds of CI keep line tables only (`CARGO_PROFILE_DEV_DEBUG=line-tables-only`): backtraces still name files and lines, and the build fits the disk of a hosted runner.
 
 The codec and ingest tests run `ffmpeg` and `ffprobe` from `PATH` and are skipped when they are missing. With `SPOTLESS_REQUIRE_FFMPEG=1` a missing tool fails them, as in the Linux CI job. Audio fixtures are generated during the tests; no recordings are part of the repository.
