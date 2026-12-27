@@ -380,6 +380,22 @@ mod tests {
     }
 
     #[test]
+    fn shutdown_cancels_the_download_of_an_update() {
+        let state = AppState::new(
+            None,
+            Arc::new(SharedLibrary::default()),
+            Location::new(None),
+            Arc::new(Mutex::new(Snapshot::default())),
+            Imports::new(),
+            Tools::new(None),
+            Listening::start(None),
+        );
+        let download = state.updating.begin().unwrap();
+        state.shutdown();
+        assert!(download.cancel.is_cancelled());
+    }
+
+    #[test]
     fn the_overlay_position_restarts_with_a_new_entry() {
         let entry = |id: u64| ipc::Entry {
             entry_id: id,

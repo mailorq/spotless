@@ -11,7 +11,6 @@ use tauri::{AppHandle, State};
 use crate::commands::AppState;
 use crate::ipc::{self, CommandError};
 use crate::journal;
-use crate::slot::Slot;
 
 /// Where releases are published; the manifest, the setup and the page of a release are under it.
 const RELEASES: &str = "https://github.com/mailorq/spotless/releases";
@@ -20,8 +19,6 @@ const RELEASES: &str = "https://github.com/mailorq/spotless/releases";
 pub struct Updates {
     /// The release the last check found; an install takes it from here.
     found: Mutex<Option<platform::Release>>,
-    /// One download at a time.
-    pub running: Slot,
     #[cfg_attr(not(windows), allow(dead_code))]
     folder: platform::Folder,
 }
@@ -62,8 +59,8 @@ pub async fn update_install(
 }
 
 #[tauri::command]
-pub fn update_cancel(updates: State<'_, Updates>) {
-    updates.running.cancel();
+pub fn update_cancel(state: State<'_, AppState>) {
+    state.updating.cancel();
 }
 
 /// Shows the page of the release the last check found, for copies that cannot install it.
@@ -314,7 +311,7 @@ mod platform {
         let release = updates.found().clone().ok_or(CommandError::InvalidInput)?;
         let folder = updates.folder.clone().filter(|_| can_install(app));
         let folder = folder.ok_or(CommandError::InvalidInput)?;
-        let running = updates.running.begin().ok_or(CommandError::UpdateBusy)?;
+        let running = state.updating.begin().ok_or(CommandError::UpdateBusy)?;
         // Held until the process ends: the installer would cut either of them off.
         let _import = state.imports.begin()?;
         let _tools = state.tools.running.begin().ok_or(CommandError::ToolsBusy)?;
