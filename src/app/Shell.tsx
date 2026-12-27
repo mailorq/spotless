@@ -9,6 +9,7 @@ import { QueuePanel } from "../features/queue/QueuePanel";
 import { SearchField } from "../features/search/SearchField";
 import { SettingsButton } from "../features/settings/SettingsButton";
 import { ToolsDialog } from "../features/tools/ToolsDialog";
+import { UpdateNotice } from "../features/updates/UpdateNotice";
 import { useT } from "../i18n";
 import { dragRegion } from "../ipc/window";
 import { connectLibrary, useBrowseStore, viewKey } from "../state/browse";
@@ -165,6 +166,7 @@ export function Shell() {
         </div>
         <WindowButtons />
       </header>
+      <UpdateNotice />
       <nav
         id="library-panel"
         className={drawerOpen ? "shell__nav shell__nav--open" : "shell__nav"}

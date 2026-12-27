@@ -2,11 +2,12 @@
 import { useEffect } from "react";
 import { useT } from "../../i18n";
 import { useLocationStore } from "../../state/location";
+import { useUpdateStore } from "../../state/updates";
 import { Dialog } from "../../ui/Dialog";
 import { Icon } from "../../ui/Icon";
-import { AppearanceSection, ImportSection, LibrarySection, LogSection } from "./SettingsSections";
+import { AppearanceSection, ImportSection, LibrarySection, LogSection, UpdatesSection } from "./SettingsSections";
 
-/** Theme, the folder of the library, how imports keep the audio and the log. */
+/** Theme, the folder of the library, how imports keep the audio, updates and the log. */
 export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { t } = useT();
 
@@ -17,6 +18,7 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () =
     const { busy, error, reset, load } = useLocationStore.getState();
     if (busy !== "using" && error === null) reset();
     void load();
+    useUpdateStore.getState().forget();
   }, [open]);
 
   // The browser closes the dialog on a repeated Escape whatever the page says, so closing always
@@ -47,6 +49,7 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () =
       <AppearanceSection />
       <LibrarySection />
       <ImportSection />
+      <UpdatesSection />
       <LogSection />
     </Dialog>
   );

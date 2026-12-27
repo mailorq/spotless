@@ -84,7 +84,7 @@ describe("first-run screen", () => {
     expect(document.activeElement).toBe(heading);
     expect(card()).toHaveAccessibleName("Welcome to Spotless");
     expect(card()).toHaveTextContent("It does not download, upload or share music, and it sends nothing about you anywhere.");
-    expect(card()).toHaveTextContent("downloads from GitHub only when you click Download.");
+    expect(card()).toHaveTextContent("ask for a newer release when it starts, which you can turn off in Settings");
     expect(card()).toHaveTextContent("Use Spotless only for files you have the right to use. It comes as is, without any warranty.");
     const folder = screen.getByRole("region", { name: "Library folder" });
     expect(folder).toHaveTextContent(suggested.path);
