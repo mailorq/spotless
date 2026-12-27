@@ -658,14 +658,12 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn a_host_written_with_a_trailing_dot_passes_the_limits_of_its_host() {
+    #[test]
+    fn a_host_written_with_a_trailing_dot_passes_the_limits_of_its_host() {
         let client = HttpClient::new(ClientConfig::new(&["localhost"])).unwrap();
-        let result = client.get("https://localhost./").await;
-        assert!(
-            matches!(result, Err(NetError::PrivateAddress)),
-            "{result:?}"
-        );
+        let url = client.check("https://localhost./").unwrap();
+        let gate = client.gate(&url).expect("the host is listed");
+        assert!(std::ptr::eq(gate, &client.gates["localhost"]));
     }
 
     /// Answers `first` once and `then` afterwards, noting when each request arrived.
