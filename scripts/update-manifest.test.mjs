@@ -22,7 +22,7 @@ describe("manifest of a release", () => {
   });
 
   it("carries the notes it is given, and none that are blank", () => {
-    const signed = signature("version:1.2.3");
+    const signed = signature("timestamp:1\tversion:1.2.3");
     const setup = "Spotless_1.2.3_x64-setup.exe";
     expect(manifest(setup, signed, published, "Faster import.\n").notes).toBe("Faster import.");
     expect(manifest(setup, signed, published, " \n")).not.toHaveProperty("notes");
