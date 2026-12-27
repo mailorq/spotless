@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// node scripts/update-manifest.mjs <setup.exe>: writes latest.json beside a signed setup, for
+// installed copies to find the release (docs/development.md).
+import { readFileSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
+
+const DOWNLOADS = "https://github.com/mailorq/spotless/releases/download";
+const SETUP = /^Spotless_(\d+\.\d+\.\d+)_x64-setup\.exe$/;
+
+/** The version the signature was made for, as `tauri signer sign --app-version` records it. */
+function signedVersion(signature) {
+  const text = Buffer.from(signature, "base64").toString("utf8");
+  return /^trusted comment:(?:.*\t)?version:([^\t\r\n]+)/m.exec(text)?.[1];
+}
+
+export function manifest(setup, signature, published) {
+  const version = SETUP.exec(setup)?.[1];
+  if (version === undefined) throw new Error(`not the setup of a release: ${setup}`);
+  const signed = signedVersion(signature);
+  if (signed !== version) {
+    throw new Error(`the signature is for version ${signed ?? "none"}, the setup is ${version}: sign it with --app-version ${version}`);
+  }
+  return {
+    version,
+    pub_date: published.toISOString(),
+    platforms: {
+      "windows-x86_64-nsis": { signature: signature.trim(), url: `${DOWNLOADS}/v${version}/${setup}` },
+    },
+  };
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+  const [setup] = process.argv.slice(2);
+  if (setup === undefined) {
+    console.error("usage: node scripts/update-manifest.mjs <setup.exe>");
+    process.exit(1);
+  }
+  const written = manifest(basename(setup), readFileSync(`${setup}.sig`, "utf8"), new Date());
+  const target = join(dirname(setup), "latest.json");
+  writeFileSync(target, `${JSON.stringify(written, null, 2)}\n`);
+  console.log(target);
+}

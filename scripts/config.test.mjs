@@ -244,6 +244,10 @@ describe("CI workflow", () => {
     expect(writers).toEqual(["publish", "release"]);
   });
 
+  it("drafts a full release, the only kind that installed copies find", () => {
+    expect(jobs.release).toContain("-F draft=true -F prerelease=false");
+  });
+
   it("builds the packages without secrets and without a build action holding a token", () => {
     expect(jobs.package).not.toMatch(/\$\{\{\s*secrets\./);
     expect(jobs.package).not.toMatch(/tauri-action/);

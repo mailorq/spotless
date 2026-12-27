@@ -53,6 +53,30 @@ The codec and ingest tests run `ffmpeg` and `ffprobe` from `PATH` and are skippe
 
 A push to `main` builds the packages and attaches them to a draft release, when the version in `tauri.conf.json` and `Cargo.toml` has no published release yet. The draft is published by hand. Packages are built by a job without write access to the repository and attached to the draft by a separate job, with their SHA-256 sums.
 
+### Signing for updates
+
+Installed copies update themselves from the newest full release that has a `latest.json`, and only run a setup signed with the key of the project (docs/decisions/updates.md). This is separate from code signing: Windows still warns about the packages.
+
+Once, create the key, keep it and its password outside the repository with a backup, and put the printed public key into `plugins.updater.pubkey` in `src-tauri/tauri.conf.json`. A lost key means installed copies can no longer be updated.
+
+```powershell
+npm run tauri signer generate -- -w "$HOME\spotless-release.key"
+```
+
+For each release, download the setup from the draft and sign it with its version:
+
+```powershell
+npm run tauri signer sign -- -f "$HOME\spotless-release.key" --app-version 0.2.0 Spotless_0.2.0_x64-setup.exe
+```
+
+Write the manifest beside it:
+
+```powershell
+node scripts/update-manifest.mjs Spotless_0.2.0_x64-setup.exe
+```
+
+Attach `latest.json` to the draft and publish it, not as a pre-release. A later push to `main` builds a new draft with new packages, which need a new signature.
+
 ## Layout
 
 | Path | Purpose |

@@ -134,7 +134,7 @@ jobs:
           notes="Unsigned: Windows SmartScreen and macOS Gatekeeper will warn about these files. Importing works in the Windows packages only. Licensed under GPL-3.0-or-later and provided as is, without warranty (see DISCLAIMER.md in the repository). Corresponding source: commit ${GITHUB_SHA}. SHA256SUMS.txt is attached; it detects damaged downloads, it is not a signature."
           release_id="$(gh api "repos/${GITHUB_REPOSITORY}/releases" \
             -f tag_name="${tag}" -f target_commitish="${GITHUB_SHA}" -f name="Spotless ${tag}" -f body="${notes}" \
-            -F draft=true -F prerelease=true --jq .id)"
+            -F draft=true -F prerelease=false --jq .id)"
           echo "release_id=${release_id}" >> "$GITHUB_OUTPUT"
           echo "skip=false" >> "$GITHUB_OUTPUT"
 
