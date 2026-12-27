@@ -16,11 +16,14 @@ use crate::ipc::{
     Snapshot, TrackDetails, TrackSummary,
 };
 use crate::journal;
+use crate::listening::Listening;
 use crate::location::{Location, SharedLibrary};
 use crate::tools::Tools;
 
 /// How long the exit waits for the engine thread before it gives up on it.
 const PLAYER_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
+/// How long the exit waits for the listening state to reach the disk.
+const LISTENING_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
 /// How long the exit waits for a running import to stop its processes.
 const IMPORT_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
 
@@ -33,6 +36,7 @@ pub struct AppState {
     pub snapshot: Arc<Mutex<Snapshot>>,
     pub imports: Imports,
     pub tools: Tools,
+    listening: Listening,
 }
 
 impl AppState {
@@ -43,6 +47,7 @@ impl AppState {
         snapshot: Arc<Mutex<Snapshot>>,
         imports: Imports,
         tools: Tools,
+        listening: Listening,
     ) -> Self {
         Self {
             player: Mutex::new(player),
@@ -52,6 +57,7 @@ impl AppState {
             snapshot,
             imports,
             tools,
+            listening,
         }
     }
 
@@ -61,7 +67,22 @@ impl AppState {
         self.library.set(Arc::clone(&library))?;
         // Fails while ffmpeg is not found; import asks again.
         let _ = self.imports.ingest(&library);
+        self.resume_listening(&library);
         Ok(())
+    }
+
+    /// Puts back the queue of the last run of this library, paused where it was left.
+    fn resume_listening(&self, library: &Library) {
+        if let Some(kept) = self.listening.attach(library.root()) {
+            // Without a player there is nothing to resume, and the window says so.
+            let _ = self.send(Command::Restore {
+                contents: kept.contents,
+                cursor: kept.cursor,
+                repeat: kept.repeat.into(),
+                position: kept.position,
+                duration: kept.duration,
+            });
+        }
     }
 
     pub(crate) fn send(&self, command: Command) -> Result<(), CommandError> {
@@ -116,6 +137,10 @@ impl AppState {
             && !player.shutdown(PLAYER_SHUTDOWN_TIMEOUT)
         {
             journal::warn("the player did not stop in time");
+        }
+        // After the player, so that its last events are in.
+        if !self.listening.stop(LISTENING_SHUTDOWN_TIMEOUT) {
+            journal::warn("the listening state was not written in time");
         }
         if let Some(library) = self.library.opened()
             && let Err(error) = library.checkpoint()
@@ -513,6 +538,7 @@ mod tests {
             Arc::new(Mutex::new(Snapshot::default())),
             Imports::new(),
             Tools::new(None),
+            Listening::start(None),
         );
         let slow = state.begin_play();
         let later = state.begin_play();

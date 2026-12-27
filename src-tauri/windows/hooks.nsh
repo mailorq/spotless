@@ -29,6 +29,10 @@ Var DeleteAppFiles
     SetShellVarContext current
     Delete "$LOCALAPPDATA\${BUNDLEID}\settings.json"
     Delete "$LOCALAPPDATA\${BUNDLEID}\settings.json.*.new"
+    Delete "$LOCALAPPDATA\${BUNDLEID}\listening-queue.json"
+    Delete "$LOCALAPPDATA\${BUNDLEID}\listening-queue.json.new"
+    Delete "$LOCALAPPDATA\${BUNDLEID}\listening-place.json"
+    Delete "$LOCALAPPDATA\${BUNDLEID}\listening-place.json.new"
     !insertmacro DeleteOwnFolder "download"
     !insertmacro DeleteOwnFolder "logs"
     !insertmacro DeleteOwnFolder "tools"

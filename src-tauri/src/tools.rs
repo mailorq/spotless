@@ -402,6 +402,7 @@ mod tests {
 
     use super::*;
     use crate::import::Imports;
+    use crate::listening::Listening;
     use crate::location::Location;
 
     fn run<T>(future: impl Future<Output = T>) -> T {
@@ -508,6 +509,7 @@ mod tests {
                 unpinned: Some(tools.to_path_buf()),
                 ..Tools::new(Some(data))
             },
+            Listening::start(None),
         )
     }
 

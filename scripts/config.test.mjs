@@ -182,6 +182,14 @@ describe("Windows installer", () => {
     expect(hooks).not.toMatch(/\$APPDATA|\blibrary"/);
   });
 
+  it("deletes the files that keep the listening state", () => {
+    const names = [...read("src-tauri/src/listening.rs").matchAll(/^const \w+_FILE: &str = "([^"]+)";/gm)].map((match) => match[1]);
+    expect(names).toHaveLength(2);
+    for (const name of names.flatMap((file) => [file, `${file}.new`])) {
+      expect(hooks).toContain(`Delete "$LOCALAPPDATA\\\${BUNDLEID}\\${name}"`);
+    }
+  });
+
   it("deletes nothing behind a link", () => {
     // RMDir /r of NSIS empties the target of a junction, rmdir of Windows removes the junction.
     expect(hooks).not.toMatch(/^\s*RMDir \/r/im);

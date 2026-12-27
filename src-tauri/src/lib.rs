@@ -8,6 +8,7 @@ mod dialogs;
 mod import;
 mod ipc;
 mod journal;
+mod listening;
 mod location;
 mod media_keys;
 mod playlists;
@@ -19,6 +20,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use spotless_audio::{Event, OnEvent, Player, ResolveTrack};
+use spotless_core::PlaybackStatus;
 use spotless_storage::StorageError;
 use tauri::plugin::{Builder as PluginBuilder, TauriPlugin};
 use tauri::webview::{PermissionResponse, WebviewWindowBuilder};
@@ -27,6 +29,7 @@ use tauri::{AppHandle, Emitter, Manager, Url};
 use crate::commands::AppState;
 use crate::import::Imports;
 use crate::ipc::Snapshot;
+use crate::listening::{Change, Listening};
 use crate::location::{Location, SharedLibrary};
 use crate::media_keys::MediaKeys;
 use crate::tools::Tools;
@@ -88,11 +91,16 @@ fn event_forwarder(
     snapshot: Arc<Mutex<Snapshot>>,
     media_keys: Option<MediaKeys>,
     library: Arc<SharedLibrary>,
+    listening: Listening,
 ) -> OnEvent {
     Box::new(move |event| {
         let mut latest = snapshot.lock().unwrap_or_else(PoisonError::into_inner);
         let _ = match event {
             Event::State(state) => {
+                listening.note(Change::State {
+                    repeat: state.repeat.into(),
+                    playing: state.status == PlaybackStatus::Playing,
+                });
                 let state = ipc::state(&state);
                 let position = overlay_position(&latest, &state);
                 latest.state = Some(state.clone());
@@ -108,8 +116,12 @@ fn event_forwarder(
                 }
                 app.emit("player://state", state)
             }
-            Event::Contents(_) => Ok(()),
+            Event::Contents(contents) => {
+                listening.note(Change::Contents(contents));
+                Ok(())
+            }
             Event::Queue(view) => {
+                listening.note(Change::Cursor(view.cursor));
                 let queue = ipc::queue(&view);
                 latest.queue = Some(queue.clone());
                 app.emit("player://queue", queue)
@@ -119,6 +131,10 @@ fn event_forwarder(
                     position_ms: ipc::millis(position),
                     duration_ms: duration.map(ipc::millis),
                 };
+                listening.note(Change::Position {
+                    position_ms: position.position_ms,
+                    duration_ms: position.duration_ms,
+                });
                 latest.position = Some(position);
                 // The media key handler reads the snapshot too, as for the state event.
                 drop(latest);
@@ -168,6 +184,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         .ok();
     let location = Location::new(data_dir.as_deref());
     let library = Arc::new(SharedLibrary::default());
+    let listening = Listening::start(data_dir.as_deref());
     let snapshot = Arc::new(Mutex::new(Snapshot::default()));
     let media_keys = MediaKeys::create(app.handle());
     let player = Player::start(
@@ -177,13 +194,22 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             Arc::clone(&snapshot),
             media_keys,
             Arc::clone(&library),
+            listening.clone(),
         ),
     )
     .inspect_err(|error| journal::failed("the player could not be started", error))
     .ok();
     let tools = Tools::new(data_dir.as_deref());
     let opened = location.start();
-    let state = AppState::new(player, library, location, snapshot, Imports::new(), tools);
+    let state = AppState::new(
+        player,
+        library,
+        location,
+        snapshot,
+        Imports::new(),
+        tools,
+        listening,
+    );
     match opened {
         Ok(opened) => {
             // A new state has no library yet, so binding cannot fail.
@@ -327,6 +353,7 @@ mod tests {
             Arc::new(Mutex::new(Snapshot::default())),
             Imports::new(),
             Tools::new(None),
+            Listening::start(None),
         );
         state.bind(library).unwrap();
         assert_eq!(state.send(spotless_audio::Command::Pause), Ok(()));
