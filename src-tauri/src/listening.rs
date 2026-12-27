@@ -87,6 +87,8 @@ struct Keeper {
     cursor: Option<usize>,
     /// `None` also right after a start, until the engine names the entry it took back.
     entry: Option<EntryId>,
+    /// The queue the kept position belongs to, until the engine names one that holds tracks.
+    restoring: Option<QueueContents>,
     repeat: Repeat,
     playing: bool,
     position_ms: u64,
@@ -111,6 +113,7 @@ impl Keeper {
             contents: QueueContents::default(),
             cursor: None,
             entry: None,
+            restoring: None,
             repeat: Repeat::Off,
             playing: false,
             position_ms: 0,
@@ -136,6 +139,7 @@ impl Keeper {
         // The engine reports the restored queue before its position: without this the place
         // file would be rewritten from zero at once.
         if let Some(kept) = &kept {
+            self.restoring = Some(kept.contents.clone());
             (self.cursor, self.entry, self.repeat) = (kept.cursor, None, kept.repeat);
             self.position_ms = ipc::millis(kept.position);
             self.duration_ms = kept.duration.map(ipc::millis);
@@ -146,6 +150,14 @@ impl Keeper {
     fn apply(&mut self, change: Change) {
         match change {
             Change::Contents(contents) => {
+                // Another queue as the first to hold tracks means that the engine did not take
+                // the kept one back, so its position goes.
+                if !contents.tracks.is_empty()
+                    && self.restoring.take().is_some_and(|kept| kept != contents)
+                {
+                    self.position_ms = 0;
+                    self.duration_ms = None;
+                }
                 self.contents = contents;
                 self.stamp = self.stamp.wrapping_add(1);
                 self.queue_dirty = true;
@@ -562,7 +574,9 @@ mod tests {
 
         let listening = Listening::start(Some(dir.path()));
         let kept = listening.attach(&library).unwrap();
-        // What the engine says on taking the queue back, before it reports the position.
+        // What the engine says on taking the queue back, before it reports the position. A
+        // shuffle switched just before shows the queue that was still empty.
+        listening.note(Change::Contents(QueueContents::default()));
         listening.note(Change::Contents(kept.contents));
         listening.note(current(kept.cursor.unwrap(), 7));
         assert!(listening.flush(Duration::from_secs(5)));
@@ -584,6 +598,22 @@ mod tests {
         });
         listening.note(Change::Contents(queue(2)));
         listening.note(current(1, 4));
+        assert!(listening.flush(Duration::from_secs(5)));
+        let found = load(dir.path(), &library).unwrap();
+        assert_eq!(found.position, Duration::ZERO);
+    }
+
+    #[test]
+    fn a_kept_queue_that_did_not_come_back_takes_no_position_along() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = dir.path().join("library");
+        listen(dir.path(), &library, &queue(3));
+
+        let listening = Listening::start(Some(dir.path()));
+        listening.attach(&library);
+        // The engine refused the kept queue, and the first one it names is another.
+        listening.note(Change::Contents(queue(2)));
+        listening.note(current(0, 1));
         assert!(listening.flush(Duration::from_secs(5)));
         let found = load(dir.path(), &library).unwrap();
         assert_eq!(found.position, Duration::ZERO);
