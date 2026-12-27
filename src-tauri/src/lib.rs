@@ -108,6 +108,7 @@ fn event_forwarder(
                 }
                 app.emit("player://state", state)
             }
+            Event::Contents(_) => Ok(()),
             Event::Queue(view) => {
                 let queue = ipc::queue(&view);
                 latest.queue = Some(queue.clone());

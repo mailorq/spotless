@@ -18,5 +18,5 @@ pub use engine::{
     Command, Event, OnEvent, POSITION_INTERVAL, Player, PlayerState, QUEUE_VIEW_LIMIT, QueueView,
     ResolveTrack,
 };
-pub use queue::{EntryId, MAX_QUEUE_LEN, Queue, QueueEntry};
+pub use queue::{EntryId, MAX_QUEUE_LEN, Queue, QueueContents, QueueEntry};
 pub use window::{nearest_position, queue_window};

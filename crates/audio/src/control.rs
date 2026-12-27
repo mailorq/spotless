@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use spotless_core::{DomainError, PlaybackStatus, RepeatMode, TrackId, Volume};
 
-use crate::queue::{EntryId, Queue, QueueEntry};
+use crate::queue::{EntryId, Queue, QueueContents, QueueEntry};
 
 /// Pressing "previous" later than this into a track restarts it instead of going back.
 pub const RESTART_THRESHOLD: Duration = Duration::from_secs(3);
@@ -102,6 +102,26 @@ impl Controller {
         }
         self.failed_run = None;
         Ok(self.load_current(false))
+    }
+
+    /// Puts back a queue kept from an earlier run, paused at its current entry. Nothing is
+    /// loaded: the output side holds the position until playback is asked for.
+    pub fn restore(
+        &mut self,
+        contents: &QueueContents,
+        cursor: Option<usize>,
+        repeat: RepeatMode,
+    ) -> Result<(), DomainError> {
+        self.queue.restore(contents, cursor)?;
+        self.queue.set_repeat(repeat);
+        self.error = None;
+        self.failed_run = None;
+        self.status = if self.queue.current().is_some() {
+            PlaybackStatus::Paused
+        } else {
+            PlaybackStatus::Stopped
+        };
+        Ok(())
     }
 
     pub fn pause(&mut self) -> Vec<Effect> {
