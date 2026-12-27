@@ -264,6 +264,13 @@ describe("CI workflow", () => {
     expect(writers).toEqual(["publish", "release"]);
   });
 
+  it("holds no secret besides the token that GitHub gives every run", () => {
+    // Updates are signed by hand, so their key never reaches GitHub.
+    const used = [...workflow.matchAll(/secrets\.(\w+)/g)].map((match) => match[1]);
+    expect([...new Set(used)]).toEqual(["GITHUB_TOKEN"]);
+    expect(workflow).not.toMatch(/TAURI_SIGNING|createUpdaterArtifacts|secrets:\s*inherit/);
+  });
+
   it("drafts a full release, the only kind that installed copies find", () => {
     expect(jobs.release).toContain("-F draft=true -F prerelease=false");
   });
