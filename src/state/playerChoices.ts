@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Volume, repeat and shuffle, kept across starts. The queue is not.
+// Volume, repeat and shuffle, kept across starts. The queue is kept by the application itself.
 import { player, type PlayerState, type Repeat } from "../ipc/player";
 
 const STORAGE_KEY = "spotless.player";

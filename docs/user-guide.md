@@ -56,6 +56,8 @@ The library on the left lists **Albums**, **All tracks**, your playlists, albums
 
 Right-click a track, or press `Shift+F10`, for **Play next**, **Add to queue**, **Add to playlist**, **Go to album** and **Track details**. Track details shows the real codec and bit rate of the stored copy.
 
+Spotless opens where you left off: the queue, the track and the position, paused. It keeps them every few seconds, so a crash or a shutdown loses little.
+
 The queue on the right shows what plays and what comes next. The player bar at the bottom has shuffle, repeat, the position and the volume. On Windows the media keys and the system media overlay control Spotless.
 
 Drag the dividers to resize the library, the open list and the queue. A double click on a divider restores its width.
@@ -104,6 +106,7 @@ A divider with focus moves with the left and right arrows (`Shift` for larger st
 |---|---|
 | Library: database, music, covers | the folder chosen at the first start; the suggestion is `%LOCALAPPDATA%\dev.spotless.player\library` |
 | Location of the library | `%LOCALAPPDATA%\dev.spotless.player\settings.json` |
+| The queue and the position in it | `%LOCALAPPDATA%\dev.spotless.player\listening-queue.json` and `listening-place.json` |
 | ffmpeg and ffprobe | `%LOCALAPPDATA%\dev.spotless.player\tools` |
 | Log | `%LOCALAPPDATA%\dev.spotless.player\logs` |
 | Volume, theme and other choices of the interface | `%LOCALAPPDATA%\dev.spotless.player\EBWebView` |

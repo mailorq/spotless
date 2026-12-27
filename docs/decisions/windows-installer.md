@@ -17,7 +17,7 @@ The first start suggests a library inside the local application data folder ([li
 
 ## Decision
 
-- `src-tauri/windows/hooks.nsh` clears the box before the template looks at it and deletes the files of the application by name: the settings, the log, the downloaded ffmpeg and the data of WebView2. The data folder itself goes only when it is empty and no junction. A name that is missing from the list leaves a file behind; it never costs music.
+- `src-tauri/windows/hooks.nsh` clears the box before the template looks at it and deletes the files of the application by name: the settings, the kept listening state, the log, the downloaded ffmpeg and the data of WebView2. The data folder itself goes only when it is empty and no junction. A name that is missing from the list leaves a file behind; it never costs music.
 - The folders are deleted with `rmdir` of Windows, so what lies behind a junction stays, as with a data folder that was moved to another drive.
 - The label says that the library stays. `src-tauri/windows/English.nsh` holds the texts of Tauri with this one changed.
 - The NSIS installer installs for the current user and needs no administrator rights.

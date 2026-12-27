@@ -22,6 +22,7 @@ How each part works and why, with sources.
 - [Library lock and single instance](decisions/library-lock-and-single-instance.md)
 - [Playlists](decisions/playlists.md)
 - [Search](decisions/search.md)
+- [Listening state across starts](decisions/listening-state.md)
 
 **Import and checks**
 

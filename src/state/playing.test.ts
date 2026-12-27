@@ -50,6 +50,9 @@ describe("playing a list", () => {
     vi.mocked(player.playTracks).mockResolvedValue(undefined);
     await playRows(useTrackList.getState().items);
     expect(useQueueSource.getState().key).toBeNull();
+    expect(localStorage.getItem("spotless.queueSource")).toBeNull();
+    await playView(view, null);
+    expect(localStorage.getItem("spotless.queueSource")).toBe("playlist:pl1");
   });
 
   it("waits for a move that is not stored yet", async () => {

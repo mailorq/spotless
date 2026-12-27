@@ -87,16 +87,21 @@ fn write_settings(file: &Path, library: &Path) -> io::Result<()> {
         library: library.to_path_buf(),
     };
     let text = serde_json::to_string_pretty(&settings)?;
+    // Its own name per process, so two instances writing at once do not share one file.
+    let temporary = file.with_extension(format!("json.{}.new", std::process::id()));
+    replace_file(file, &temporary, text.as_bytes())
+}
+
+/// Replaces `file` in one step, through `temporary` beside it.
+pub(crate) fn replace_file(file: &Path, temporary: &Path, bytes: &[u8]) -> io::Result<()> {
     if let Some(dir) = file.parent() {
         fs::create_dir_all(dir)?;
     }
-    // Its own name per process, so two instances writing at once do not share one file.
-    let temporary = file.with_extension(format!("json.{}.new", std::process::id()));
-    let mut out = File::create(&temporary)?;
-    out.write_all(text.as_bytes())?;
+    let mut out = File::create(temporary)?;
+    out.write_all(bytes)?;
     out.sync_all()?;
     drop(out);
-    fs::rename(&temporary, file)
+    fs::rename(temporary, file)
 }
 
 /// Writes `root` into the settings file unless it is there already.
