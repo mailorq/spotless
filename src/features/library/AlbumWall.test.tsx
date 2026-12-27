@@ -7,6 +7,7 @@ import { player } from "../../ipc/player";
 import { useBrowseStore } from "../../state/browse";
 import { useAlbums, useLibraryStore } from "../../state/library";
 import { usePlayerStore } from "../../state/player";
+import { useQueueSource } from "../../state/playing";
 import { album, pagesOf, settle, track } from "../../test-fixtures";
 import { observedWidth } from "../../test-resize";
 
@@ -44,6 +45,7 @@ beforeEach(() => {
   useLocaleStore.setState({ locale: "en" });
   usePlayerStore.setState({ state: null, queue: null });
   useAlbums.setState({ items: [], complete: false, error: null });
+  useQueueSource.setState({ key: null });
   vi.mocked(player.playList).mockResolvedValue(undefined);
   vi.mocked(player.toggle).mockResolvedValue(undefined);
   vi.mocked(library.albumTracks).mockResolvedValue([track("a")]);
@@ -159,6 +161,7 @@ describe("AlbumWall", () => {
 
     act(() => {
       useLibraryStore.getState().remember([track("a", { albumId: "al1" })]);
+      useQueueSource.setState({ key: "album:al1" });
       usePlayerStore.setState({
         state: {
           status: "playing",
@@ -174,6 +177,30 @@ describe("AlbumWall", () => {
     expect(tile(1)).toHaveAccessibleName("Now playing: Album al1, Artist, 2001");
     fireEvent.click(within(list()).getByRole("button", { name: "Pause" }));
     expect(player.toggle).toHaveBeenCalledOnce();
+  });
+
+  it("starts the album again when its track plays from another list", async () => {
+    await showWall(3);
+    act(() => {
+      useLibraryStore.getState().remember([track("a", { albumId: "al1" })]);
+      useQueueSource.setState({ key: "playlist:pl1" });
+      usePlayerStore.setState({
+        state: {
+          status: "playing",
+          current: { entryId: 1, trackId: "a" },
+          durationMs: 1,
+          volume: 1,
+          repeat: "off",
+          shuffle: false,
+          error: null,
+        },
+      });
+    });
+    expect(tile(1)).toHaveAccessibleName("Now playing: Album al1, Artist, 2001");
+    expect(within(list()).queryByRole("button", { name: "Pause" })).not.toBeInTheDocument();
+    await act(async () => fireEvent.click(within(list()).getByRole("button", { name: "Play Album al1" })));
+    expect(player.toggle).not.toHaveBeenCalled();
+    expect(player.playList).toHaveBeenCalledWith({ kind: "album", id: "al1" }, null);
   });
 
   it("says that it loads, and offers to try again when it could not", async () => {

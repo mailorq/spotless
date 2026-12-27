@@ -52,7 +52,7 @@ Titles, artists and albums come from the tags of the files. A missing title is r
 
 ## Browse and play
 
-The library on the left lists **Albums**, **All tracks**, your playlists, albums and artists, and the application opens on the wall of albums. Open an album or artist, then press Play or double-click a track.
+The library on the left lists **Albums**, **All tracks**, your playlists, albums and artists, and the application opens on the wall of albums. Open an album or artist, then press Play or double-click a track. Play builds the queue anew each time, and with shuffle on it starts at a random track.
 
 Right-click a track, or press `Shift+F10`, for **Play next**, **Add to queue**, **Add to playlist**, **Go to album** and **Track details**. Track details shows the real codec and bit rate of the stored copy.
 

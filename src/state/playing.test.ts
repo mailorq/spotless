@@ -5,7 +5,7 @@ import { playlists } from "../ipc/playlists";
 import { album, artist, deferred, entries, listed, pagesOf, playlist, tracks } from "../test-fixtures";
 import { useBrowseStore, useTrackList } from "./browse";
 import { useNoticeStore } from "./notices";
-import { enqueueRows, playRows, playRowsNext, playView } from "./playing";
+import { enqueueRows, playRows, playRowsNext, playView, useQueueSource } from "./playing";
 import { moveInPlaylist } from "./playlists";
 
 vi.mock("../ipc/player", () => ({
@@ -38,6 +38,18 @@ describe("playing a list", () => {
       [{ kind: "artist", id: "ar1" }, null],
       [{ kind: "playlist", id: "pl1" }, { position: 900, trackId: "y" }],
     ]);
+  });
+
+  it("remembers which list the queue came from, until other rows replace it", async () => {
+    useQueueSource.setState({ key: null });
+    await playView(view, null);
+    expect(useQueueSource.getState().key).toBe("playlist:pl1");
+    vi.mocked(player.playList).mockRejectedValueOnce("listChanged");
+    await playView({ kind: "all" }, null);
+    expect(useQueueSource.getState().key).toBe("playlist:pl1");
+    vi.mocked(player.playTracks).mockResolvedValue(undefined);
+    await playRows(useTrackList.getState().items);
+    expect(useQueueSource.getState().key).toBeNull();
   });
 
   it("waits for a move that is not stored yet", async () => {

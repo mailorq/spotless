@@ -12,6 +12,8 @@ interface AlbumTileProps {
   setSize: number;
   /** A track of this album is the one in the player. */
   current: boolean;
+  /** The queue was started from this album and one of its tracks is current. */
+  queued: boolean;
   playing: boolean;
   tabStop: boolean;
   /** Its place, which the wall turns into pixels: a tile does not render when all of them get another size. */
@@ -19,7 +21,7 @@ interface AlbumTileProps {
   row: number;
   onFocus: (index: number) => void;
   onOpen: (album: AlbumItem) => void;
-  onPlay: (album: AlbumItem, current: boolean) => void;
+  onPlay: (album: AlbumItem, queued: boolean) => void;
 }
 
 /** The cover of an album, on the wall or in the header of the album, whichever is on the page. */
@@ -33,6 +35,7 @@ export const AlbumTile = memo(function AlbumTile({
   index,
   setSize,
   current,
+  queued,
   playing,
   tabStop,
   column,
@@ -75,7 +78,7 @@ export const AlbumTile = memo(function AlbumTile({
         className="play-button tile__play"
         aria-label={playLabel}
         title={playLabel}
-        onClick={() => onPlay(album, current)}
+        onClick={() => onPlay(album, queued)}
       >
         <Icon name={playing ? "pause" : "play"} />
       </button>
