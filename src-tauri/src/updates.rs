@@ -4,7 +4,6 @@
 //! nor a version.
 
 use std::path::Path;
-use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use tauri::{AppHandle, State};
 
@@ -18,7 +17,7 @@ const RELEASES: &str = "https://github.com/mailorq/spotless/releases";
 #[derive(Default)]
 pub struct Updates {
     /// The release the last check found; an install takes it from here.
-    found: Mutex<Option<platform::Release>>,
+    found: platform::Found,
     #[cfg_attr(not(windows), allow(dead_code))]
     folder: platform::Folder,
 }
@@ -31,10 +30,6 @@ impl Updates {
             folder: platform::prepare(data),
             ..Self::default()
         }
-    }
-
-    fn found(&self) -> MutexGuard<'_, Option<platform::Release>> {
-        self.found.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -66,11 +61,7 @@ pub fn update_cancel(state: State<'_, AppState>) {
 /// Shows the page of the release the last check found, for copies that cannot install it.
 #[tauri::command(async)]
 pub fn update_open_page(updates: State<'_, Updates>) -> Result<(), CommandError> {
-    let found = updates.found();
-    let version = found
-        .as_ref()
-        .map(platform::version)
-        .ok_or(CommandError::InvalidInput)?;
+    let version = updates.found.version().ok_or(CommandError::InvalidInput)?;
     open::that_detached(format!("{RELEASES}/tag/v{version}")).map_err(|error| {
         journal::failed("the page of the release could not be opened", &error);
         CommandError::UpdateCheckFailed
@@ -82,6 +73,8 @@ mod platform {
     use std::fs;
     use std::os::windows::fs::MetadataExt;
     use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::{Mutex, MutexGuard, PoisonError};
     use std::thread;
     use std::time::{Duration, Instant};
 
@@ -111,11 +104,47 @@ mod platform {
         Duration::from_secs(60),
     ];
 
-    pub type Release = tauri_plugin_updater::Update;
+    type Release = tauri_plugin_updater::Update;
+    pub type Found = Latest<Release>;
     pub type Folder = Option<PathBuf>;
 
-    pub fn version(release: &Release) -> &str {
-        &release.version
+    /// What the last question found. An answer to an earlier one is dropped, as the window drops
+    /// it, so both name the same release.
+    pub struct Latest<T> {
+        asked: AtomicU64,
+        found: Mutex<Option<T>>,
+    }
+
+    impl<T> Default for Latest<T> {
+        fn default() -> Self {
+            Self {
+                asked: AtomicU64::new(0),
+                found: Mutex::new(None),
+            }
+        }
+    }
+
+    impl<T> Latest<T> {
+        fn ask(&self) -> u64 {
+            self.asked.fetch_add(1, Ordering::SeqCst) + 1
+        }
+
+        fn answer(&self, question: u64, found: Option<T>) {
+            let mut latest = self.found();
+            if self.asked.load(Ordering::SeqCst) == question {
+                *latest = found;
+            }
+        }
+
+        fn found(&self) -> MutexGuard<'_, Option<T>> {
+            self.found.lock().unwrap_or_else(PoisonError::into_inner)
+        }
+    }
+
+    impl Latest<Release> {
+        pub fn version(&self) -> Option<String> {
+            self.found().as_ref().map(|release| release.version.clone())
+        }
     }
 
     pub fn prepare(data: Option<&Path>) -> Folder {
@@ -234,6 +263,7 @@ mod platform {
             .on_before_exit(move || exiting.state::<AppState>().before_update())
             .build()
             .map_err(failed)?;
+        let question = updates.found.ask();
         let mut found = updater.check().await.map_err(failed)?;
         if let Some(release) = &mut found {
             if !own_download(&release.download_url, local) {
@@ -250,7 +280,7 @@ mod platform {
                 .map(|notes| notes.chars().take(MAX_NOTES).collect()),
             can_install: can_install(app),
         });
-        *updates.found() = found;
+        updates.found.answer(question, found);
         Ok(info)
     }
 
@@ -332,7 +362,8 @@ mod platform {
         state: &AppState,
         updates: &Updates,
     ) -> Result<(), CommandError> {
-        let release = updates.found().clone().ok_or(CommandError::InvalidInput)?;
+        let release = updates.found.found().clone();
+        let release = release.ok_or(CommandError::InvalidInput)?;
         let folder = updates.folder.clone().filter(|_| can_install(app));
         let folder = folder.ok_or(CommandError::InvalidInput)?;
         let running = state.updating.begin().ok_or(CommandError::UpdateBusy)?;
@@ -429,6 +460,19 @@ mod platform {
         }
 
         #[test]
+        fn a_late_answer_to_an_earlier_question_is_dropped() {
+            let latest = Latest::default();
+            let first = latest.ask();
+            let second = latest.ask();
+            latest.answer(second, Some("newer"));
+            latest.answer(first, Some("older"));
+            assert_eq!(*latest.found(), Some("newer"));
+
+            latest.answer(latest.ask(), None);
+            assert_eq!(*latest.found(), None);
+        }
+
+        #[test]
         fn only_the_folders_of_updates_are_removed() {
             let dir = tempfile::tempdir().unwrap();
             let folder = dir.path().join("update");
@@ -468,7 +512,6 @@ mod platform {
 #[cfg(not(windows))]
 mod platform {
     //! Releases are not looked up: there is no package here that could update itself.
-    use std::convert::Infallible;
     use std::path::Path;
 
     use tauri::AppHandle;
@@ -477,11 +520,14 @@ mod platform {
     use crate::commands::AppState;
     use crate::ipc::{self, CommandError};
 
-    pub type Release = Infallible;
+    #[derive(Default)]
+    pub struct Found;
     pub type Folder = ();
 
-    pub fn version(release: &Release) -> &str {
-        match *release {}
+    impl Found {
+        pub fn version(&self) -> Option<String> {
+            None
+        }
     }
 
     pub fn prepare(_data: Option<&Path>) -> Folder {}
