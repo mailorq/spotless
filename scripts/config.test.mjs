@@ -217,6 +217,12 @@ describe("Windows installer", () => {
   });
 });
 
+describe("application crate", () => {
+  it("builds no library form that only mobile targets load", () => {
+    expect(read("src-tauri/Cargo.toml")).not.toMatch(/^crate-type/m);
+  });
+});
+
 describe("CI workflow", () => {
   const workflow = read(".github/workflows/ci.yml");
   const jobsSection = workflow.slice(workflow.indexOf("\njobs:\n") + "\njobs:\n".length);
