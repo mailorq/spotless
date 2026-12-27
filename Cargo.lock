@@ -4187,7 +4187,7 @@ dependencies = [
 
 [[package]]
 name = "spotless-app"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "fs4",
  "log",
@@ -4216,7 +4216,7 @@ dependencies = [
 
 [[package]]
 name = "spotless-audio"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "proptest",
  "rodio",
@@ -4229,7 +4229,7 @@ dependencies = [
 
 [[package]]
 name = "spotless-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "proptest",
  "thiserror 2.0.21",
@@ -4240,7 +4240,7 @@ dependencies = [
 
 [[package]]
 name = "spotless-import"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "spotless-audio",
  "spotless-core",
@@ -4254,7 +4254,7 @@ dependencies = [
 
 [[package]]
 name = "spotless-ingest"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "fs4",
  "serde",
@@ -4271,7 +4271,7 @@ dependencies = [
 
 [[package]]
 name = "spotless-jobs"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "rusqlite",
  "spotless-core",
@@ -4281,14 +4281,14 @@ dependencies = [
 
 [[package]]
 name = "spotless-metadata"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "spotless-core",
 ]
 
 [[package]]
 name = "spotless-net"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "governor",
  "httpdate",
@@ -4301,7 +4301,7 @@ dependencies = [
 
 [[package]]
 name = "spotless-sidecar"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "blake3",
  "spotless-core",
@@ -4312,7 +4312,7 @@ dependencies = [
 
 [[package]]
 name = "spotless-storage"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "blake3",
  "proptest",
