@@ -94,6 +94,8 @@ struct Keeper {
     place_dirty: bool,
     /// Something changed that should not wait for the next turn.
     urgent: bool,
+    /// The last write failed. A timer alone does not repeat it, so it is not logged over and over.
+    stalled: bool,
 }
 
 impl Keeper {
@@ -115,6 +117,7 @@ impl Keeper {
             queue_dirty: false,
             place_dirty: false,
             urgent: false,
+            stalled: false,
         }
     }
 
@@ -140,8 +143,7 @@ impl Keeper {
                 self.contents = contents;
                 self.stamp = self.stamp.wrapping_add(1);
                 self.queue_dirty = true;
-                self.place_dirty = true;
-                self.urgent = true;
+                self.changed(true);
             }
             Change::Current { cursor, entry } if (cursor, entry) != (self.cursor, self.entry) => {
                 // A position belongs to the entry it was reported for. A shuffle moves that entry
@@ -151,8 +153,7 @@ impl Keeper {
                     self.duration_ms = None;
                 }
                 (self.cursor, self.entry) = (cursor, entry);
-                self.place_dirty = true;
-                self.urgent = true;
+                self.changed(true);
             }
             Change::Position {
                 position_ms,
@@ -160,22 +161,29 @@ impl Keeper {
             } if (position_ms, duration_ms) != (self.position_ms, self.duration_ms) => {
                 self.position_ms = position_ms;
                 self.duration_ms = duration_ms;
-                self.place_dirty = true;
+                self.changed(false);
             }
             Change::State { repeat, playing }
                 if (repeat, playing) != (self.repeat, self.playing) =>
             {
                 self.repeat = repeat;
                 self.playing = playing;
-                self.place_dirty = true;
-                self.urgent = true;
+                self.changed(true);
             }
             Change::Current { .. } | Change::Position { .. } | Change::State { .. } => {}
         }
     }
 
+    fn changed(&mut self, urgent: bool) {
+        self.place_dirty = true;
+        self.urgent |= urgent;
+        self.stalled = false;
+    }
+
     fn dirty(&self) -> bool {
-        self.library.is_some() && (self.queue_dirty || (self.place_dirty && self.queue_written))
+        !self.stalled
+            && self.library.is_some()
+            && (self.queue_dirty || (self.place_dirty && self.queue_written))
     }
 
     /// A failed write is logged and tried again with the next change.
@@ -200,7 +208,10 @@ impl Keeper {
             };
             match write(&self.folder.join(QUEUE_FILE), &queue) {
                 Ok(()) => (self.queue_dirty, self.queue_written) = (false, true),
-                Err(error) => journal::failed("the queue could not be kept", &error),
+                Err(error) => {
+                    self.stalled = true;
+                    journal::failed("the queue could not be kept", &error);
+                }
             }
         }
         if self.place_dirty && self.queue_written && !self.queue_dirty {
@@ -214,7 +225,10 @@ impl Keeper {
             };
             match write(&self.folder.join(PLACE_FILE), &place) {
                 Ok(()) => self.place_dirty = false,
-                Err(error) => journal::failed("the place in the queue could not be kept", &error),
+                Err(error) => {
+                    self.stalled = true;
+                    journal::failed("the place in the queue could not be kept", &error);
+                }
             }
         }
     }
@@ -562,6 +576,26 @@ mod tests {
         assert!(listening.flush(Duration::from_secs(5)));
         let found = load(dir.path(), &library).unwrap();
         assert_eq!(found.position, Duration::from_secs(90));
+    }
+
+    #[test]
+    fn a_write_that_failed_waits_for_the_next_change() {
+        let dir = tempfile::tempdir().unwrap();
+        // A folder stands where the new file goes.
+        fs::create_dir(dir.path().join("listening-queue.json.new")).unwrap();
+        let mut keeper = Keeper::new(dir.path().to_path_buf());
+        keeper.attach(&dir.path().join("library"));
+        keeper.apply(Change::Contents(queue(2)));
+        keeper.flush();
+        assert!(
+            !keeper.dirty(),
+            "nothing wakes the thread to write it again"
+        );
+        keeper.apply(Change::Position {
+            position_ms: 100,
+            duration_ms: None,
+        });
+        assert!(keeper.dirty());
     }
 
     #[test]
