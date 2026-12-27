@@ -99,6 +99,9 @@ mod platform {
     const MAX_REDIRECTS: usize = 5;
     const MAX_NOTES: usize = 4000;
     const RUNNING: &str = "running.lock";
+    /// How long a copy waits for another one that holds the lock alone to let go.
+    const SHARE_TRIES: u32 = 100;
+    const SHARE_PAUSE: Duration = Duration::from_millis(5);
     /// When to try again to remove an installer that still runs.
     const RETRY_AFTER: [Duration; 3] = [
         Duration::ZERO,
@@ -129,8 +132,7 @@ mod platform {
                 .read(true)
                 .write(true)
                 .open(data.join(RUNNING))?;
-            // Fails only while another copy is alone for an update, which ends this one too.
-            let _ = file.try_lock_shared();
+            share(&file);
             Ok(Self(file))
         }
 
@@ -140,8 +142,19 @@ mod platform {
             if self.0.try_lock().is_ok() {
                 return Some(Alone(&self.0));
             }
-            let _ = self.0.try_lock_shared();
+            share(&self.0);
             None
+        }
+    }
+
+    /// Another copy holds the lock alone for the moment it takes to list the installers, so a
+    /// refusal is waited out. It lasts only while that copy installs, which ends this one too.
+    fn share(file: &File) {
+        for _ in 0..SHARE_TRIES {
+            if file.try_lock_shared().is_ok() {
+                return;
+            }
+            thread::sleep(SHARE_PAUSE);
         }
     }
 
@@ -150,7 +163,7 @@ mod platform {
     impl Drop for Alone<'_> {
         fn drop(&mut self) {
             let _ = self.0.unlock();
-            let _ = self.0.try_lock_shared();
+            share(self.0);
         }
     }
 
@@ -546,6 +559,19 @@ mod platform {
             // The claim is given back, so another copy sees this one again.
             let third = Copies::join(dir.path()).unwrap();
             assert!(third.alone().is_none());
+        }
+
+        #[test]
+        fn a_copy_that_starts_while_another_is_alone_still_counts() {
+            let dir = tempfile::tempdir().unwrap();
+            let first = Copies::join(dir.path()).unwrap();
+            let alone = first.alone().unwrap();
+            let data = dir.path().to_path_buf();
+            let starting = thread::spawn(move || Copies::join(&data).unwrap());
+            thread::sleep(Duration::from_millis(50));
+            drop(alone);
+            let _second = starting.join().unwrap();
+            assert!(first.alone().is_none());
         }
 
         #[test]
