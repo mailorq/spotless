@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { create } from "zustand";
 import { commandError } from "../ipc/invoke";
 import { type ListStart, MAX_QUEUE, player } from "../ipc/player";
-import { type ListedTrack, type TrackView, viewSource } from "./browse";
+import { type ListedTrack, type TrackView, viewKey, viewSource } from "./browse";
 import { changesSettled } from "./changes";
 import { useNoticeStore } from "./notices";
 import { followRefusal } from "./playlists";
+
+/** The view the queue was started from, by its key: only its own button pauses instead of starting over. */
+export const useQueueSource = create<{ key: string | null }>(() => ({ key: null }));
 
 /** Counts the choices of what to play, so one that had to wait does not replace a later one. */
 let choices = 0;
@@ -18,6 +22,7 @@ export async function playView(view: TrackView, from: ListStart | null): Promise
   if (choice !== choices) return;
   try {
     await player.playList(viewSource(view), from);
+    if (choice === choices) useQueueSource.setState({ key: viewKey(view) });
   } catch (reason) {
     report(reason);
     followRefusal(view.kind === "playlist" ? view.playlist.id : null, commandError(reason));
@@ -38,6 +43,7 @@ function trackIds(rows: readonly ListedTrack[]): string[] {
 /** Plays exactly these rows, in the order given. */
 export function playRows(rows: readonly ListedTrack[]): Promise<void> {
   choices += 1;
+  useQueueSource.setState({ key: null });
   return player.playTracks(trackIds(rows), 0).catch(report);
 }
 

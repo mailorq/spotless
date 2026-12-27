@@ -3,11 +3,11 @@ import { type CSSProperties, useCallback, useEffect, useLayoutEffect, useMemo } 
 import { useT } from "../../i18n";
 import type { AlbumItem } from "../../ipc/library";
 import { player } from "../../ipc/player";
-import { useBrowseStore, type View } from "../../state/browse";
+import { useBrowseStore, type View, viewKey } from "../../state/browse";
 import { keepPlace } from "../../state/leftView";
 import { libraryProblem, useAlbums, useLibraryStore } from "../../state/library";
 import { usePlayerStore } from "../../state/player";
-import { playView } from "../../state/playing";
+import { playView, useQueueSource } from "../../state/playing";
 import { openFromWall, useWallStore } from "../../state/wall";
 import { moveCover } from "../../ui/flight";
 import { AlbumTile, coverOf } from "./AlbumTile";
@@ -45,6 +45,7 @@ function Wall({ albums }: { albums: readonly AlbumItem[] }) {
   const error = useAlbums((store) => store.error);
   const loadMore = useAlbums((store) => store.loadMore);
   const focus = useWallStore((store) => store.focus);
+  const queuedFrom = useQueueSource((store) => store.key);
   const current = usePlayerStore((store) => store.state?.current?.trackId ?? null);
   const playing = usePlayerStore((store) => store.state?.status === "playing");
   const playingAlbum = useLibraryStore((store) => (current === null ? null : (store.byId.get(current)?.albumId ?? null)));
@@ -96,8 +97,8 @@ function Wall({ albums }: { albums: readonly AlbumItem[] }) {
       () => coverOf(album.id),
     );
   }, []);
-  const play = useCallback((album: AlbumItem, isCurrent: boolean) => {
-    if (isCurrent) player.toggle().catch(ignore);
+  const play = useCallback((album: AlbumItem, queued: boolean) => {
+    if (queued) player.toggle().catch(ignore);
     else void playView({ kind: "album", album }, null);
   }, []);
 
@@ -131,6 +132,7 @@ function Wall({ albums }: { albums: readonly AlbumItem[] }) {
               albums.slice(row.index * columns, (row.index + 1) * columns).map((album, column) => {
                 const index = row.index * columns + column;
                 const isCurrent = album.id === playingAlbum;
+                const queued = isCurrent && queuedFrom === viewKey({ kind: "album", album });
                 return (
                   <AlbumTile
                     key={album.id}
@@ -138,7 +140,8 @@ function Wall({ albums }: { albums: readonly AlbumItem[] }) {
                     index={index}
                     setSize={complete ? albums.length : -1}
                     current={isCurrent}
-                    playing={isCurrent && playing}
+                    queued={queued}
+                    playing={queued && playing}
                     tabStop={index === active}
                     column={column}
                     row={row.index}

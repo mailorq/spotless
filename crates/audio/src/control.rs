@@ -81,14 +81,21 @@ impl Controller {
         }
     }
 
-    /// Replaces the queue and starts playing the entry at `start`. With shuffle on, the chosen
-    /// entry plays first and the rest follow in a new random order.
+    /// Replaces the queue and starts playing the entry at `start`. With shuffle on, that entry
+    /// plays first and the rest follow in a new random order. Without a chosen entry the list
+    /// starts at its first track, or at a random one with shuffle on.
     pub fn play_tracks(
         &mut self,
         tracks: &[TrackId],
-        start: usize,
+        start: Option<usize>,
         random_below: &mut dyn FnMut(usize) -> usize,
     ) -> Result<Vec<Effect>, DomainError> {
+        let start = start.unwrap_or_else(|| match tracks.len() {
+            length if length > 1 && self.queue.is_shuffled() => {
+                random_below(length).min(length - 1)
+            }
+            _ => 0,
+        });
         self.queue.replace(tracks, start)?;
         if self.queue.is_shuffled() {
             self.queue.set_shuffle(true, random_below);
@@ -290,7 +297,9 @@ mod tests {
 
     fn playing(ids: &[TrackId], start: usize) -> Controller {
         let mut controller = Controller::default();
-        controller.play_tracks(ids, start, &mut first).unwrap();
+        controller
+            .play_tracks(ids, Some(start), &mut first)
+            .unwrap();
         controller
     }
 
@@ -299,15 +308,36 @@ mod tests {
         let ids = tracks(3);
         let mut controller = Controller::default();
         assert_eq!(
-            controller.play_tracks(&ids, 1, &mut first).unwrap(),
+            controller.play_tracks(&ids, Some(1), &mut first).unwrap(),
             vec![load(ids[1], false)]
         );
         assert_eq!(controller.snapshot().status, PlaybackStatus::Playing);
         assert_eq!(
-            controller.play_tracks(&[], 0, &mut first).unwrap(),
+            controller.play_tracks(&[], Some(0), &mut first).unwrap(),
             vec![Effect::Unload]
         );
         assert_eq!(controller.snapshot().status, PlaybackStatus::Stopped);
+    }
+
+    #[test]
+    fn a_whole_list_starts_anywhere_with_shuffle_on_and_at_the_top_without() {
+        let ids = tracks(5);
+        let mut last = |below: usize| below - 1;
+        let mut controller = Controller::default();
+        assert_eq!(
+            controller.play_tracks(&ids, None, &mut last).unwrap(),
+            vec![load(ids[0], false)]
+        );
+        controller.set_shuffle(true, &mut first);
+        assert_eq!(
+            controller.play_tracks(&ids, None, &mut last).unwrap(),
+            vec![load(ids[4], false)]
+        );
+        assert_eq!(controller.queue().upcoming_len(), 4);
+        assert_eq!(
+            controller.play_tracks(&[], None, &mut last).unwrap(),
+            vec![Effect::Unload]
+        );
     }
 
     #[test]
@@ -492,7 +522,7 @@ mod tests {
         let ids = tracks(1);
         let mut controller = Controller::default();
         assert_eq!(controller.seek(Duration::from_secs(5)), Vec::new());
-        controller.play_tracks(&ids, 0, &mut first).unwrap();
+        controller.play_tracks(&ids, Some(0), &mut first).unwrap();
         assert_eq!(
             controller.seek(Duration::from_secs(5)),
             vec![Effect::Seek(Duration::from_secs(5))]
@@ -510,7 +540,7 @@ mod tests {
             (state >> 33) % below
         };
         assert_eq!(
-            controller.play_tracks(&ids, 7, &mut random).unwrap(),
+            controller.play_tracks(&ids, Some(7), &mut random).unwrap(),
             vec![load(ids[7], false)]
         );
         assert!(controller.snapshot().shuffle);

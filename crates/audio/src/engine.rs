@@ -30,7 +30,10 @@ const IDLE_RELEASE: Duration = Duration::from_millis(300);
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
-    PlayTracks { tracks: Vec<TrackId>, start: usize },
+    PlayTracks {
+        tracks: Vec<TrackId>,
+        start: Option<usize>,
+    },
     Pause,
     Resume,
     Toggle,
@@ -44,7 +47,10 @@ pub enum Command {
     Enqueue(Vec<TrackId>),
     PlayNext(Vec<TrackId>),
     Remove(EntryId),
-    Move { entry: EntryId, to: usize },
+    Move {
+        entry: EntryId,
+        to: usize,
+    },
     Clear,
 }
 
@@ -688,7 +694,7 @@ mod tests {
         fn play(&self, tracks: &[TrackId], start: usize) {
             assert!(self.player.send(Command::PlayTracks {
                 tracks: tracks.to_vec(),
-                start,
+                start: Some(start),
             }));
         }
 
@@ -1051,7 +1057,7 @@ mod tests {
         let mut player = Player::with_output(resolve, on_event, open_output).unwrap();
         player.send(Command::PlayTracks {
             tracks: vec![id],
-            start: 0,
+            start: Some(0),
         });
         let deadline = Instant::now() + TIMEOUT;
         loop {
@@ -1181,7 +1187,7 @@ mod tests {
         player.send(Command::SetVolume(Volume::new(0.25).unwrap()));
         player.send(Command::PlayTracks {
             tracks: vec![track],
-            start: 0,
+            start: Some(0),
         });
         let deadline = Instant::now() + TIMEOUT;
         let mut played = false;
