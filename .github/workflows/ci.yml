@@ -234,6 +234,7 @@ jobs:
             mv -- "$file" "flat/$name"
           done
           (cd flat && sha256sum -- * > SHA256SUMS.txt)
+          cat flat/SHA256SUMS.txt
           for file in flat/*; do
             name="$(basename -- "$file")"
             encoded="$(jq -rn --arg name "$name" '$name | @uri')"
