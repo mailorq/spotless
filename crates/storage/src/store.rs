@@ -1159,41 +1159,33 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn one_transaction_at_a_time_still_lets_a_write_through_steady_reads() {
+    fn one_transaction_at_a_time_lets_a_waiting_write_go_before_later_reads() {
         let dir = tempfile::tempdir().unwrap();
         let mut deep = dir.path().to_path_buf();
         while deep.as_os_str().len() < 300 {
             deep.push("a-rather-long-directory-name");
         }
         let store = store(&deep);
-        assert!(store.serial.is_some());
-        let done = Arc::new(AtomicBool::new(false));
-        let readers: Vec<_> = (0..8)
-            .map(|_| {
-                let (store, done) = (Arc::clone(&store), Arc::clone(&done));
-                thread::spawn(move || {
-                    while !done.load(Ordering::SeqCst) {
-                        slow_read(&store);
-                    }
-                })
+        let write = store
+            .read(|_| {
+                let waiting = Arc::clone(&store);
+                let write = thread::spawn(move || insert(&waiting, 16));
+                // The second turn asked for is that of the write; this read holds the first.
+                let turns = store.serial.as_ref().unwrap();
+                let deadline = std::time::Instant::now() + Duration::from_secs(20);
+                while turns.state.lock().unwrap().0 < 2 {
+                    assert!(
+                        std::time::Instant::now() < deadline,
+                        "the write did not queue"
+                    );
+                    thread::yield_now();
+                }
+                Ok(write)
             })
-            .collect();
-        thread::sleep(Duration::from_millis(50));
-        let mut slowest = Duration::ZERO;
-        for _ in 0..20 {
-            let started = std::time::Instant::now();
-            insert(&store, 16);
-            slowest = slowest.max(started.elapsed());
-        }
-        done.store(true, Ordering::SeqCst);
-        for reader in readers {
-            reader.join().unwrap();
-        }
-        // Eight reads of a few milliseconds queued ahead of a write take well under this.
-        assert!(
-            slowest < Duration::from_millis(500),
-            "a write waited {slowest:?}"
-        );
+            .unwrap();
+        // Asked for at once, as by the next read of a busy screen.
+        assert_eq!(count(&store), 1, "a later read went before the write");
+        write.join().unwrap();
     }
 
     #[test]
