@@ -2,20 +2,22 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { useLocaleStore } from "../../i18n";
 import { library } from "../../ipc/library";
-import { MAX_QUEUE, player } from "../../ipc/player";
-import { useBrowseStore, useTrackList } from "../../state/browse";
+import { player } from "../../ipc/player";
+import { type TrackView, useBrowseStore, useTrackList } from "../../state/browse";
 import { useImportStore } from "../../state/import";
 import { usePlayerStore } from "../../state/player";
-import { album, artist, pagesOf, settle, track, tracks } from "../../test-fixtures";
-import { listRows, playFrom, TrackList } from "./TrackList";
+import { album, artist, listed, pagesOf, settle, track, tracks } from "../../test-fixtures";
+import { observedWidth } from "../../test-resize";
+import { listRows } from "./listRows";
+import { TrackList } from "./TrackList";
 
 vi.mock("../../ipc/player", () => ({
   MAX_QUEUE: 100_000,
-  player: { playTracks: vi.fn(), playNext: vi.fn(), enqueue: vi.fn(), toggle: vi.fn() },
+  player: { playList: vi.fn(), playTracks: vi.fn(), playNext: vi.fn(), enqueue: vi.fn(), toggle: vi.fn() },
 }));
 vi.mock("../../ipc/library", () => ({
   MAX_PAGE: 500,
-  library: { tracks: vi.fn(), albumTracks: vi.fn(), artistTracks: vi.fn() },
+  library: { tracks: vi.fn(), albumTracks: vi.fn(), artistTracks: vi.fn(), trackFacts: vi.fn() },
 }));
 
 const flush = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
@@ -41,7 +43,8 @@ describe("TrackList", () => {
     useLocaleStore.setState({ locale: "en" });
     usePlayerStore.setState({ state: null, queue: null });
     useImportStore.setState({ visible: false, phase: { step: "intro" }, error: null });
-    for (const command of [player.playTracks, player.playNext, player.enqueue, player.toggle]) {
+    vi.mocked(library.trackFacts).mockReturnValue(new Promise(() => {}));
+    for (const command of [player.playList, player.playTracks, player.playNext, player.enqueue, player.toggle]) {
       vi.mocked(command).mockResolvedValue(undefined);
     }
   });
@@ -71,11 +74,17 @@ describe("TrackList", () => {
   it("offers to try again when the tracks could not be loaded", async () => {
     vi.mocked(library.tracks).mockRejectedValueOnce("storageFailed");
     useBrowseStore.getState().open({ kind: "all" });
-    render(<TrackList />);
+    render(
+      <main id="main" tabIndex={-1}>
+        <TrackList />
+      </main>,
+    );
     await flush();
     expect(screen.getByRole("alert")).toHaveTextContent("The tracks could not be loaded.");
     vi.mocked(library.tracks).mockImplementation(pagesOf(tracks(2)));
+    act(() => screen.getByRole("button", { name: "Try again" }).focus());
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(screen.getByRole("main")).toHaveFocus();
     await flush();
     expect(trackRows()).toHaveLength(2);
   });
@@ -99,7 +108,7 @@ describe("TrackList", () => {
     expect(shown).toBeLessThan(60);
     expect(source).toHaveBeenCalledTimes(1);
 
-    const scroller = grid.querySelector<HTMLElement>(".tracks__scroller")!;
+    const scroller = document.querySelector<HTMLElement>(".view__scroller")!;
     await act(async () => {
       scroller.scrollTop = 500 * 56 - 700;
       scroller.dispatchEvent(new Event("scroll"));
@@ -109,26 +118,25 @@ describe("TrackList", () => {
     expect(useTrackList.getState().items).toHaveLength(1000);
     expect(trackRows().length).toBeLessThan(60);
 
-    act(() => useTrackList.setState({ items: all, complete: true }));
+    act(() => useTrackList.setState({ items: listed(all), complete: true }));
     expect(grid).toHaveAttribute("aria-rowcount", "50001");
     expect(trackRows().length).toBeLessThan(60);
   });
 
-  it("plays the loaded list from the chosen track", async () => {
-    await showView(tracks(3));
+  it("plays the whole list from the chosen track, by its place in the list", async () => {
+    await showView(tracks(600));
     render(<TrackList />);
     fireEvent.click(screen.getByRole("button", { name: "Play Track t1" }));
-    expect(player.playTracks).toHaveBeenCalledWith(["t0", "t1", "t2"], 1);
+    expect(player.playList).toHaveBeenCalledWith({ kind: "all" }, { position: 1, trackId: "t1" });
+    fireEvent.doubleClick(trackRows()[2]!);
+    expect(player.playList).toHaveBeenLastCalledWith({ kind: "all" }, { position: 2, trackId: "t2" });
+    fireEvent.contextMenu(trackRows()[3]!);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Play" }));
+    expect(player.playList).toHaveBeenLastCalledWith({ kind: "all" }, { position: 3, trackId: "t3" });
     fireEvent.click(screen.getByRole("button", { name: "Play" }));
-    expect(player.playTracks).toHaveBeenLastCalledWith(["t0", "t1", "t2"], 0);
-  });
-
-  it("cuts a list longer than the queue to a window that starts at the chosen track", () => {
-    const all = tracks(MAX_QUEUE + 10);
-    void playFrom(all, MAX_QUEUE + 5);
-    const [ids, start] = vi.mocked(player.playTracks).mock.calls[0]!;
-    expect(ids).toHaveLength(MAX_QUEUE);
-    expect(ids[start]).toBe(`t${MAX_QUEUE + 5}`);
+    expect(player.playList).toHaveBeenLastCalledWith({ kind: "all" }, null);
+    expect(player.playTracks).not.toHaveBeenCalled();
+    await settle();
   });
 
   it("moves through the rows with the keyboard and plays with Enter", async () => {
@@ -146,7 +154,7 @@ describe("TrackList", () => {
     fireEvent.keyDown(document.activeElement!, { key: "Home" });
     expect(document.activeElement).toHaveTextContent("Track t0");
     fireEvent.keyDown(document.activeElement!, { key: "Enter" });
-    expect(player.playTracks).toHaveBeenCalledWith(expect.any(Array), 0);
+    expect(player.playList).toHaveBeenCalledWith({ kind: "all" }, { position: 0, trackId: "t0" });
     await settle();
   });
 
@@ -173,6 +181,7 @@ describe("TrackList", () => {
       "Play",
       "Play next",
       "Add to queue",
+      "Add to playlist…",
       "Go to album",
       "Track details",
     ]);
@@ -203,12 +212,75 @@ describe("TrackList", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
+  it("lets the details return the focus to the row they were opened from", async () => {
+    await showView([track("a"), track("b")]);
+    render(<TrackList />);
+    const row = trackRows()[1]!;
+    act(() => row.focus());
+    fireEvent.keyDown(row, { key: "F10", shiftKey: true });
+    // The browser gives the focus back to the element that has it when the dialog opens.
+    let returnsTo: Element | null = null;
+    const showModal = vi.spyOn(HTMLDialogElement.prototype, "showModal").mockImplementation(function (
+      this: HTMLDialogElement,
+    ) {
+      returnsTo = document.activeElement;
+      this.setAttribute("open", "");
+    });
+    fireEvent.click(screen.getByRole("menuitem", { name: "Track details" }));
+    expect(returnsTo).toBe(row);
+    expect(screen.getByRole("button", { name: "Close" })).toHaveFocus();
+    showModal.mockRestore();
+    await settle();
+  });
+
   it("opens the album of a track from its menu", async () => {
     await showView([track("a", { albumId: "al1", album: "Album one" })]);
-    render(<TrackList />);
+    render(
+      <main id="main" tabIndex={-1}>
+        <TrackList />
+      </main>,
+    );
     fireEvent.contextMenu(trackRows()[0]!);
     fireEvent.click(screen.getByRole("menuitem", { name: "Go to album" }));
     expect(useBrowseStore.getState().view).toMatchObject({ kind: "album", album: { id: "al1", title: "Album one" } });
+    await settle();
+    expect(screen.getByRole("main")).toHaveFocus();
+  });
+
+  it("numbers the rows of a list only where it is wide enough, and those of an album always", async () => {
+    const { resize, restore } = observedWidth();
+    resize("*", 1024);
+    await showView(tracks(3));
+    const { unmount } = render(<TrackList />);
+    const numbers = () => trackRows().map((row) => row.querySelector(".tracks__number")?.textContent);
+    expect(numbers()).toEqual(["1", "2", "3"]);
+    expect(screen.getByRole("grid")).toHaveAttribute("aria-colcount", "3");
+    resize(".view__body", 400);
+    expect(numbers()).toEqual([undefined, undefined, undefined]);
+    expect(screen.getByRole("grid")).toHaveAttribute("aria-colcount", "2");
+    expect(screen.queryByRole("columnheader", { name: "Number" })).toBeNull();
+    resize(".view__body", 600);
+    expect(numbers()).toEqual(["1", "2", "3"]);
+    unmount();
+    resize("*", 400);
+    await showView([track("a", { trackNumber: 7 })], { kind: "album", album: album("al1") } as never);
+    render(<TrackList />);
+    expect(numbers()).toEqual(["7"]);
+    restore();
+    await settle();
+  });
+
+  it("shows no cover in the rows of an album and names only the artists that its header does not", async () => {
+    const items = [track("a"), track("b", { artists: ["Artist", "Guest"] })];
+    await showView(items, { kind: "album", album: album("al1") } as never);
+    render(<TrackList />);
+    const [own, other] = trackRows();
+    expect(document.querySelectorAll('[role="grid"] .cover')).toHaveLength(0);
+    expect(own!.querySelector(".tracks__artists")).toBeNull();
+    expect(own).toHaveAccessibleName("Track a, Artist, 3:05");
+    expect(other!.querySelector(".tracks__artists")).toHaveTextContent("Artist, Guest");
+    fireEvent.click(within(other!).getByRole("button", { name: "Play Track b" }));
+    expect(player.playList).toHaveBeenCalledWith({ kind: "album", id: "al1" }, { position: 1, trackId: "b" });
     await settle();
   });
 
@@ -221,7 +293,7 @@ describe("TrackList", () => {
     await showView(items, { kind: "album", album: album("al1", { title: "Two discs", trackCount: 3 }) } as never);
     render(<TrackList />);
     expect(screen.getByRole("heading", { name: "Two discs" })).toBeInTheDocument();
-    expect(screen.getByText("Artist • 2001 • 3 tracks")).toBeInTheDocument();
+    expect(screen.getByText("Album • Artist • 2001 • 3 tracks")).toBeInTheDocument();
     expect(screen.getAllByRole("rowheader").map((cell) => cell.textContent)).toEqual(["Disc 1", "Disc 2"]);
     const numbers = trackRows()
       .filter((row) => row.getAttribute("tabindex") !== null)
@@ -236,7 +308,7 @@ describe("TrackList", () => {
     await flush();
     expect(screen.getByRole("heading", { name: "Somebody" })).toBeInTheDocument();
     expect(screen.getByRole("grid")).toHaveAttribute("aria-rowcount", "901");
-    expect(listRows(useBrowseStore.getState().view, useTrackList.getState().items, false)).toHaveLength(900);
+    expect(listRows(useBrowseStore.getState().view as TrackView, useTrackList.getState().items, false)).toHaveLength(900);
   });
 
   it("marks the track that plays", async () => {
@@ -255,9 +327,20 @@ describe("TrackList", () => {
     render(<TrackList />);
     const current = trackRows()[1]!;
     expect(current).toHaveAttribute("aria-current", "true");
-    expect(current).toHaveTextContent("Now playing");
+    expect(current).toHaveAccessibleName(/^Now playing: Track t1, /);
     fireEvent.click(within(current).getByRole("button", { name: "Pause" }));
     expect(player.toggle).toHaveBeenCalledOnce();
+  });
+
+  it("names a row by its track, without the buttons inside it", async () => {
+    await showView([
+      track("a", { title: "Song", artists: ["One", "Two"], durationMs: 61_000 }),
+      track("b", { title: "Bare", artists: [], durationMs: null }),
+    ]);
+    render(<TrackList />);
+    const [song, bare] = trackRows();
+    expect(song).toHaveAccessibleName("Song, One, Two, 1:01");
+    expect(bare).toHaveAccessibleName("Bare, Unknown artist");
   });
 
   it("renders titles as text, never as markup", async () => {
@@ -265,14 +348,5 @@ describe("TrackList", () => {
     const { container } = render(<TrackList />);
     expect(screen.getByText("<img src=x onerror=alert(1)>")).toBeInTheDocument();
     expect(container.querySelector("img")).toBeNull();
-  });
-
-  it("translates the list", async () => {
-    useLocaleStore.setState({ locale: "ru" });
-    await showView(tracks(2));
-    render(<TrackList />);
-    expect(screen.getByRole("grid", { name: "Все треки" })).toBeInTheDocument();
-    expect(screen.getByRole("columnheader", { name: "Длительность" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Воспроизвести Track t0" })).toBeInTheDocument();
   });
 });

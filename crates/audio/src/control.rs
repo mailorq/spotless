@@ -3,10 +3,14 @@ use std::time::Duration;
 
 use spotless_core::{DomainError, PlaybackStatus, RepeatMode, TrackId, Volume};
 
-use crate::queue::{EntryId, Queue, QueueEntry};
+use crate::queue::{EntryId, Queue, QueueContents, QueueEntry};
 
 /// Pressing "previous" later than this into a track restarts it instead of going back.
 pub const RESTART_THRESHOLD: Duration = Duration::from_secs(3);
+
+/// So many unplayable tracks in a row mean that the files are gone as a whole, as with a
+/// disconnected drive, and not that some of them are damaged.
+const MAX_FAILURES_IN_A_ROW: usize = 100;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PlaybackError {
@@ -43,6 +47,13 @@ pub struct Snapshot {
     pub error: Option<PlaybackError>,
 }
 
+/// Tracks that failed one after another.
+#[derive(Clone, Copy, Debug)]
+struct FailedRun {
+    first: EntryId,
+    length: usize,
+}
+
 /// Playback logic without I/O: commands change the queue and status and return the effects
 /// for the output side, which reports back when a track ends or fails.
 #[derive(Debug, Default)]
@@ -51,8 +62,7 @@ pub struct Controller {
     status: PlaybackStatus,
     volume: Volume,
     error: Option<PlaybackError>,
-    /// Tracks that failed in a row; stops skipping once every entry has failed.
-    failures_in_a_row: usize,
+    failed_run: Option<FailedRun>,
 }
 
 impl Controller {
@@ -71,20 +81,47 @@ impl Controller {
         }
     }
 
-    /// Replaces the queue and starts playing the entry at `start`. With shuffle on, the chosen
-    /// entry plays first and the rest follow in a new random order.
+    /// Replaces the queue and starts playing the entry at `start`. With shuffle on, that entry
+    /// plays first and the rest follow in a new random order. Without a chosen entry the list
+    /// starts at its first track, or at a random one with shuffle on.
     pub fn play_tracks(
         &mut self,
         tracks: &[TrackId],
-        start: usize,
+        start: Option<usize>,
         random_below: &mut dyn FnMut(usize) -> usize,
     ) -> Result<Vec<Effect>, DomainError> {
+        let start = start.unwrap_or_else(|| match tracks.len() {
+            length if length > 1 && self.queue.is_shuffled() => {
+                random_below(length).min(length - 1)
+            }
+            _ => 0,
+        });
         self.queue.replace(tracks, start)?;
         if self.queue.is_shuffled() {
             self.queue.set_shuffle(true, random_below);
         }
-        self.failures_in_a_row = 0;
+        self.failed_run = None;
         Ok(self.load_current(false))
+    }
+
+    /// Puts back a queue kept from an earlier run, paused at its current entry. Nothing is
+    /// loaded: the output side holds the position until playback is asked for.
+    pub fn restore(
+        &mut self,
+        contents: &QueueContents,
+        cursor: Option<usize>,
+        repeat: RepeatMode,
+    ) -> Result<(), DomainError> {
+        self.queue.restore(contents, cursor)?;
+        self.queue.set_repeat(repeat);
+        self.error = None;
+        self.failed_run = None;
+        self.status = if self.queue.current().is_some() {
+            PlaybackStatus::Paused
+        } else {
+            PlaybackStatus::Stopped
+        };
+        Ok(())
     }
 
     pub fn pause(&mut self) -> Vec<Effect> {
@@ -104,6 +141,7 @@ impl Controller {
                 vec![Effect::Resume]
             }
             PlaybackStatus::Stopped => {
+                self.failed_run = None;
                 if self.queue.current().is_none() {
                     self.queue.skip_forward();
                 }
@@ -131,7 +169,7 @@ impl Controller {
     /// Skips to the next entry. A paused player stays paused, so skipping never starts sound
     /// the user did not ask for.
     pub fn skip_next(&mut self) -> Vec<Effect> {
-        self.failures_in_a_row = 0;
+        self.failed_run = None;
         let paused = self.status == PlaybackStatus::Paused;
         self.queue.skip_forward();
         self.load_current(paused)
@@ -142,7 +180,7 @@ impl Controller {
         if self.status != PlaybackStatus::Stopped && position > RESTART_THRESHOLD {
             return vec![Effect::Seek(Duration::ZERO)];
         }
-        self.failures_in_a_row = 0;
+        self.failed_run = None;
         let paused = self.status == PlaybackStatus::Paused;
         self.queue.skip_back();
         self.load_current(paused)
@@ -196,25 +234,40 @@ impl Controller {
 
     /// The output side finished the current track.
     pub fn track_ended(&mut self) -> Vec<Effect> {
-        self.failures_in_a_row = 0;
+        self.failed_run = None;
         self.queue.advance_after_end();
         self.load_current(false)
     }
 
-    /// The output side could not play the current track. Unplayable tracks are skipped
-    /// until every entry of the queue has failed in a row.
+    /// The output side could not play the current track. Unplayable tracks are skipped; when
+    /// that leads nowhere, playback stops at the first of them, so the place in the queue is
+    /// kept for when the files are back.
     pub fn track_failed(&mut self, error: PlaybackError) -> Vec<Effect> {
-        self.error = Some(error);
-        self.failures_in_a_row += 1;
-        if error == PlaybackError::DeviceUnavailable || self.failures_in_a_row >= self.queue.len() {
-            self.status = PlaybackStatus::Stopped;
-            return vec![Effect::Unload];
-        }
-        let paused = self.status == PlaybackStatus::Paused;
-        self.queue.skip_forward();
-        let effects = self.load_current(paused);
+        let effects = self.skip_failed(error);
         self.error = Some(error);
         effects
+    }
+
+    fn skip_failed(&mut self, error: PlaybackError) -> Vec<Effect> {
+        let Some(current) = self.queue.current() else {
+            return self.stop();
+        };
+        if error == PlaybackError::DeviceUnavailable {
+            return self.stop();
+        }
+        let run = self.failed_run.get_or_insert(FailedRun {
+            first: current.id,
+            length: 0,
+        });
+        run.length += 1;
+        let first = run.first;
+        if run.length < self.queue.len().min(MAX_FAILURES_IN_A_ROW)
+            && self.queue.skip_forward().is_some()
+        {
+            return self.load_current(self.status == PlaybackStatus::Paused);
+        }
+        self.queue.go_to(first);
+        self.stop()
     }
 
     fn load_current(&mut self, paused: bool) -> Vec<Effect> {
@@ -258,9 +311,15 @@ mod tests {
         }
     }
 
+    fn current(controller: &Controller) -> Option<TrackId> {
+        controller.snapshot().current.map(|entry| entry.track)
+    }
+
     fn playing(ids: &[TrackId], start: usize) -> Controller {
         let mut controller = Controller::default();
-        controller.play_tracks(ids, start, &mut first).unwrap();
+        controller
+            .play_tracks(ids, Some(start), &mut first)
+            .unwrap();
         controller
     }
 
@@ -269,15 +328,36 @@ mod tests {
         let ids = tracks(3);
         let mut controller = Controller::default();
         assert_eq!(
-            controller.play_tracks(&ids, 1, &mut first).unwrap(),
+            controller.play_tracks(&ids, Some(1), &mut first).unwrap(),
             vec![load(ids[1], false)]
         );
         assert_eq!(controller.snapshot().status, PlaybackStatus::Playing);
         assert_eq!(
-            controller.play_tracks(&[], 0, &mut first).unwrap(),
+            controller.play_tracks(&[], Some(0), &mut first).unwrap(),
             vec![Effect::Unload]
         );
         assert_eq!(controller.snapshot().status, PlaybackStatus::Stopped);
+    }
+
+    #[test]
+    fn a_whole_list_starts_anywhere_with_shuffle_on_and_at_the_top_without() {
+        let ids = tracks(5);
+        let mut last = |below: usize| below - 1;
+        let mut controller = Controller::default();
+        assert_eq!(
+            controller.play_tracks(&ids, None, &mut last).unwrap(),
+            vec![load(ids[0], false)]
+        );
+        controller.set_shuffle(true, &mut first);
+        assert_eq!(
+            controller.play_tracks(&ids, None, &mut last).unwrap(),
+            vec![load(ids[4], false)]
+        );
+        assert_eq!(controller.queue().upcoming_len(), 4);
+        assert_eq!(
+            controller.play_tracks(&[], None, &mut last).unwrap(),
+            vec![Effect::Unload]
+        );
     }
 
     #[test]
@@ -361,6 +441,79 @@ mod tests {
             "repeating the queue must not loop over broken tracks forever"
         );
         assert_eq!(controller.snapshot().status, PlaybackStatus::Stopped);
+        assert_eq!(current(&controller), Some(ids[0]));
+    }
+
+    /// Fails tracks until playback stops and returns how many it took.
+    fn fail_until_stopped(controller: &mut Controller) -> usize {
+        let mut failed = 0;
+        while controller.snapshot().status != PlaybackStatus::Stopped {
+            controller.track_failed(PlaybackError::FileMissing);
+            failed += 1;
+        }
+        failed
+    }
+
+    #[test]
+    fn files_that_are_gone_as_a_whole_stop_playback_where_the_run_began() {
+        let ids = tracks(MAX_FAILURES_IN_A_ROW * 3);
+        let mut controller = playing(&ids, 4);
+        controller.track_ended();
+        assert_eq!(fail_until_stopped(&mut controller), MAX_FAILURES_IN_A_ROW);
+        assert_eq!(current(&controller), Some(ids[5]));
+        assert_eq!(
+            controller.snapshot().error,
+            Some(PlaybackError::FileMissing)
+        );
+    }
+
+    #[test]
+    fn a_track_that_plays_ends_a_run_of_failures() {
+        let ids = tracks(MAX_FAILURES_IN_A_ROW * 3);
+        let mut controller = playing(&ids, 0);
+        let before = MAX_FAILURES_IN_A_ROW - 1;
+        for _ in 0..before {
+            controller.track_failed(PlaybackError::FileMissing);
+        }
+        controller.track_ended();
+        assert_eq!(fail_until_stopped(&mut controller), MAX_FAILURES_IN_A_ROW);
+        assert_eq!(current(&controller), Some(ids[before + 1]));
+    }
+
+    #[test]
+    fn a_queue_whose_last_tracks_fail_stops_at_the_first_of_them() {
+        let ids = tracks(4);
+        let mut controller = playing(&ids, 0);
+        controller.track_ended();
+        assert_eq!(fail_until_stopped(&mut controller), 3);
+        assert_eq!(current(&controller), Some(ids[1]));
+        assert_eq!(
+            controller.snapshot().error,
+            Some(PlaybackError::FileMissing)
+        );
+    }
+
+    #[test]
+    fn playing_again_after_a_run_of_failures_skips_as_before() {
+        let ids = tracks(3);
+        let mut controller = playing(&ids, 0);
+        fail_until_stopped(&mut controller);
+        assert_eq!(controller.resume(), vec![load(ids[0], false)]);
+        assert_eq!(
+            controller.track_failed(PlaybackError::FileMissing),
+            vec![load(ids[1], false)]
+        );
+    }
+
+    #[test]
+    fn a_run_whose_first_track_was_removed_stops_where_it_is() {
+        let ids = tracks(MAX_FAILURES_IN_A_ROW + 10);
+        let mut controller = playing(&ids, 0);
+        let first = controller.snapshot().current.unwrap().id;
+        controller.track_failed(PlaybackError::DecodeFailed);
+        controller.remove(first);
+        fail_until_stopped(&mut controller);
+        assert_eq!(current(&controller), Some(ids[MAX_FAILURES_IN_A_ROW - 1]));
     }
 
     #[test]
@@ -389,7 +542,7 @@ mod tests {
         let ids = tracks(1);
         let mut controller = Controller::default();
         assert_eq!(controller.seek(Duration::from_secs(5)), Vec::new());
-        controller.play_tracks(&ids, 0, &mut first).unwrap();
+        controller.play_tracks(&ids, Some(0), &mut first).unwrap();
         assert_eq!(
             controller.seek(Duration::from_secs(5)),
             vec![Effect::Seek(Duration::from_secs(5))]
@@ -407,7 +560,7 @@ mod tests {
             (state >> 33) % below
         };
         assert_eq!(
-            controller.play_tracks(&ids, 7, &mut random).unwrap(),
+            controller.play_tracks(&ids, Some(7), &mut random).unwrap(),
             vec![load(ids[7], false)]
         );
         assert!(controller.snapshot().shuffle);

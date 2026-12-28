@@ -9,14 +9,36 @@ const projectRoot = () => fileURLToPath(new URL("..", import.meta.url));
 const LICENSE_FILE = /^(licen[sc]e|copying|unlicense|notice)([-_.].*)?$/i;
 const MAX_LICENSE_BYTES = 256 * 1024;
 
-// Crates whose published package carries no license text, with the text from the license file
-// of their upstream repository (dropbox/rust-alloc-no-stdlib, rustaudio/sample, wravery/webview2-rs).
+// Crates whose published package carries no license text, by the file with the text. It is the
+// license file of their upstream repository (dropbox/rust-alloc-no-stdlib, OpenByteDev/dlopen2,
+// boinkor-net/governor, tauri-apps/libappindicator-rs, madsmtm/objc2, HEnquist/realfft, rustaudio/sample,
+// wravery/webview2-rs), or the text of the MPL from mozilla.org for servo/stylo, which has no such file.
 const UPSTREAM_TEXTS = {
-  "alloc-stdlib": "dropbox-bsd-3-clause.txt",
-  dasp_sample: "rustaudio-mit.txt",
-  "webview2-com": "webview2-rs-mit.txt",
-  "webview2-com-macros": "webview2-rs-mit.txt",
-  "webview2-com-sys": "webview2-rs-mit.txt",
+  "dlopen2-mit.txt": ["dlopen2", "dlopen2_derive"],
+  "dropbox-bsd-3-clause.txt": ["alloc-stdlib"],
+  "governor-mit.txt": ["governor"],
+  "libappindicator-mit.txt": ["libappindicator-sys"],
+  "mpl-2.0.txt": ["selectors"],
+  "objc2-mit.txt": [
+    "block2",
+    "dispatch2",
+    "objc2",
+    "objc2-app-kit",
+    "objc2-audio-toolbox",
+    "objc2-core-audio",
+    "objc2-core-audio-types",
+    "objc2-core-foundation",
+    "objc2-core-graphics",
+    "objc2-encode",
+    "objc2-exception-helper",
+    "objc2-foundation",
+    "objc2-io-surface",
+    "objc2-quartz-core",
+    "objc2-web-kit",
+  ],
+  "realfft-mit.txt": ["realfft"],
+  "rustaudio-mit.txt": ["dasp_sample"],
+  "webview2-rs-mit.txt": ["webview2-com", "webview2-com-macros", "webview2-com-sys"],
 };
 
 /**
@@ -68,14 +90,20 @@ export function withTexts(components, readText = (path) => readFileSync(path, "u
   }));
 }
 
+/** The license of a component asks for its text next to the binary, so none may be missing. */
+export function requireTexts(components) {
+  const missing = components.filter((component) => component.texts.length === 0);
+  if (missing.length > 0) {
+    const names = missing.map(({ name, version, license }) => `${name} ${version} (${license})`).sort();
+    throw new Error(`no license text for ${names.join(", ")}: add it to scripts/license-texts`);
+  }
+  return components;
+}
+
 /** Components that share the same license text are listed once under it. */
 export function render(components) {
   const byText = new Map();
-  const unlicensed = [];
   for (const component of components) {
-    if (component.texts.length === 0) {
-      unlicensed.push(component);
-    }
     for (const text of new Set(component.texts)) {
       byText.set(text, [...(byText.get(text) ?? []), component]);
     }
@@ -95,9 +123,6 @@ export function render(components) {
     "Spotless is licensed under GPL-3.0-or-later (see LICENSE). It includes the components",
     "below, each under its own license.",
   ];
-  if (unlicensed.length > 0) {
-    lines.push("", "Components without a license file in their package:", ...sort(unlicensed).map(label));
-  }
   return `${lines.join("\n")}\n\n${sections.join(`\n\n${"-".repeat(72)}\n\n`)}\n`;
 }
 
@@ -116,9 +141,9 @@ function rustComponents(target) {
   );
   return shippedCrates(metadata).map((crate) => {
     const files = licenseFiles(crate.directory);
-    const upstream = UPSTREAM_TEXTS[crate.name];
+    const upstream = Object.entries(UPSTREAM_TEXTS).find(([, crates]) => crates.includes(crate.name));
     if (files.length === 0 && upstream) {
-      files.push(join(projectRoot(), "scripts", "license-texts", upstream));
+      files.push(join(projectRoot(), "scripts", "license-texts", upstream[0]));
     }
     return { ...crate, files };
   });
@@ -145,11 +170,7 @@ function npmComponents() {
 }
 
 export function generate(target) {
-  const components = withTexts([...rustComponents(target), ...npmComponents()]);
-  for (const component of components.filter((entry) => entry.texts.length === 0)) {
-    console.warn(`no license text for ${component.name} ${component.version} (${component.license})`);
-  }
-  return render(components);
+  return render(requireTexts(withTexts([...rustComponents(target), ...npmComponents()])));
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use spotless_core::{DomainError, RepeatMode, TrackId};
+use std::collections::HashMap;
 
 /// Upper bound on queued entries, so a runaway caller cannot exhaust memory.
 pub const MAX_QUEUE_LEN: usize = 100_000;
@@ -26,6 +27,15 @@ pub struct QueueEntry {
     pub track: TrackId,
 }
 
+/// What a queue holds, to keep it across starts: the tracks in the order the user arranged
+/// them, and the play order as places in that list.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct QueueContents {
+    pub tracks: Vec<TrackId>,
+    pub order: Vec<usize>,
+    pub shuffle: bool,
+}
+
 /// The play queue: entries in the order the user arranged them, and a play order that equals
 /// it unless shuffle is on.
 #[derive(Debug, Default)]
@@ -39,6 +49,7 @@ pub struct Queue {
     shuffle: bool,
     repeat: RepeatMode,
     next_id: u64,
+    revision: u64,
 }
 
 impl Queue {
@@ -73,6 +84,72 @@ impl Queue {
             .min(self.order.len())
     }
 
+    /// Changes with every change of the entries or their order, not when another becomes current.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// Place of the current entry in the play order.
+    pub fn cursor(&self) -> Option<usize> {
+        self.cursor
+    }
+
+    pub fn contents(&self) -> QueueContents {
+        let places: HashMap<EntryId, usize> = self
+            .entries
+            .iter()
+            .enumerate()
+            .map(|(place, entry)| (entry.id, place))
+            .collect();
+        QueueContents {
+            tracks: self.entries.iter().map(|entry| entry.track).collect(),
+            order: self
+                .order
+                .iter()
+                .filter_map(|entry| places.get(&entry.id).copied())
+                .collect(),
+            shuffle: self.shuffle,
+        }
+    }
+
+    /// Replaces the queue with kept contents. They come from a file, so an order that does not
+    /// name every track once, or a cursor outside it, is refused.
+    pub fn restore(
+        &mut self,
+        contents: &QueueContents,
+        cursor: Option<usize>,
+    ) -> Result<(), DomainError> {
+        let length = contents.tracks.len();
+        check_len(length)?;
+        let mut named = vec![false; length];
+        let complete = contents.order.len() == length
+            && contents.order.iter().all(|&place| {
+                named
+                    .get_mut(place)
+                    .is_some_and(|named| !std::mem::replace(named, true))
+            });
+        if !complete || cursor.is_some_and(|cursor| cursor >= length) {
+            return Err(DomainError::InvalidField {
+                field: "order",
+                reason: "does not match the queue",
+            });
+        }
+        self.entries = contents
+            .tracks
+            .iter()
+            .map(|track| self.new_entry(*track))
+            .collect();
+        self.shuffle = contents.shuffle;
+        self.order = if contents.shuffle {
+            contents.order.iter().map(|&at| self.entries[at]).collect()
+        } else {
+            self.entries.clone()
+        };
+        self.cursor = cursor;
+        self.revision += 1;
+        Ok(())
+    }
+
     pub fn repeat(&self) -> RepeatMode {
         self.repeat
     }
@@ -98,6 +175,7 @@ impl Queue {
         self.entries = tracks.iter().map(|track| self.new_entry(*track)).collect();
         self.order = self.entries.clone();
         self.cursor = (!tracks.is_empty()).then_some(start);
+        self.revision += 1;
         Ok(())
     }
 
@@ -107,6 +185,7 @@ impl Queue {
         let added: Vec<QueueEntry> = tracks.iter().map(|track| self.new_entry(*track)).collect();
         self.entries.extend(&added);
         self.order.extend(&added);
+        self.revision += 1;
         if self.cursor.is_none() && !added.is_empty() {
             self.cursor = Some(self.order.len() - added.len());
         }
@@ -127,6 +206,7 @@ impl Queue {
         let cursor = self.cursor.unwrap_or(0);
         self.order
             .splice(cursor + 1..cursor + 1, added.iter().copied());
+        self.revision += 1;
         Ok(added.iter().map(|entry| entry.id).collect())
     }
 
@@ -137,6 +217,7 @@ impl Queue {
             return false;
         };
         self.entries.remove(at);
+        self.revision += 1;
         let Some(removed_at) = self.order.iter().position(|entry| entry.id == id) else {
             return false;
         };
@@ -166,6 +247,7 @@ impl Queue {
         }
         let entry = self.entries.remove(from);
         self.entries.insert(to, entry);
+        self.revision += 1;
         if !self.shuffle {
             self.rebuild_order();
         }
@@ -176,6 +258,7 @@ impl Queue {
         self.entries.clear();
         self.order.clear();
         self.cursor = None;
+        self.revision += 1;
     }
 
     /// Turns shuffle on or off. The current entry stays current; with shuffle on, the others
@@ -183,6 +266,7 @@ impl Queue {
     /// argument.
     pub fn set_shuffle(&mut self, on: bool, random_below: &mut dyn FnMut(usize) -> usize) {
         self.shuffle = on;
+        self.revision += 1;
         if !on {
             self.rebuild_order();
             return;
@@ -230,6 +314,13 @@ impl Queue {
         };
         self.cursor = Some(previous);
         self.current()
+    }
+
+    /// Makes an entry current. An entry that is no longer in the queue changes nothing.
+    pub(crate) fn go_to(&mut self, id: EntryId) {
+        if let Some(index) = self.order.iter().position(|entry| entry.id == id) {
+            self.cursor = Some(index);
+        }
     }
 
     fn step_forward(&mut self, wrap: bool) -> Option<QueueEntry> {
@@ -288,6 +379,53 @@ mod tests {
             .chain(queue.upcoming())
             .map(|entry| entry.track)
             .collect()
+    }
+
+    #[test]
+    fn kept_contents_restore_the_same_play_order_and_place() {
+        let ids = tracks(20);
+        let mut queue = Queue::default();
+        queue.replace(&ids, 3).unwrap();
+        let mut state = 7usize;
+        queue.set_shuffle(true, &mut |below| {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+            (state >> 33) % below
+        });
+        queue.skip_forward();
+        queue.skip_forward();
+        let mut restored = Queue::default();
+        restored.restore(&queue.contents(), queue.cursor()).unwrap();
+        assert_eq!(restored.contents(), queue.contents());
+        assert_eq!(played(&restored), played(&queue));
+        assert_eq!(
+            restored.current().map(|entry| entry.track),
+            queue.current().map(|entry| entry.track)
+        );
+    }
+
+    #[test]
+    fn kept_contents_that_do_not_fit_are_refused() {
+        let ids = tracks(3);
+        let good = QueueContents {
+            tracks: ids.clone(),
+            order: vec![2, 0, 1],
+            shuffle: true,
+        };
+        for (order, cursor) in [
+            (vec![0, 1], None),
+            (vec![0, 1, 1], None),
+            (vec![0, 1, 3], None),
+            (vec![2, 0, 1], Some(3)),
+        ] {
+            let mut queue = Queue::default();
+            queue.replace(&ids[..1], 0).unwrap();
+            let contents = QueueContents {
+                order,
+                ..good.clone()
+            };
+            assert!(queue.restore(&contents, cursor).is_err());
+            assert_eq!(queue.len(), 1);
+        }
     }
 
     #[test]

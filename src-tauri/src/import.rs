@@ -2,26 +2,30 @@
 //! Import of folders the user picks. The path of a picked folder stays on this side; the
 //! webview refers to it by an id, so it can never point the import at a path of its own.
 use std::collections::HashMap;
+use std::error::Error;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError, mpsc};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use spotless_audio::DecodeCheck;
-use spotless_import::{ImportReport, Progress, Scan, ScanError, ScanLimits, import, scan};
+use spotless_import::{
+    Failure, ImportReport, Progress, Scan, ScanError, ScanLimits, folder_playlist, import, scan,
+};
 use spotless_ingest::{Ingest, Limits, Quarantine};
-use spotless_sidecar::{Cancel, Toolset};
+use spotless_sidecar::Toolset;
 use spotless_storage::Library;
-use tauri::{AppHandle, Emitter, State, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 
 use crate::commands::AppState;
+use crate::dialogs;
 use crate::ipc::{self, CommandError};
+use crate::journal;
+use crate::slot::{Running, Slot};
+use crate::tools;
 
-/// A folder with ffmpeg and ffprobe for development builds, which use them without a hash
-/// check. Release builds only run the pinned binaries next to the executable.
-const DEV_TOOLS_VAR: &str = "SPOTLESS_TOOLS_DIR";
 /// Files checked at once, each with its own ffmpeg and ffprobe processes.
 const MAX_WORKERS: usize = 4;
 
@@ -30,56 +34,114 @@ struct Folder {
     scan: Option<Arc<Scan>>,
 }
 
-pub struct Imports {
+/// The name the interface shows for a folder; a drive has none, so its path stands in.
+fn folder_name(path: &Path) -> String {
+    path.file_name()
+        .map_or_else(|| path.to_string_lossy(), |name| name.to_string_lossy())
+        .into_owned()
+}
+
+/// What files are checked with: nothing until ffmpeg and ffprobe are found.
+#[derive(Default)]
+struct Checks {
+    /// The tools until the first use, which needs the quarantine of an open library.
+    tools: Option<Toolset>,
     ingest: Option<Arc<Ingest>>,
+    /// Opened once: opening it again would remove the files of an import that still runs with
+    /// the tools from before.
+    quarantine: Option<Quarantine>,
+}
+
+fn quarantine(library: &Library) -> Result<Quarantine, CommandError> {
+    let failed = |error: &(dyn Error + 'static)| {
+        journal::failed("the quarantine could not be opened", error);
+        CommandError::StorageFailed
+    };
+    let dir = library.quarantine_dir().map_err(|error| failed(&error))?;
+    Quarantine::open(dir).map_err(|error| failed(&error))
+}
+
+/// What checks files for the open library, once there is an answer whether ffmpeg is there.
+/// Without it nothing can be imported, so a folder or picture is not even picked.
+pub async fn checker(app: &AppHandle, state: &AppState) -> Result<Arc<Ingest>, CommandError> {
+    let library = state.library.get()?;
+    tools::look(app).await;
+    state.imports.ingest(library)
+}
+
+pub struct Imports {
+    checks: Mutex<Checks>,
     workers: usize,
     folders: Mutex<HashMap<u64, Folder>>,
     next_id: AtomicU64,
-    /// The cancellation of the scan or import that runs; one runs at a time.
-    running: Arc<Mutex<Option<Cancel>>>,
-}
-
-/// A scan or import that runs. Dropping it, also when its thread panics, lets the next one
-/// start.
-struct Running {
-    cancel: Cancel,
-    slot: Arc<Mutex<Option<Cancel>>>,
-}
-
-impl Drop for Running {
-    fn drop(&mut self) {
-        *self.slot.lock().unwrap_or_else(PoisonError::into_inner) = None;
-    }
+    /// A scan or an import; one runs at a time.
+    running: Slot,
+    /// The making of a cover from a picked picture.
+    pub(crate) cover: Slot,
 }
 
 impl Imports {
-    pub fn new(library: Option<&Library>) -> Self {
+    pub fn new() -> Self {
         let workers = thread::available_parallelism()
             .map_or(1, usize::from)
             .clamp(1, MAX_WORKERS);
-        let ingest = library.and_then(|library| {
-            let tools = tools()?;
-            let quarantine = library
-                .quarantine_dir()
-                .map_err(|error| error.to_string())
-                .and_then(|dir| Quarantine::open(dir).map_err(|error| error.to_string()))
-                .inspect_err(|error| eprintln!("the quarantine could not be opened: {error}"))
-                .ok()?;
-            Some(Arc::new(Ingest::new(
-                tools,
-                quarantine,
-                Arc::new(DecodeCheck),
-                Limits::default(),
-                workers,
-            )))
-        });
         Self {
-            ingest,
+            checks: Mutex::default(),
             workers,
             folders: Mutex::new(HashMap::new()),
             next_id: AtomicU64::new(1),
-            running: Arc::new(Mutex::new(None)),
+            running: Slot::default(),
+            cover: Slot::default(),
         }
+    }
+
+    fn checks(&self) -> MutexGuard<'_, Checks> {
+        self.checks.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Lets import use `tools` from now on.
+    pub fn equip(&self, tools: Toolset) {
+        let mut checks = self.checks();
+        checks.tools = Some(tools);
+        checks.ingest = None;
+    }
+
+    pub fn has_tools(&self) -> bool {
+        let checks = self.checks();
+        checks.tools.is_some() || checks.ingest.is_some()
+    }
+
+    /// Checks files in the quarantine of `library`, the only library this process opens.
+    pub fn ingest(&self, library: &Library) -> Result<Arc<Ingest>, CommandError> {
+        let mut checks = self.checks();
+        if let Some(ingest) = &checks.ingest {
+            return Ok(Arc::clone(ingest));
+        }
+        if checks.tools.is_none() {
+            return Err(CommandError::ImportUnavailable);
+        }
+        let quarantine = match &checks.quarantine {
+            Some(opened) => opened.clone(),
+            None => checks.quarantine.insert(quarantine(library)?).clone(),
+        };
+        let tools = checks.tools.take().ok_or(CommandError::ImportUnavailable)?;
+        let ingest = Arc::new(Ingest::new(
+            tools,
+            quarantine,
+            Arc::new(DecodeCheck),
+            Limits::default(),
+            self.workers,
+        ));
+        checks.ingest = Some(Arc::clone(&ingest));
+        Ok(ingest)
+    }
+
+    /// Gives the tools up after one of them did not run, so that they are looked for again and
+    /// can be replaced. What still uses them holds them until it ends.
+    pub fn drop_tools(&self) {
+        let mut checks = self.checks();
+        checks.tools = None;
+        checks.ingest = None;
     }
 
     /// Keeps `path` as the folder to scan and import and returns its id. Only the latest
@@ -101,120 +163,59 @@ impl Imports {
             .ok_or(CommandError::InvalidInput)
     }
 
-    /// Without ffmpeg and ffprobe nothing can be imported, so a folder is not even picked.
-    fn ensure_available(&self) -> Result<(), CommandError> {
-        if self.ingest.is_some() {
-            Ok(())
-        } else {
-            Err(CommandError::ImportUnavailable)
-        }
-    }
-
-    /// Asks the scan or import that runs, if any, to stop.
-    fn cancel(&self) {
-        if let Some(cancel) = self
-            .running
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .as_ref()
-        {
-            cancel.cancel();
-        }
-    }
-
-    /// Cancels what runs and waits up to `timeout` for it to end, which also stops its ffmpeg
+    /// Cancels what runs and waits up to `timeout` for each to end, which also stops its ffmpeg
     /// and ffprobe processes: the exit of the application does not wait for other threads.
-    /// Returns whether it ended in time.
+    /// Returns whether all ended in time.
     pub fn stop(&self, timeout: Duration) -> bool {
-        self.cancel();
-        let deadline = Instant::now() + timeout;
-        while self
-            .running
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .is_some()
-        {
-            if Instant::now() >= deadline {
-                return false;
-            }
-            thread::sleep(Duration::from_millis(10));
-        }
-        true
+        self.cover.cancel();
+        let ended = self.running.stop(timeout);
+        self.cover.stop(timeout) && ended
     }
 
-    /// Marks an operation as running until the returned value is dropped.
-    fn begin(&self) -> Result<Running, CommandError> {
-        let mut running = self.running.lock().unwrap_or_else(PoisonError::into_inner);
-        if running.is_some() {
-            return Err(CommandError::ImportRunning);
-        }
-        let cancel = Cancel::new();
-        *running = Some(cancel.clone());
-        Ok(Running {
-            cancel,
-            slot: Arc::clone(&self.running),
-        })
+    pub(crate) fn begin(&self) -> Result<Running, CommandError> {
+        self.running.begin().ok_or(CommandError::ImportRunning)
     }
-}
-
-fn tools() -> Option<Toolset> {
-    let found = match std::env::var_os(DEV_TOOLS_VAR) {
-        Some(dir) if cfg!(debug_assertions) => Toolset::unpinned(Path::new(&dir)),
-        _ => Toolset::bundled(),
-    };
-    found
-        .inspect_err(|error| eprintln!("ffmpeg and ffprobe are not available: {error}"))
-        .ok()
 }
 
 #[tauri::command]
 pub async fn import_choose_folder(
+    app: AppHandle,
     window: WebviewWindow,
     state: State<'_, AppState>,
 ) -> Result<Option<ipc::FolderChoice>, CommandError> {
-    state.imports.ensure_available()?;
-    let (sender, receiver) = mpsc::channel();
-    let parent = window.clone();
-    // macOS shows panels only from the main thread; the other platforms accept it too.
-    window
-        .run_on_main_thread(move || {
-            let picked = rfd::FileDialog::new().set_parent(&parent).pick_folder();
-            let _ = sender.send(picked);
-        })
-        .map_err(|_| CommandError::FolderUnavailable)?;
-    let picked = tauri::async_runtime::spawn_blocking(move || receiver.recv().ok().flatten())
-        .await
-        .ok()
-        .flatten();
+    checker(&app, &state).await?;
+    let picked = dialogs::pick(&window, |dialog| dialog.pick_folder()).await?;
     let Some(path) = picked else {
         return Ok(None);
     };
-    let name = path
-        .file_name()
-        .map_or_else(|| path.to_string_lossy(), |name| name.to_string_lossy())
-        .into_owned();
+    let name = folder_name(&path);
     let id = state.imports.remember(path);
     Ok(Some(ipc::FolderChoice { id, name }))
 }
 
 #[tauri::command]
 pub async fn import_scan(
+    app: AppHandle,
     state: State<'_, AppState>,
     folder: u64,
 ) -> Result<ipc::ScanPreview, CommandError> {
     let imports = &state.imports;
-    imports.ensure_available()?;
+    checker(&app, &state).await?;
     let path = imports.folder_path(folder)?;
+    let library = state.library.get()?.root().to_path_buf();
     let running = imports.begin()?;
     let limits = ScanLimits {
         max_file_bytes: Limits::default().max_bytes,
         ..ScanLimits::default()
     };
-    let scanned =
-        tauri::async_runtime::spawn_blocking(move || scan(&path, &limits, &running.cancel)).await;
+    let scanned = tauri::async_runtime::spawn_blocking(move || {
+        scan(&path, Some(&library), &limits, &running.cancel)
+    })
+    .await;
     let scanned = match scanned {
         Ok(Ok(scanned)) => Arc::new(scanned),
         Ok(Err(ScanError::Cancelled)) => return Err(CommandError::ScanCancelled),
+        Ok(Err(ScanError::Excluded)) => return Err(CommandError::FolderReserved),
         Ok(Err(ScanError::NotAFolder)) | Err(_) => return Err(CommandError::FolderUnavailable),
     };
     let preview = ipc::scan_preview(&scanned);
@@ -229,7 +230,8 @@ pub async fn import_scan(
     Ok(preview)
 }
 
-/// Starts importing what the last scan of `folder` found. Progress arrives as
+/// Starts importing what the last scan of `folder` found, and with `playlist` makes a playlist
+/// of it afterwards. Progress arrives as
 /// `import://progress` events, the report as `import://finished`, and `library://changed`
 /// follows.
 #[tauri::command]
@@ -238,19 +240,17 @@ pub fn import_start(
     state: State<'_, AppState>,
     folder: u64,
     storage: ipc::Storage,
+    playlist: bool,
 ) -> Result<(), CommandError> {
-    let library = Arc::clone(state.library.as_ref().map_err(|error| *error)?);
+    let library = Arc::clone(state.library.get()?);
     let imports = &state.imports;
-    let ingest = imports
-        .ingest
-        .clone()
-        .ok_or(CommandError::ImportUnavailable)?;
-    let scanned = imports
+    let ingest = imports.ingest(&library)?;
+    let (name, scanned) = imports
         .folders
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .get(&folder)
-        .and_then(|folder| folder.scan.clone())
+        .and_then(|folder| Some((folder_name(&folder.path), folder.scan.clone()?)))
         .ok_or(CommandError::InvalidInput)?;
     let running = imports.begin()?;
     let workers = imports.workers;
@@ -258,7 +258,7 @@ pub fn import_start(
         let last = Mutex::new(Progress::default());
         // The interface leaves the import only on its report, so even a panic sends one.
         let report = panic::catch_unwind(AssertUnwindSafe(|| {
-            import(
+            let report = import(
                 &scanned.candidates,
                 &ingest,
                 &library,
@@ -269,33 +269,100 @@ pub fn import_start(
                     *last.lock().unwrap_or_else(PoisonError::into_inner) = progress;
                     let _ = app.emit("import://progress", ipc::ImportProgress::from(progress));
                 },
-            )
+            );
+            let made =
+                playlist.then(|| ipc::folder_playlist(folder_playlist(&library, &name, &report)));
+            (report, made)
         }));
+        // Released first: the window may ask for another import or for new tools at once.
         drop(running);
+        drop(ingest);
+        if report
+            .as_ref()
+            .is_ok_and(|(report, _)| a_tool_failed(report))
+        {
+            app.state::<AppState>().imports.drop_tools();
+        }
+        if let Ok((report, _)) = &report {
+            journal::note(&summary(report));
+            for (failure, cause) in &report.causes {
+                journal::failed(first_of(*failure), &**cause);
+            }
+            if let Some(error) = &report.cover_failure {
+                journal::failed("the first cover that could not be made", error);
+            }
+        }
         let last = *last.lock().unwrap_or_else(PoisonError::into_inner);
-        let _ = app.emit("import://finished", finished(report, last));
+        let _ = app.emit("import://finished", finished(report, last, playlist));
         let _ = app.emit("library://changed", ());
     });
     Ok(())
 }
 
+/// How the import ended, in numbers: the names of files stay out of the log.
+fn summary(report: &ImportReport) -> String {
+    let done = &report.progress;
+    let because = |kind| {
+        let same = |(_, failure): &&(PathBuf, Failure)| *failure == kind;
+        report.failed.iter().filter(same).count()
+    };
+    let end = match report.stopped {
+        Some(stop) => format!("stopped ({stop:?})"),
+        None => "ended".to_owned(),
+    };
+    format!(
+        "an import of {} files {end}: {} new, {} known, {} refused, {} failed (tool {}, file {}, library {})",
+        done.total,
+        done.imported,
+        done.duplicates,
+        done.refused,
+        done.failed,
+        because(Failure::Tool),
+        because(Failure::Io),
+        because(Failure::Storage),
+    )
+}
+
+/// Says which failures of an import the cause that follows stands for.
+fn first_of(failure: Failure) -> &'static str {
+    match failure {
+        Failure::Tool => "the first file ffmpeg or ffprobe did not run for",
+        Failure::Io => "the first file that could not be read or checked",
+        Failure::Storage => "the first file the library did not take",
+    }
+}
+
+fn a_tool_failed(report: &ImportReport) -> bool {
+    report
+        .failed
+        .iter()
+        .any(|(_, failure)| *failure == Failure::Tool)
+}
+
 /// The report the interface gets, also when the import panicked: the counts reported last
 /// and the internal error as the reason it stopped.
-fn finished(report: thread::Result<ImportReport>, last: Progress) -> ipc::ImportFinished {
+fn finished(
+    report: thread::Result<(ImportReport, Option<ipc::FolderPlaylist>)>,
+    last: Progress,
+    playlist: bool,
+) -> ipc::ImportFinished {
     match report {
-        Ok(report) => ipc::import_finished(&report),
-        Err(_) => ipc::import_failed(last),
+        Ok((report, made)) => ipc::import_finished(&report, made),
+        Err(_) => ipc::import_failed(last, playlist.then_some(ipc::FolderPlaylist::Skipped)),
     }
 }
 
 /// Stops the scan or import that runs, if any.
 #[tauri::command]
 pub fn import_cancel(state: State<'_, AppState>) {
-    state.imports.cancel();
+    state.imports.running.cancel();
 }
 
 #[cfg(test)]
 mod tests {
+    use spotless_import::Stop;
+    use spotless_sidecar::ToolKind;
+
     use super::*;
 
     #[test]
@@ -306,24 +373,55 @@ mod tests {
             imported: 2,
             ..Progress::default()
         };
-        let report = finished(Err(Box::new("the import failed")), last);
+        let report = finished(Err(Box::new("the import failed")), last, true);
+        assert_eq!(report.playlist, Some(ipc::FolderPlaylist::Skipped));
         assert_eq!(report.stopped, Some(ipc::StopCode::Failed));
         assert_eq!(report.progress, ipc::ImportProgress::from(last));
-        let report = finished(Ok(ImportReport::default()), last);
-        assert_eq!(report.stopped, None);
+        let report = finished(Ok((ImportReport::default(), None)), last, false);
+        assert_eq!((report.stopped, report.playlist), (None, None));
     }
 
     #[test]
-    fn without_ffmpeg_no_folder_is_picked_or_scanned() {
-        assert!(matches!(
-            Imports::new(None).ensure_available(),
-            Err(CommandError::ImportUnavailable)
-        ));
+    fn an_import_is_logged_in_numbers_only() {
+        let report = ImportReport {
+            progress: Progress {
+                total: 9,
+                done: 4,
+                imported: 1,
+                duplicates: 0,
+                refused: 1,
+                failed: 2,
+                updated: 0,
+            },
+            failed: vec![
+                (PathBuf::from("Maria/a.mp3"), Failure::Tool),
+                (PathBuf::from("Maria/b.mp3"), Failure::Io),
+            ],
+            stopped: Some(Stop::NoSpace),
+            ..ImportReport::default()
+        };
+        assert_eq!(
+            summary(&report),
+            "an import of 9 files stopped (NoSpace): 1 new, 0 known, 1 refused, 2 failed (tool 1, file 1, library 0)"
+        );
+        let summary = summary(&ImportReport::default());
+        assert!(summary.starts_with("an import of 0 files ended: "));
+    }
+
+    #[test]
+    fn a_report_tells_when_a_tool_did_not_run() {
+        let failed = |failure| ImportReport {
+            failed: vec![(PathBuf::from("a.mp3"), failure)],
+            ..ImportReport::default()
+        };
+        assert!(a_tool_failed(&failed(Failure::Tool)));
+        assert!(!a_tool_failed(&failed(Failure::Io)));
+        assert!(!a_tool_failed(&ImportReport::default()));
     }
 
     #[test]
     fn only_the_latest_folder_choice_is_kept() {
-        let imports = Imports::new(None);
+        let imports = Imports::new();
         let first = imports.remember(PathBuf::from("one"));
         let second = imports.remember(PathBuf::from("two"));
         assert_ne!(first, second);
@@ -334,44 +432,95 @@ mod tests {
         assert_eq!(imports.folder_path(second).unwrap(), PathBuf::from("two"));
     }
 
-    #[test]
-    fn stopping_cancels_what_runs_and_waits_for_it() {
-        let imports = Imports::new(None);
-        assert!(imports.stop(Duration::ZERO));
+    fn tools_in(dir: &Path) -> Toolset {
+        for kind in [ToolKind::Ffmpeg, ToolKind::Ffprobe] {
+            std::fs::write(dir.join(kind.file_name()), b"tool").unwrap();
+        }
+        Toolset::unpinned(dir).unwrap()
+    }
 
-        let running = imports.begin().unwrap();
-        let worker = thread::spawn(move || {
-            while !running.cancel.is_cancelled() {
-                thread::sleep(Duration::from_millis(5));
-            }
-            thread::sleep(Duration::from_millis(50));
-            drop(running);
+    #[test]
+    fn import_needs_ffmpeg_until_it_is_found_and_again_once_it_failed() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = Library::create(dir.path().join("library")).unwrap();
+        let imports = Imports::new();
+        let missing = || Some(CommandError::ImportUnavailable);
+        assert_eq!(imports.ingest(&library).err(), missing());
+        assert!(!imports.has_tools());
+
+        imports.equip(tools_in(dir.path()));
+        assert!(imports.has_tools());
+        let first = imports.ingest(&library).unwrap();
+        assert!(Arc::ptr_eq(&first, &imports.ingest(&library).unwrap()));
+        assert!(imports.has_tools());
+
+        imports.drop_tools();
+        assert!(!imports.has_tools());
+        assert_eq!(imports.ingest(&library).err(), missing());
+    }
+
+    #[test]
+    fn tools_found_again_leave_the_files_of_a_running_import_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = Library::create(dir.path().join("library")).unwrap();
+        let imports = Imports::new();
+        imports.equip(tools_in(dir.path()));
+        let _running = imports.ingest(&library).unwrap();
+        // The name of a work directory, as the import makes them.
+        let work = library
+            .quarantine_dir()
+            .unwrap()
+            .join("019b5f00-0000-7000-8000-000000000001");
+        std::fs::create_dir(&work).unwrap();
+
+        // What a cover does whose ffmpeg did not start.
+        imports.drop_tools();
+        let again = tempfile::tempdir().unwrap();
+        imports.equip(tools_in(again.path()));
+        imports.ingest(&library).unwrap();
+        assert!(work.exists());
+    }
+
+    #[test]
+    fn a_library_without_a_place_to_check_files_is_not_blamed_on_ffmpeg() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = Library::create(dir.path().join("library")).unwrap();
+        let quarantine = library.quarantine_dir().unwrap();
+        std::fs::remove_dir_all(&quarantine).unwrap();
+        std::fs::write(&quarantine, b"").unwrap();
+        let imports = Imports::new();
+        imports.equip(tools_in(dir.path()));
+        assert_eq!(
+            imports.ingest(&library).err(),
+            Some(CommandError::StorageFailed)
+        );
+
+        std::fs::remove_file(&quarantine).unwrap();
+        assert!(imports.ingest(&library).is_ok());
+    }
+
+    #[test]
+    fn one_scan_or_import_runs_at_a_time() {
+        let imports = Imports::new();
+        let _running = imports.begin().unwrap();
+        assert!(matches!(imports.begin(), Err(CommandError::ImportRunning)));
+    }
+
+    #[test]
+    fn the_exit_stops_an_import_and_the_making_of_a_cover() {
+        let imports = Imports::new();
+        let workers = [imports.begin().unwrap(), imports.cover.begin().unwrap()].map(|running| {
+            thread::spawn(move || {
+                while !running.cancel.is_cancelled() {
+                    thread::sleep(Duration::from_millis(5));
+                }
+            })
         });
         assert!(imports.stop(Duration::from_secs(5)));
-        worker.join().unwrap();
-        assert!(imports.begin().is_ok());
-    }
-
-    #[test]
-    fn stopping_gives_up_on_an_operation_that_does_not_end() {
-        let imports = Imports::new(None);
-        let _held = imports.begin().unwrap();
-        assert!(!imports.stop(Duration::from_millis(50)));
-    }
-
-    #[test]
-    fn one_operation_runs_at_a_time_and_a_panic_ends_it() {
-        let imports = Imports::new(None);
-        let running = imports.begin().unwrap();
-        assert!(matches!(imports.begin(), Err(CommandError::ImportRunning)));
-        drop(running);
-        let running = imports.begin().unwrap();
-        let panicked = thread::spawn(move || {
-            let _running = running;
-            panic!("the import failed");
-        })
-        .join();
-        assert!(panicked.is_err());
-        assert!(imports.begin().is_ok());
+        for worker in workers {
+            worker.join().unwrap();
+        }
+        let _held = imports.cover.begin().unwrap();
+        assert!(!imports.stop(Duration::from_millis(20)));
     }
 }

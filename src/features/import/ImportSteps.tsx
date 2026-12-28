@@ -5,9 +5,12 @@ import { ERROR_MESSAGE } from "../../i18n/errors";
 import type { FolderChoice, ImportFinished, ImportProgress, ScanPreview } from "../../ipc/import";
 import type { CommandError } from "../../ipc/invoke";
 import { useImportStore } from "../../state/import";
+import { chooseFolder } from "../../state/tools";
 import { Icon } from "../../ui/Icon";
 import { FileList } from "./FileList";
+import { PlaylistChoice, PlaylistOutcome } from "./FolderPlaylist";
 import { formatSize } from "./size";
+import { StorageChoice } from "./StorageChoice";
 
 export function ImportError({ error }: { error: CommandError }) {
   const { t } = useT();
@@ -27,7 +30,6 @@ export function ImportError({ error }: { error: CommandError }) {
 
 export function IntroStep({ choosing }: { choosing: boolean }) {
   const { t } = useT();
-  const choose = useImportStore((store) => store.choose);
   const hide = useImportStore((store) => store.hide);
   return (
     <>
@@ -49,7 +51,7 @@ export function IntroStep({ choosing }: { choosing: boolean }) {
           autoFocus
           aria-disabled={choosing}
           onClick={() => {
-            if (!choosing) void choose();
+            if (!choosing) void chooseFolder();
           }}
         >
           <Icon name="folder" />
@@ -121,7 +123,6 @@ export function PreviewStep({ folder, preview, starting }: { folder: FolderChoic
   const storage = useImportStore((store) => store.storage);
   const setStorage = useImportStore((store) => store.setStorage);
   const start = useImportStore((store) => store.start);
-  const choose = useImportStore((store) => store.choose);
   const hide = useImportStore((store) => store.hide);
   const formatsId = useId();
   const hasAudio = preview.audioFiles > 0;
@@ -166,49 +167,8 @@ export function PreviewStep({ folder, preview, starting }: { folder: FolderChoic
           <span>{t("import.truncated")}</span>
         </p>
       )}
-      {hasAudio && (
-        <fieldset className="choice" disabled={starting}>
-          <legend className="dialog__subtitle">{t("import.storage")}</legend>
-          <label className="choice__option">
-            <input
-              type="radio"
-              name="storage"
-              value="original"
-              checked={storage === "original"}
-              aria-describedby="storage-original-hint"
-              onChange={() => setStorage("original")}
-            />
-            <span className="choice__text">
-              <span className="choice__label">{t("import.storage.original")}</span>
-              <span id="storage-original-hint" className="choice__hint">
-                {t("import.storage.originalHint")}
-              </span>
-            </span>
-          </label>
-          <label className="choice__option">
-            <input
-              type="radio"
-              name="storage"
-              value="mp3"
-              checked={storage === "mp3"}
-              aria-describedby={storage === "mp3" ? "storage-mp3-hint storage-mp3-warning" : "storage-mp3-hint"}
-              onChange={() => setStorage("mp3")}
-            />
-            <span className="choice__text">
-              <span className="choice__label">{t("import.storage.mp3")}</span>
-              <span id="storage-mp3-hint" className="choice__hint">
-                {t("import.storage.mp3Hint")}
-              </span>
-            </span>
-          </label>
-          {storage === "mp3" && (
-            <p id="storage-mp3-warning" className="notice notice--warning">
-              <Icon name="warning" />
-              <span>{t("import.storage.mp3Warning")}</span>
-            </p>
-          )}
-        </fieldset>
-      )}
+      {hasAudio && <StorageChoice value={storage} onChange={setStorage} disabled={starting} />}
+      {hasAudio && <PlaylistChoice folder={folder.name} disabled={starting} />}
       <div className="dialog__actions">
         <button type="button" className="button" onClick={hide}>
           {t("common.cancel")}
@@ -217,7 +177,7 @@ export function PreviewStep({ folder, preview, starting }: { folder: FolderChoic
           type="button"
           className={hasAudio ? "button" : "button button--primary"}
           data-autofocus={hasAudio ? undefined : true}
-          onClick={() => void choose()}
+          onClick={() => void chooseFolder()}
         >
           {t("import.chooseAnother")}
         </button>
@@ -240,11 +200,13 @@ export function PreviewStep({ folder, preview, starting }: { folder: FolderChoic
   );
 }
 
-function Counts({ progress }: { progress: ImportProgress }) {
+/** `finished` adds the tracks that got other tags, which are counted after the last file. */
+function Counts({ progress, finished = false }: { progress: ImportProgress; finished?: boolean }) {
   const { t, num } = useT();
   const counts = [
     ["import.count.imported", progress.imported],
     ["import.count.duplicates", progress.duplicates],
+    ...(finished ? ([["import.count.updated", progress.updated]] as const) : []),
     ["import.count.refused", progress.refused],
     ["import.count.failed", progress.failed],
   ] as const;
@@ -302,19 +264,28 @@ export function ProgressStep({ progress, stopping }: { progress: ImportProgress;
 export function ReportStep({ report, preview }: { report: ImportFinished; preview: ScanPreview | null }) {
   const { t, tn } = useT();
   const hide = useImportStore((store) => store.hide);
-  const choose = useImportStore((store) => store.choose);
   const { progress, stopped } = report;
   const notTried = progress.total - progress.done;
   return (
     <>
-      <Counts progress={progress} />
+      <Counts progress={progress} finished />
       {stopped !== null && notTried > 0 && <p className="dialog__summary">{tn("import.notTried", notTried)}</p>}
+      {report.playlist !== null && <PlaylistOutcome made={report.playlist} stopped={stopped} />}
       {preview !== null && <Skipped preview={preview} />}
       {stopped === "noSpace" && (
         <p className="notice notice--warning">
           <Icon name="warning" />
           <span>{t("import.noSpaceHint")}</span>
         </p>
+      )}
+      {report.converted.length > 0 && (
+        <section className="dialog__section">
+          <h3 className="dialog__subtitle">
+            {t("import.convertedList")}
+          </h3>
+          <p className="dialog__note">{t("import.convertedHint")}</p>
+          <FileList label={t("import.convertedList")} files={report.converted.map((path) => ({ path }))} />
+        </section>
       )}
       {report.refused.length > 0 && (
         <section className="dialog__section">
@@ -339,7 +310,7 @@ export function ReportStep({ report, preview }: { report: ImportFinished; previe
         </section>
       )}
       <div className="dialog__actions">
-        <button type="button" className="button" onClick={() => void choose()}>
+        <button type="button" className="button" onClick={() => void chooseFolder()}>
           {t("import.again")}
         </button>
         <button type="button" className="button button--primary" data-autofocus autoFocus onClick={hide}>

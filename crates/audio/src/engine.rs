@@ -12,7 +12,7 @@ use spotless_core::{AudioContainer, PlaybackStatus, RepeatMode, TrackId, Volume}
 
 use crate::control::{Controller, Effect, PlaybackError, Snapshot};
 use crate::output::{DeviceFault, DeviceOutput, Output};
-use crate::queue::{EntryId, QueueEntry};
+use crate::queue::{EntryId, QueueContents, QueueEntry};
 use crate::session::{Session, SessionStatus};
 
 /// Position updates are sent at most this often, as the interface needs no more.
@@ -30,7 +30,10 @@ const IDLE_RELEASE: Duration = Duration::from_millis(300);
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
-    PlayTracks { tracks: Vec<TrackId>, start: usize },
+    PlayTracks {
+        tracks: Vec<TrackId>,
+        start: Option<usize>,
+    },
     Pause,
     Resume,
     Toggle,
@@ -44,8 +47,19 @@ pub enum Command {
     Enqueue(Vec<TrackId>),
     PlayNext(Vec<TrackId>),
     Remove(EntryId),
-    Move { entry: EntryId, to: usize },
+    Move {
+        entry: EntryId,
+        to: usize,
+    },
     Clear,
+    /// The queue and place of an earlier run, paused. Ignored once something is queued.
+    Restore {
+        contents: QueueContents,
+        cursor: Option<usize>,
+        repeat: RepeatMode,
+        position: Duration,
+        duration: Option<Duration>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -65,12 +79,16 @@ pub struct QueueView {
     /// The next entries in play order, at most `QUEUE_VIEW_LIMIT`.
     pub upcoming: Vec<QueueEntry>,
     pub upcoming_total: usize,
+    /// Place of the current entry in the play order.
+    pub cursor: Option<usize>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
     State(PlayerState),
     Queue(QueueView),
+    /// Sent before the `Queue` event when the entries or their order changed.
+    Contents(QueueContents),
     Position {
         position: Duration,
         duration: Option<Duration>,
@@ -184,6 +202,8 @@ struct Engine {
     random: SplitMix64,
     last_state: Option<PlayerState>,
     last_position: Option<Duration>,
+    /// Revision of the queue contents last sent.
+    sent_revision: u64,
     /// When the output was last reopened after a device loss.
     reopened_at: Option<Instant>,
     paused_since: Option<Instant>,
@@ -217,6 +237,7 @@ impl Engine {
             random: SplitMix64::from_os(),
             last_state: None,
             last_position: None,
+            sent_revision: 0,
             reopened_at: None,
             paused_since: None,
             released: None,
@@ -291,6 +312,24 @@ impl Engine {
                 let random = &mut self.random;
                 self.controller
                     .set_shuffle(on, &mut |below| random.below(below));
+                Vec::new()
+            }
+            Command::Restore {
+                contents,
+                cursor,
+                repeat,
+                position,
+                duration,
+            } => {
+                // A choice made before this arrives wins.
+                if self.controller.queue().is_empty()
+                    && self.controller.restore(&contents, cursor, repeat).is_ok()
+                {
+                    queue_changed = true;
+                    if self.controller.snapshot().status == PlaybackStatus::Paused {
+                        self.released = Some(Released { position, duration });
+                    }
+                }
                 Vec::new()
             }
             Command::Enqueue(tracks) => {
@@ -388,8 +427,15 @@ impl Engine {
             .as_ref()
             .ok_or(PlaybackError::DeviceUnavailable)?;
         let gain = self.controller.snapshot().volume.gain();
-        let (session, source) =
-            Session::start(&path, container, start, output.sample_rate(), gain, paused)?;
+        let (session, source) = Session::start(
+            &path,
+            container,
+            start,
+            output.sample_rate(),
+            output.channels(),
+            gain,
+            paused,
+        )?;
         output.play(source);
         self.session = Some(session);
         Ok(())
@@ -537,7 +583,12 @@ impl Engine {
 
     fn emit_queue(&mut self) {
         let queue = self.controller.queue();
+        if queue.revision() != self.sent_revision {
+            self.sent_revision = queue.revision();
+            (self.on_event)(Event::Contents(queue.contents()));
+        }
         let view = QueueView {
+            cursor: queue.cursor(),
             current: queue.current(),
             upcoming: queue.upcoming().take(QUEUE_VIEW_LIMIT).collect(),
             upcoming_total: queue.upcoming_len(),
@@ -616,6 +667,10 @@ mod tests {
             NonZero::new(48_000).unwrap()
         }
 
+        fn channels(&self) -> NonZero<u16> {
+            NonZero::new(2).unwrap()
+        }
+
         fn play(&self, mut source: PlaybackSource) {
             thread::spawn(move || {
                 loop {
@@ -688,7 +743,7 @@ mod tests {
         fn play(&self, tracks: &[TrackId], start: usize) {
             assert!(self.player.send(Command::PlayTracks {
                 tracks: tracks.to_vec(),
-                start,
+                start: Some(start),
             }));
         }
 
@@ -888,7 +943,7 @@ mod tests {
             let current = match event {
                 Event::State(state) => state.current,
                 Event::Queue(view) => view.current,
-                Event::Position { .. } => continue,
+                Event::Position { .. } | Event::Contents(_) => continue,
             };
             assert_eq!(
                 current.map(|entry| entry.track),
@@ -958,6 +1013,48 @@ mod tests {
     }
 
     #[test]
+    fn a_kept_queue_comes_back_paused_and_opens_the_output_only_to_play() {
+        let ids = [TrackId::generate(), TrackId::generate()];
+        let harness = Harness::new(&[(ids[0], Some(10_000)), (ids[1], Some(10_000))], true);
+        let kept = QueueContents {
+            tracks: ids.to_vec(),
+            order: vec![1, 0],
+            shuffle: true,
+        };
+        let restore = Command::Restore {
+            contents: kept.clone(),
+            cursor: Some(1),
+            repeat: RepeatMode::All,
+            position: Duration::from_secs(4),
+            duration: Some(Duration::from_secs(10)),
+        };
+        harness.player.send(restore.clone());
+        harness.wait_for(
+            "the kept queue",
+            |event| matches!(event, Event::Contents(contents) if *contents == kept),
+        );
+        harness.wait_for("the kept position", |event| {
+            matches!(event, Event::Position { position, duration: Some(_) }
+                if *position == Duration::from_secs(4))
+        });
+        assert_eq!(harness.opened.load(Ordering::SeqCst), 0);
+
+        // A second one does not replace what is queued.
+        harness.player.send(Command::Remove(EntryId::from_raw(2)));
+        harness.player.send(restore);
+        harness.player.send(Command::Resume);
+        let states = harness.wait_for_state(|state| state.status == PlaybackStatus::Playing);
+        let state = states.last().unwrap();
+        assert_eq!(state.current.map(|entry| entry.track), Some(ids[0]));
+        assert_eq!(state.repeat, RepeatMode::All);
+        assert!(state.shuffle);
+        harness.wait_for("playback from the kept position", |event| {
+            matches!(event, Event::Position { position, .. } if *position > Duration::from_secs(4))
+        });
+        assert_eq!(harness.opened.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
     fn a_long_pause_releases_the_output_and_resumes_at_the_same_position() {
         let id = TrackId::generate();
         let harness = Harness::new(&[(id, Some(5_000))], true);
@@ -1014,6 +1111,10 @@ mod tests {
             NonZero::new(48_000).unwrap()
         }
 
+        fn channels(&self) -> NonZero<u16> {
+            NonZero::new(2).unwrap()
+        }
+
         fn play(&self, mut source: PlaybackSource) {
             let ended = Arc::clone(&self.ended);
             thread::spawn(move || {
@@ -1051,7 +1152,7 @@ mod tests {
         let mut player = Player::with_output(resolve, on_event, open_output).unwrap();
         player.send(Command::PlayTracks {
             tracks: vec![id],
-            start: 0,
+            start: Some(0),
         });
         let deadline = Instant::now() + TIMEOUT;
         loop {
@@ -1181,7 +1282,7 @@ mod tests {
         player.send(Command::SetVolume(Volume::new(0.25).unwrap()));
         player.send(Command::PlayTracks {
             tracks: vec![track],
-            start: 0,
+            start: Some(0),
         });
         let deadline = Instant::now() + TIMEOUT;
         let mut played = false;

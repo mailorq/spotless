@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { type ImportFinished, importer, type ScanPreview } from "../ipc/import";
-import { useImportStore } from "./import";
+import { storedStorage, useImportStore } from "./import";
 
 vi.mock("../ipc/import", () => ({
   importer: { chooseFolder: vi.fn(), scan: vi.fn(), start: vi.fn(), cancel: vi.fn() },
@@ -19,15 +19,23 @@ const preview: ScanPreview = {
   truncated: false,
 };
 const folder = { id: 7, name: "Music" };
-const progress = { total: 3, done: 1, imported: 1, duplicates: 0, refused: 0, failed: 0 };
-const report: ImportFinished = { progress: { ...progress, done: 3, imported: 3 }, refused: [], failed: [], stopped: null };
+const progress = { total: 3, done: 1, imported: 1, duplicates: 0, refused: 0, failed: 0, updated: 0 };
+const report: ImportFinished = { progress: { ...progress, done: 3, imported: 3 }, refused: [], failed: [], converted: [], stopped: null, playlist: null };
 
 const state = () => useImportStore.getState();
 
 describe("import flow", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    useImportStore.setState({ visible: true, phase: { step: "intro" }, storage: "original", error: null });
+    localStorage.clear();
+    useImportStore.setState({
+      visible: true,
+      phase: { step: "intro" },
+      storage: "original",
+      playlist: false,
+      defaultStorage: "original",
+      error: null,
+    });
     vi.mocked(importer.chooseFolder).mockResolvedValue(folder);
     vi.mocked(importer.scan).mockResolvedValue(preview);
     vi.mocked(importer.start).mockResolvedValue(null);
@@ -92,7 +100,7 @@ describe("import flow", () => {
     await state().choose();
     state().setStorage("mp3");
     await state().start();
-    expect(importer.start).toHaveBeenCalledWith(7, "mp3");
+    expect(importer.start).toHaveBeenCalledWith(7, "mp3", false);
     expect(state().phase).toMatchObject({ step: "importing", folder, progress: { total: 3, done: 0 } });
     state().onProgress(progress);
     expect(state().phase).toMatchObject({ step: "importing", progress });
@@ -155,5 +163,82 @@ describe("import flow", () => {
     state().stopOther();
     expect(importer.cancel).toHaveBeenCalledOnce();
     expect(state().error).toBeNull();
+  });
+
+  it("starts every import with the default format and keeps it for the next start", async () => {
+    state().setDefaultStorage("mp3");
+    expect(localStorage.getItem("spotless.storage")).toBe("mp3");
+    expect(storedStorage()).toBe("mp3");
+    state().hide();
+    state().show();
+    expect(state().storage).toBe("mp3");
+
+    // The choice of the import on the screen stays while the dialog is hidden.
+    await state().choose();
+    state().setStorage("original");
+    state().hide();
+    state().show();
+    expect(state().storage).toBe("original");
+    expect(state().defaultStorage).toBe("mp3");
+
+    await state().start();
+    state().onFinished(report);
+    state().hide();
+    state().show();
+    expect(state().storage).toBe("mp3");
+  });
+
+  it("starts the next import after a finished one from the default format", async () => {
+    await state().choose();
+    state().setStorage("mp3");
+    await state().start();
+    state().onFinished(report);
+    await state().choose();
+    expect(state().storage).toBe("original");
+
+    // A folder chosen anew from the preview keeps the choice made there.
+    state().setStorage("mp3");
+    await state().choose();
+    expect(state().storage).toBe("mp3");
+  });
+
+  it("asks for a playlist only for the folder it was chosen for", async () => {
+    await state().choose();
+    expect(state().playlist).toBe(false);
+    state().setPlaylist(true);
+    // The choice stays while the dialog is hidden and after a start that failed.
+    state().hide();
+    state().show();
+    vi.mocked(importer.start).mockRejectedValueOnce("importRunning");
+    await state().start();
+    await state().start();
+    expect(vi.mocked(importer.start).mock.calls).toEqual([
+      [7, "original", true],
+      [7, "original", true],
+    ]);
+    state().onFinished(report);
+    await state().choose();
+    expect(state().playlist).toBe(false);
+
+    state().setPlaylist(true);
+    await state().choose();
+    await state().start();
+    expect(importer.start).toHaveBeenLastCalledWith(7, "original", false);
+  });
+
+  it("falls back to the original for an unknown stored format and works without storage", () => {
+    localStorage.setItem("spotless.storage", "flac");
+    expect(storedStorage()).toBe("original");
+    const failing = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("denied");
+    });
+    state().setDefaultStorage("mp3");
+    expect(state().defaultStorage).toBe("mp3");
+    failing.mockRestore();
+    const reading = vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+      throw new Error("denied");
+    });
+    expect(storedStorage()).toBe("original");
+    reading.mockRestore();
   });
 });

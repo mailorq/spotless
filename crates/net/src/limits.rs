@@ -17,7 +17,7 @@ pub struct HostLimits {
 }
 
 impl Default for HostLimits {
-    /// One request at a time, one a second: what MusicBrainz asks of every client.
+    /// One request at a time, one a second: slow enough for any public API.
     fn default() -> Self {
         Self {
             concurrent: 1,

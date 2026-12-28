@@ -5,11 +5,15 @@ import { createPortal } from "react-dom";
 export interface MenuItem {
   key: string;
   label: string;
+  /** Stays in the menu and can be reached, but does nothing. */
+  disabled?: boolean;
   onSelect: () => void;
 }
 
 interface MenuProps {
   label: string;
+  /** Shown above the items when the menu needs to say what it is for. */
+  title?: string;
   items: MenuItem[];
   /** Viewport coordinates of the pointer, or of the row the keyboard opened the menu for. */
   x: number;
@@ -19,7 +23,7 @@ interface MenuProps {
 }
 
 /** A context menu: arrow keys move, Enter or Space choose, Escape and Tab close. */
-export function Menu({ label, items, x, y, onClose }: MenuProps) {
+export function Menu({ label, title, items, x, y, onClose }: MenuProps) {
   const ref = useRef<HTMLDivElement>(null);
 
   useLayoutEffect(() => {
@@ -36,12 +40,16 @@ export function Menu({ label, items, x, y, onClose }: MenuProps) {
     const onPointerDown = (event: PointerEvent) => {
       if (!ref.current?.contains(event.target as Node)) onClose(false);
     };
-    const onBlur = () => onClose(false);
+    // Another window came to the front; the user finds the focus where it was when they come back.
+    // In a window of another size the menu would be beside what it was opened for, or outside.
+    const onWindowChange = () => onClose(true);
     document.addEventListener("pointerdown", onPointerDown, true);
-    window.addEventListener("blur", onBlur);
+    window.addEventListener("blur", onWindowChange);
+    window.addEventListener("resize", onWindowChange);
     return () => {
       document.removeEventListener("pointerdown", onPointerDown, true);
-      window.removeEventListener("blur", onBlur);
+      window.removeEventListener("blur", onWindowChange);
+      window.removeEventListener("resize", onWindowChange);
     };
   }, [onClose]);
 
@@ -80,6 +88,11 @@ export function Menu({ label, items, x, y, onClose }: MenuProps) {
 
   return createPortal(
     <div ref={ref} className="menu" role="menu" aria-label={label} onKeyDown={onKeyDown}>
+      {title !== undefined && (
+        <p className="menu__title" aria-hidden="true">
+          {title}
+        </p>
+      )}
       {items.map((item) => (
         <button
           key={item.key}
@@ -87,7 +100,9 @@ export function Menu({ label, items, x, y, onClose }: MenuProps) {
           role="menuitem"
           tabIndex={-1}
           className="menu__item"
+          aria-disabled={item.disabled || undefined}
           onClick={() => {
+            if (item.disabled) return;
             onClose(true);
             item.onSelect();
           }}

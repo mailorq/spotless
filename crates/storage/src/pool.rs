@@ -2,6 +2,7 @@
 use std::fs::{self, File, Metadata, OpenOptions};
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 use spotless_core::{AudioContainer, ContentHash};
 use uuid::Uuid;
@@ -70,6 +71,9 @@ pub(crate) struct Pool {
     tracks: PathBuf,
     staging: PathBuf,
     pending: PathBuf,
+    /// Held while a marker is created or removed. Imports of one content do both at once, and
+    /// Windows refuses to open or remove a file that is being removed while a handle is open.
+    markers_changing: Mutex<()>,
 }
 
 impl Pool {
@@ -78,6 +82,7 @@ impl Pool {
             tracks: root.join("tracks"),
             staging: root.join("staging"),
             pending: root.join("pending"),
+            markers_changing: Mutex::new(()),
         };
         pool.check_directories()?;
         Ok(pool)
@@ -104,6 +109,10 @@ impl Pool {
     pub(crate) fn mark_pending(&self, hash: &ContentHash, container: AudioContainer) -> Result<()> {
         ensure_plain_directory(&self.pending)?;
         let path = self.marker_path(hash, container);
+        let _changing = self
+            .markers_changing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         let file = OpenOptions::new()
             .write(true)
             .create(true)
@@ -127,6 +136,10 @@ impl Pool {
         hash: &ContentHash,
         container: AudioContainer,
     ) -> Result<()> {
+        let _changing = self
+            .markers_changing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         remove_if_present(&self.marker_path(hash, container))
     }
 
@@ -207,6 +220,22 @@ impl Pool {
         }
         sync_directory(&self.tracks);
         Ok(outcome)
+    }
+
+    /// Moves a staged copy to `target` outside the pool, over a file that is there.
+    pub(crate) fn place(&self, mut staged: StagedFile, target: &Path) -> Result<()> {
+        let source = staged
+            .path
+            .take()
+            .ok_or(StorageError::CorruptValue("staged file"))?;
+        if let Err(error) = fs::rename(&source, target) {
+            staged.path = Some(source);
+            return Err(io_error(target)(error));
+        }
+        if let Some(directory) = target.parent() {
+            sync_directory(directory);
+        }
+        Ok(())
     }
 
     pub(crate) fn file_state(
@@ -317,12 +346,17 @@ fn write_and_hash(path: &Path, reader: &mut dyn Read) -> Result<(ContentHash, u6
     Ok((ContentHash::from_bytes(*hasher.finalize().as_bytes()), size))
 }
 
-fn remove_if_present(path: &Path) -> Result<()> {
+pub(crate) fn remove_if_present(path: &Path) -> Result<()> {
     match fs::remove_file(path) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
         Err(source) => Err(io_error(path)(source)),
     }
+}
+
+/// The hash a file has in the library.
+pub fn content_hash(path: &Path) -> Result<ContentHash> {
+    Ok(hash_file(path)?.0)
 }
 
 pub(crate) fn hash_file(path: &Path) -> Result<(ContentHash, u64)> {
@@ -332,7 +366,7 @@ pub(crate) fn hash_file(path: &Path) -> Result<(ContentHash, u64)> {
     Ok((ContentHash::from_bytes(*hasher.finalize().as_bytes()), size))
 }
 
-fn file_state(path: &Path) -> Result<FileState> {
+pub(crate) fn file_state(path: &Path) -> Result<FileState> {
     match fs::symlink_metadata(path) {
         Ok(metadata) if metadata.is_file() && !is_reparse_point(&metadata) => Ok(FileState::File {
             size_bytes: metadata.len(),
@@ -341,6 +375,11 @@ fn file_state(path: &Path) -> Result<FileState> {
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(FileState::Missing),
         Err(source) => Err(io_error(path)(source)),
     }
+}
+
+pub(crate) fn is_plain_directory(path: &Path) -> bool {
+    fs::symlink_metadata(path)
+        .is_ok_and(|metadata| metadata.is_dir() && !is_reparse_point(&metadata))
 }
 
 pub(crate) fn ensure_plain_directory(path: &Path) -> Result<()> {
@@ -505,6 +544,22 @@ mod tests {
         let ours = staging.join(format!("{}.part", Uuid::now_v7()));
         fs::write(&ours, b"interrupted").unwrap();
         assert_eq!(pool.staging_leftovers().unwrap(), vec![ours]);
+    }
+
+    #[test]
+    fn imports_of_one_content_can_mark_and_unmark_it_at_the_same_time() {
+        let (_dir, pool) = pool();
+        let hash = ContentHash::from_bytes([7; 32]);
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| {
+                    for _ in 0..200 {
+                        pool.mark_pending(&hash, AudioContainer::Flac).unwrap();
+                        pool.unmark_pending(&hash, AudioContainer::Flac).unwrap();
+                    }
+                });
+            }
+        });
     }
 
     #[test]

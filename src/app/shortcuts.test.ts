@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { player } from "../ipc/player";
-import { shortcutFor } from "./shortcuts";
+import { shortcutFor, wantsSearch } from "./shortcuts";
 
 vi.mock("../ipc/player", () => ({ player: { toggle: vi.fn(), next: vi.fn(), previous: vi.fn() } }));
 
@@ -40,5 +40,35 @@ describe("shortcutFor", () => {
     const entry = document.createElement("div");
     menu.append(entry);
     expect(shortcutFor(key({ key: "ArrowRight", ctrlKey: true }, entry))).toBeNull();
+  });
+});
+
+describe("wantsSearch", () => {
+  afterEach(() => document.body.replaceChildren());
+
+  it("takes the command key with F, by its letter or by its place, from controls too", () => {
+    expect(wantsSearch(key({ key: "f", ctrlKey: true }))).toBe(true);
+    expect(wantsSearch(key({ key: "f", metaKey: true }))).toBe(true);
+    expect(wantsSearch(key({ key: "а", code: "KeyF", ctrlKey: true }))).toBe(true);
+    expect(wantsSearch(key({ key: "f", ctrlKey: true }, document.createElement("input")))).toBe(true);
+  });
+
+  it("ignores F alone, with other modifiers and another letter in its place", () => {
+    expect(wantsSearch(key({ key: "f" }))).toBe(false);
+    expect(wantsSearch(key({ key: "F", ctrlKey: true, shiftKey: true }))).toBe(false);
+    expect(wantsSearch(key({ key: "f", ctrlKey: true, altKey: true }))).toBe(false);
+    expect(wantsSearch(key({ key: "u", code: "KeyF", ctrlKey: true }))).toBe(false);
+  });
+
+  it("stays out of an open dialog and an open menu, wherever the focus is", () => {
+    const dialog = document.createElement("dialog");
+    document.body.append(dialog);
+    expect(wantsSearch(key({ key: "f", ctrlKey: true }))).toBe(true);
+    dialog.setAttribute("open", "");
+    expect(wantsSearch(key({ key: "f", ctrlKey: true }))).toBe(false);
+    const menu = document.createElement("div");
+    menu.setAttribute("role", "menu");
+    dialog.replaceWith(menu);
+    expect(wantsSearch(key({ key: "f", ctrlKey: true }))).toBe(false);
   });
 });

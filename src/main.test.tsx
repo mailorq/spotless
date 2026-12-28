@@ -14,9 +14,16 @@ vi.mock("./ipc/library", () => ({
   library: { tracks: vi.fn(async () => []), albums: vi.fn(async () => []), artists: vi.fn(async () => []) },
   listenToLibrary: vi.fn(async () => () => {}),
 }));
+vi.mock("./ipc/tools", () => ({
+  installer: { status: vi.fn(async () => ({ state: "ready", offer: null })) },
+  listenToTools: vi.fn(async () => () => {}),
+}));
 vi.mock("./ipc/import", () => ({
   importer: {},
   listenToImport: vi.fn(async () => () => {}),
+}));
+vi.mock("./ipc/location", () => ({
+  locations: { current: vi.fn(async () => ({ state: "open", path: "D:\\Music", availableBytes: null })) },
 }));
 
 const indexHtml = readFileSync(resolve(process.cwd(), "index.html"), "utf8");
@@ -34,6 +41,8 @@ describe("entry point", () => {
     });
     await settle();
     expect(screen.getByRole("heading", { level: 1, name: "Spotless" })).toBeInTheDocument();
+    // The stylesheet makes room for the edge of the window by this.
+    expect(document.documentElement.dataset.frame).toBe("system");
   });
 
   it("fails loudly when the root element is missing", async () => {

@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { useCallback } from "react";
 import { create } from "zustand";
-import { catalogs, LOCALES, type Locale, type MessageKey, type PluralMessages } from "./messages";
-
-const STORAGE_KEY = "spotless.locale";
+import { catalogs, type Locale, type MessageKey, type PluralMessages } from "./messages";
 
 export type Values = Record<string, string | number>;
 
@@ -30,52 +28,26 @@ export function formatNumber(locale: Locale, value: number): string {
   return formatter.format(value);
 }
 
-export function translatePlural(locale: Locale, key: keyof PluralMessages, count: number): string {
+/** `values` fill the placeholders other than `{count}`. */
+export function translatePlural(locale: Locale, key: keyof PluralMessages, count: number, values?: Values): string {
   const forms = catalogs[locale].plurals[key];
   const category = new Intl.PluralRules(locale).select(count);
-  return format(forms[category] ?? forms.other, { count: formatNumber(locale, count) });
-}
-
-function isLocale(value: unknown): value is Locale {
-  return LOCALES.some((locale) => locale === value);
-}
-
-function storedLocale(): Locale | null {
-  try {
-    const value = localStorage.getItem(STORAGE_KEY);
-    return isLocale(value) ? value : null;
-  } catch {
-    return null;
-  }
-}
-
-/** The saved choice, otherwise Russian for Russian systems and English for everything else. */
-export function initialLocale(): Locale {
-  return storedLocale() ?? (navigator.language.toLowerCase().startsWith("ru") ? "ru" : "en");
+  return format(forms[category] ?? forms.other, { ...values, count: formatNumber(locale, count) });
 }
 
 interface LocaleStore {
   locale: Locale;
-  setLocale: (locale: Locale) => void;
 }
 
-export const useLocaleStore = create<LocaleStore>((set) => ({
-  locale: initialLocale(),
-  setLocale: (locale) => {
-    try {
-      localStorage.setItem(STORAGE_KEY, locale);
-    } catch {
-      // The choice still applies for this session.
-    }
-    document.documentElement.lang = locale;
-    set({ locale });
-  },
-}));
+export const useLocaleStore = create<LocaleStore>(() => ({ locale: "en" }));
 
 export function useT() {
   const locale = useLocaleStore((store) => store.locale);
   const t = useCallback((key: MessageKey, values?: Values) => translate(locale, key, values), [locale]);
-  const tn = useCallback((key: keyof PluralMessages, count: number) => translatePlural(locale, key, count), [locale]);
+  const tn = useCallback(
+    (key: keyof PluralMessages, count: number, values?: Values) => translatePlural(locale, key, count, values),
+    [locale],
+  );
   const num = useCallback((value: number) => formatNumber(locale, value), [locale]);
   return { t, tn, num, locale };
 }

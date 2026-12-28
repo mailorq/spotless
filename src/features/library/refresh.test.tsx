@@ -3,8 +3,8 @@ import { act, render, screen } from "@testing-library/react";
 import { useLocaleStore } from "../../i18n";
 import { library } from "../../ipc/library";
 import { refreshLibrary, useBrowseStore } from "../../state/browse";
-import { useAlbums, useArtists } from "../../state/library";
-import { album, artist, pagesOf, settle, track } from "../../test-fixtures";
+import { useAlbums, useArtists, usePlaylists } from "../../state/library";
+import { album, artist, deferred, pagesOf, settle, track } from "../../test-fixtures";
 import { LibraryPanel } from "./LibraryPanel";
 import { TrackList } from "./TrackList";
 
@@ -18,12 +18,6 @@ vi.mock("../../ipc/library", () => ({
   listenToLibrary: vi.fn(),
 }));
 
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((done) => (resolve = done));
-  return { promise, resolve };
-}
-
 describe("library refresh after an import", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -36,7 +30,7 @@ describe("library refresh after an import", () => {
     act(() =>
       useBrowseStore.getState().open({
         kind: "album",
-        album: { id: "a1", title: "A", artist: null, year: null, trackCount: 3 },
+        album: { id: "a1", title: "A", artist: null, year: null, trackCount: 3, cover: null },
       }),
     );
     render(<TrackList />);
@@ -62,6 +56,7 @@ describe("library refresh after an import", () => {
 
   it("keeps the artists in the library panel while the albums load again", async () => {
     await act(async () => {
+      await usePlaylists.getState().open(pagesOf([]));
       await useAlbums.getState().open(pagesOf([album("al1")]));
       await useArtists.getState().open(pagesOf([artist("ar1", { name: "Solo" })]));
     });

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { create } from "zustand";
 import { listenToPlayer, player, type PlayerState, type Position, type Queue } from "../ipc/player";
+import { rememberChoices, restoreChoices, storedChoices } from "./playerChoices";
 
 export interface PlayerStore {
   state: PlayerState | null;
@@ -19,10 +20,14 @@ export const usePositionStore = create<Position>(() => ({ positionMs: 0, duratio
  */
 export async function connectPlayer(): Promise<() => void> {
   let received = { state: false, queue: false, position: false };
+  // The engine starts with its defaults, which must not replace the choices of the last start.
+  const stored = storedChoices();
+  let restored = false;
   const unlisten = await listenToPlayer({
     onState: (state) => {
       received = { ...received, state: true };
       usePlayerStore.setState({ state });
+      if (restored) rememberChoices(state);
     },
     onQueue: (queue) => {
       received = { ...received, queue: true };
@@ -47,5 +52,8 @@ export async function connectPlayer(): Promise<() => void> {
   } catch {
     // The events still arrive; the interface shows the player as unavailable until then.
   }
+  const { state } = usePlayerStore.getState();
+  if (stored !== null && state !== null) await restoreChoices(stored, state);
+  restored = true;
   return unlisten;
 }

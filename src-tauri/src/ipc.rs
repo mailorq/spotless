@@ -1,15 +1,29 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Values exchanged with the webview. The webview is untrusted: every input is validated here,
 //! and errors cross the boundary as stable codes that the interface translates.
+mod library;
+mod playlists;
+mod search;
+
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use spotless_audio::{MAX_QUEUE_LEN, PlaybackError, PlayerState, QueueEntry, QueueView};
-use spotless_core::{
-    AlbumSummary, ArtistSummary, PlaybackStatus, RepeatMode, Track, TrackId, Volume,
-};
+use spotless_core::{PlaybackStatus, RepeatMode, TrackId, Volume};
 use spotless_import::{Failure, ImportReport, Progress, Scan, Stop};
 use spotless_ingest::{Rejection, SourceFormat, StorageMode};
+use spotless_sidecar::Build;
+
+pub use library::{
+    AlbumItem, ArtistItem, Group, Groups, TrackDetails, TrackSummary, album_item, artist_item,
+    track_details, track_summary,
+};
+pub use playlists::{
+    AddOutcome, FolderPlaylist, ListSource, ListStart, OnDuplicates, PlaylistCard, PlaylistEntry,
+    add_outcome, cover_error, folder_playlist, playlist_card, playlist_entry, playlist_error,
+    playlist_items, track_list, tracks_to_add,
+};
+pub use search::{SearchResults, search_query, search_results};
 
 /// Upper bound on one page of the track list.
 pub const MAX_PAGE: u32 = 500;
@@ -24,6 +38,20 @@ pub enum CommandError {
     LibraryLocked,
     /// A newer version of the application wrote the library.
     LibraryTooNew,
+    /// No location for the library is recorded yet.
+    LibraryNotChosen,
+    /// No library is at the recorded location any more.
+    LibraryMissing,
+    /// The database of the library is damaged, or gone while its tracks are still there.
+    LibraryDamaged,
+    /// The folder is on a network share, where the database cannot keep its log.
+    NetworkFolder,
+    /// The folder and its subfolder for the library both hold other things.
+    FolderTaken,
+    /// The folder belongs to the application or to a library.
+    FolderReserved,
+    /// The library is being opened or changed already.
+    LibraryBusy,
     StorageFailed,
     /// ffmpeg and ffprobe are not available, so nothing can be imported.
     ImportUnavailable,
@@ -32,6 +60,174 @@ pub enum CommandError {
     /// The chosen folder is gone or cannot be read.
     FolderUnavailable,
     ScanCancelled,
+    DownloadFailed,
+    /// The downloaded or picked archive is not the pinned build.
+    WrongArchive,
+    NoSpace,
+    InstallFailed,
+    ToolsCancelled,
+    /// Another installation of ffmpeg is running.
+    ToolsBusy,
+    /// New releases could not be asked for, or the answer was not usable.
+    UpdateCheckFailed,
+    #[cfg_attr(not(windows), allow(dead_code))]
+    UpdateDownloadFailed,
+    /// The downloaded setup is not the one the project signed.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    UpdateRefused,
+    #[cfg_attr(not(windows), allow(dead_code))]
+    UpdateCancelled,
+    /// Another download of an update is running.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    UpdateBusy,
+    /// The installer of the update did not start.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    UpdateNotStarted,
+    /// Another copy of the application runs, and the installer would close it.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    UpdateOtherWindow,
+    PlaylistMissing,
+    /// An entry or a track the interface named is gone; it shows an older list.
+    ListChanged,
+    PlaylistFull,
+    /// The name is empty, too long or has characters that cannot be shown.
+    PlaylistName,
+    /// The folder of the log is missing or did not open.
+    LogUnavailable,
+    /// The picked file is no picture a cover can be made from.
+    PictureRefused,
+    /// The system did not show its file dialog.
+    DialogUnavailable,
+}
+
+/// Where the library is, or why none is open.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(
+    tag = "state",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum LibraryLocation {
+    Open {
+        path: String,
+        available_bytes: Option<u64>,
+    },
+    /// The first start, or a settings file that could not be read.
+    NotChosen { settings_lost: bool },
+    /// The recorded library did not open.
+    Failed {
+        path: Option<String>,
+        error: CommandError,
+    },
+}
+
+/// What choosing a folder did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum UseOutcome {
+    /// No library was open; this one is now.
+    Opened,
+    /// It is the library that is open already.
+    Current,
+    /// The folder is recorded and the application restarts into it.
+    Restarting,
+}
+
+/// A folder the library can go into, shown before the user confirms it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderOffer {
+    pub id: u64,
+    /// Where the library goes, which may be a subfolder of the picked folder.
+    pub path: String,
+    /// A library is there already and is opened as it is.
+    pub existing: bool,
+    pub available_bytes: Option<u64>,
+    pub low_space: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ToolsState {
+    Ready,
+    /// The pinned build can be installed.
+    Missing,
+    /// There is no build for this platform.
+    Unsupported,
+}
+
+/// What the user is told before the download.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolsOffer {
+    pub source: &'static str,
+    /// The archive, for a user who fetches it elsewhere.
+    pub url: &'static str,
+    pub download_bytes: u64,
+    pub installed_bytes: u64,
+    pub license: &'static str,
+}
+
+pub fn tools_offer(build: &Build) -> ToolsOffer {
+    ToolsOffer {
+        source: build.source,
+        url: build.url,
+        download_bytes: build.archive_bytes,
+        installed_bytes: build.files.iter().map(|file| file.bytes).sum(),
+        license: build.license,
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolsStatus {
+    pub state: ToolsState,
+    pub offer: Option<ToolsOffer>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ToolsPhase {
+    Downloading,
+    /// The archive is checked and unpacked.
+    Installing,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolsProgress {
+    pub phase: ToolsPhase,
+    /// Bytes of the archive downloaded so far.
+    pub received: u64,
+    pub total: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateInfo {
+    pub version: String,
+    /// The text of the release, shown as it is.
+    pub notes: Option<String>,
+    /// Whether this copy can install it, or only show its page.
+    pub can_install: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(not(windows), allow(dead_code))]
+pub enum UpdatePhase {
+    Downloading,
+    Installing,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(not(windows), allow(dead_code))]
+pub struct UpdateProgress {
+    pub phase: UpdatePhase,
+    /// Bytes of the setup downloaded so far.
+    pub received: u64,
+    pub total: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -113,24 +309,6 @@ pub struct Position {
     pub duration_ms: Option<u64>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TrackSummary {
-    pub id: String,
-    pub title: String,
-    pub artists: Vec<String>,
-    pub album: Option<String>,
-    pub album_id: Option<String>,
-    pub track_number: Option<u32>,
-    pub disc_number: Option<u32>,
-    pub duration_ms: Option<u64>,
-    pub container: &'static str,
-    pub codec: String,
-    pub bitrate_kbps: Option<u32>,
-    pub sample_rate_hz: Option<u32>,
-    pub lossless: bool,
-}
-
 /// What the interface asks for after it starts, before the first event arrives.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -180,24 +358,6 @@ pub fn queue(view: &QueueView) -> Queue {
     }
 }
 
-pub fn track_summary(track: &Track) -> TrackSummary {
-    TrackSummary {
-        id: track.id.to_string(),
-        title: track.title.clone(),
-        artists: track.artists.clone(),
-        album: track.album.as_ref().map(|album| album.title.clone()),
-        album_id: track.album.as_ref().map(|album| album.id.to_string()),
-        track_number: track.track_number,
-        disc_number: track.disc_number,
-        duration_ms: track.duration_ms,
-        container: track.audio.container.extension(),
-        codec: track.audio.codec.clone(),
-        bitrate_kbps: track.audio.bitrate_kbps,
-        sample_rate_hz: track.audio.sample_rate_hz,
-        lossless: track.audio.lossless,
-    }
-}
-
 pub fn track_ids(ids: &[String]) -> Result<Vec<TrackId>, CommandError> {
     if ids.len() > MAX_QUEUE_LEN {
         return Err(CommandError::InvalidInput);
@@ -207,44 +367,16 @@ pub fn track_ids(ids: &[String]) -> Result<Vec<TrackId>, CommandError> {
         .collect()
 }
 
+/// As many ids as a page has rows at most.
+pub fn page_of_ids(ids: &[String]) -> Result<Vec<TrackId>, CommandError> {
+    if ids.len() > MAX_PAGE as usize {
+        return Err(CommandError::InvalidInput);
+    }
+    track_ids(ids)
+}
+
 pub fn volume(level: f32) -> Result<Volume, CommandError> {
     Volume::new(level).map_err(|_| CommandError::InvalidInput)
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AlbumItem {
-    pub id: String,
-    pub title: String,
-    pub artist: Option<String>,
-    pub year: Option<i32>,
-    pub track_count: u32,
-}
-
-pub fn album_item(album: &AlbumSummary) -> AlbumItem {
-    AlbumItem {
-        id: album.id.to_string(),
-        title: album.title.clone(),
-        artist: album.artist.clone(),
-        year: album.year,
-        track_count: album.track_count,
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ArtistItem {
-    pub id: String,
-    pub name: String,
-    pub track_count: u32,
-}
-
-pub fn artist_item(artist: &ArtistSummary) -> ArtistItem {
-    ArtistItem {
-        id: artist.id.to_string(),
-        name: artist.name.clone(),
-        track_count: artist.track_count,
-    }
 }
 
 /// A folder the user picked. Its path stays on this side; the webview refers to it by id.
@@ -358,6 +490,7 @@ pub struct ImportProgress {
     pub duplicates: usize,
     pub refused: usize,
     pub failed: usize,
+    pub updated: usize,
 }
 
 impl From<Progress> for ImportProgress {
@@ -369,6 +502,7 @@ impl From<Progress> for ImportProgress {
             duplicates: progress.duplicates,
             refused: progress.refused,
             failed: progress.failed,
+            updated: progress.updated,
         }
     }
 }
@@ -393,6 +527,7 @@ pub enum RefusalCode {
     Truncated,
     Undecodable,
     TimedOut,
+    StillWriting,
 }
 
 impl From<Rejection> for RefusalCode {
@@ -414,6 +549,7 @@ impl From<Rejection> for RefusalCode {
             Rejection::Truncated => Self::Truncated,
             Rejection::Undecodable => Self::Undecodable,
             Rejection::TimedOut => Self::TimedOut,
+            Rejection::StillWriting => Self::StillWriting,
         }
     }
 }
@@ -448,10 +584,14 @@ pub struct ImportFinished {
     pub progress: ImportProgress,
     pub refused: Vec<FileProblem<RefusalCode>>,
     pub failed: Vec<FileProblem<FailureCode>>,
+    /// Paths of the files stored as MP3 although the original was to be kept.
+    pub converted: Vec<String>,
     pub stopped: Option<StopCode>,
+    /// Present when the import was asked to make a playlist.
+    pub playlist: Option<FolderPlaylist>,
 }
 
-pub fn import_finished(report: &ImportReport) -> ImportFinished {
+pub fn import_finished(report: &ImportReport, playlist: Option<FolderPlaylist>) -> ImportFinished {
     let path = |path: &std::path::Path| path.to_string_lossy().into_owned();
     ImportFinished {
         progress: report.progress.into(),
@@ -475,20 +615,24 @@ pub fn import_finished(report: &ImportReport) -> ImportFinished {
                 },
             })
             .collect(),
+        converted: report.converted.iter().map(|file| path(file)).collect(),
         stopped: report.stopped.map(|stop| match stop {
             Stop::Cancelled => StopCode::Cancelled,
             Stop::NoSpace => StopCode::NoSpace,
         }),
+        playlist,
     }
 }
 
 /// The report of an import that ended on an internal error before it could report.
-pub fn import_failed(progress: Progress) -> ImportFinished {
+pub fn import_failed(progress: Progress, playlist: Option<FolderPlaylist>) -> ImportFinished {
     ImportFinished {
         progress: progress.into(),
         refused: Vec::new(),
         failed: Vec::new(),
+        converted: Vec::new(),
         stopped: Some(StopCode::Failed),
+        playlist,
     }
 }
 
@@ -567,6 +711,12 @@ mod tests {
             (CommandError::LibraryUnavailable, "libraryUnavailable"),
             (CommandError::LibraryLocked, "libraryLocked"),
             (CommandError::LibraryTooNew, "libraryTooNew"),
+            (CommandError::LibraryNotChosen, "libraryNotChosen"),
+            (CommandError::LibraryDamaged, "libraryDamaged"),
+            (CommandError::NetworkFolder, "networkFolder"),
+            (CommandError::FolderReserved, "folderReserved"),
+            (CommandError::LibraryBusy, "libraryBusy"),
+            (CommandError::DialogUnavailable, "dialogUnavailable"),
         ] {
             assert_eq!(serde_json::to_value(error).unwrap(), code);
         }
@@ -627,21 +777,28 @@ mod tests {
                 duplicates: 0,
                 refused: 1,
                 failed: 0,
+                updated: 0,
             },
             refused: vec![(PathBuf::from("cut.flac"), Rejection::Truncated)],
             failed: vec![(PathBuf::from("gone.mp3"), Failure::Io)],
+            causes: Vec::new(),
+            cover_failure: None,
+            converted: vec![PathBuf::from("voice.opus")],
+            tracks: Vec::new(),
             stopped: Some(Stop::NoSpace),
         };
         assert_eq!(
-            serde_json::to_value(import_finished(&report)).unwrap(),
+            serde_json::to_value(import_finished(&report, None)).unwrap(),
             serde_json::json!({
                 "progress": {
                     "total": 3, "done": 2, "imported": 1,
-                    "duplicates": 0, "refused": 1, "failed": 0,
+                    "duplicates": 0, "refused": 1, "failed": 0, "updated": 0,
                 },
                 "refused": [{ "path": "cut.flac", "reason": "truncated" }],
                 "failed": [{ "path": "gone.mp3", "reason": "io" }],
+                "converted": ["voice.opus"],
                 "stopped": "noSpace",
+                "playlist": null,
             })
         );
         let storage: Storage = serde_json::from_str("\"mp3\"").unwrap();
@@ -652,7 +809,7 @@ mod tests {
             "importRunning"
         );
         assert_eq!(
-            serde_json::to_value(import_failed(report.progress)).unwrap()["stopped"],
+            serde_json::to_value(import_failed(report.progress, None)).unwrap()["stopped"],
             "failed"
         );
     }

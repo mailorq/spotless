@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Media keys and the system media overlay (decision 0010). Windows only for now; elsewhere
+//! Media keys and the system media overlay (docs/decisions/media-controls.md). Windows only for now; elsewhere
 //! playback works without them.
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use spotless_audio::Command;
@@ -56,6 +57,15 @@ fn drifted(reported: Option<Reported>, playing: bool, position: Duration, now: I
     position.abs_diff(expected) > RESYNC_DRIFT
 }
 
+/// The address of a picture for the overlay, which opens neither the verbatim form of a path
+/// nor one with slashes.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn picture_url(path: &Path) -> Option<String> {
+    let path = path.to_str()?;
+    let plain = path.strip_prefix(r"\\?\").unwrap_or(path);
+    Some(format!("file://{}", plain.replace('/', r"\")))
+}
+
 /// The subset of souvlaki's event type that the mapping needs, so it can be tested on every
 /// platform.
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -83,6 +93,7 @@ mod souvlaki_types {
 
 #[cfg(windows)]
 mod platform {
+    use std::path::PathBuf;
     use std::sync::{Mutex, PoisonError};
     use std::time::{Duration, Instant};
 
@@ -90,15 +101,20 @@ mod platform {
         MediaControlEvent, MediaControls, MediaMetadata, MediaPlayback, MediaPosition,
         PlatformConfig, SeekDirection,
     };
-    use spotless_storage::Library;
+    use spotless_storage::{CoverSize, Library};
     use tauri::{AppHandle, Manager};
 
     use super::souvlaki_types::{Direction, Event};
     use crate::commands::AppState;
     use crate::ipc::{self, Status};
 
+    /// A resource of the application (`tauri.conf.json`).
+    const NO_COVER: &str = "icon.png";
+
     pub struct MediaKeys {
         controls: Mutex<Controls>,
+        /// Shown for a track without a cover.
+        no_cover: Option<PathBuf>,
     }
 
     struct Controls {
@@ -164,9 +180,11 @@ mod platform {
                         status: Status::Stopped,
                         reported: None,
                     }),
+                    no_cover: app.path().resource_dir().ok().map(|dir| dir.join(NO_COVER)),
                 }),
                 Err(error) => {
-                    eprintln!("media keys are unavailable: {error}");
+                    // The window and the media controls name system errors only, no path.
+                    crate::journal::warn(&format!("media keys are unavailable: {error}"));
                     None
                 }
             }
@@ -189,21 +207,38 @@ mod platform {
                     .as_ref()
                     .map(|track| track.artists.join(", "))
                     .unwrap_or_default();
-                // souvlaki only writes the fields that are set, so empty values clear what the
-                // previous track left.
-                let metadata = MediaMetadata {
-                    title: Some(track.as_ref().map_or("", |track| track.title.as_str())),
-                    artist: Some(artists.as_str()),
-                    album: Some(
-                        track
-                            .as_ref()
-                            .and_then(|track| track.album.as_ref())
-                            .map_or("", |album| album.title.as_str()),
-                    ),
-                    cover_url: None,
-                    duration: state.duration_ms.map(Duration::from_millis),
-                };
-                let _ = controls.inner.set_metadata(metadata);
+                let cover = track
+                    .as_ref()
+                    .and_then(|track| track.cover)
+                    .zip(library)
+                    .and_then(|(cover, library)| library.cover_file(&cover, CoverSize::Full));
+                // The overlay keeps the picture of the previous track until it gets another,
+                // and takes nothing new at all with one it cannot open.
+                let pictures: Vec<String> = [cover.as_deref(), self.no_cover.as_deref()]
+                    .into_iter()
+                    .flatten()
+                    .filter_map(super::picture_url)
+                    .collect();
+                let attempts = pictures.iter().map(|url| Some(url.as_str())).chain([None]);
+                for cover_url in attempts {
+                    // souvlaki only writes the fields that are set, so empty values clear what
+                    // the previous track left.
+                    let metadata = MediaMetadata {
+                        title: Some(track.as_ref().map_or("", |track| track.title.as_str())),
+                        artist: Some(artists.as_str()),
+                        album: Some(
+                            track
+                                .as_ref()
+                                .and_then(|track| track.album.as_ref())
+                                .map_or("", |album| album.title.as_str()),
+                        ),
+                        cover_url,
+                        duration: state.duration_ms.map(Duration::from_millis),
+                    };
+                    if controls.inner.set_metadata(metadata).is_ok() {
+                        break;
+                    }
+                }
                 controls.shown = shown;
             }
             let progress = Some(MediaPosition(position));
@@ -302,6 +337,17 @@ mod tests {
             after(60)
         ));
         assert!(drifted(reported, false, Duration::from_secs(90), after(60)));
+    }
+
+    #[test]
+    fn the_overlay_gets_plain_windows_paths() {
+        for (path, expected) in [
+            (r"D:\Music\covers\a.jpg", r"file://D:\Music\covers\a.jpg"),
+            (r"\\?\D:\Music\a.jpg", r"file://D:\Music\a.jpg"),
+            ("D:/Music/covers/a.jpg", r"file://D:\Music\covers\a.jpg"),
+        ] {
+            assert_eq!(picture_url(Path::new(path)).as_deref(), Some(expected));
+        }
     }
 
     #[test]

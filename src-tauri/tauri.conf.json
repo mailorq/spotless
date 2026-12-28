@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Spotless",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "identifier": "dev.spotless.player",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -24,8 +24,8 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost; base-uri 'none'; form-action 'none'; object-src 'none'; frame-src 'none'",
-      "devCsp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost ws://127.0.0.1:1420; base-uri 'none'; form-action 'none'; object-src 'none'; frame-src 'none'",
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: cover: http://cover.localhost; connect-src 'self' ipc: http://ipc.localhost; base-uri 'none'; form-action 'none'; object-src 'none'; frame-src 'none'",
+      "devCsp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: cover: http://cover.localhost; connect-src 'self' ipc: http://ipc.localhost ws://127.0.0.1:1420; base-uri 'none'; form-action 'none'; object-src 'none'; frame-src 'none'",
       "freezePrototype": true
     }
   },
@@ -44,9 +44,27 @@
     "license": "GPL-3.0-or-later",
     "licenseFile": "../LICENSE",
     "resources": {
+      "icons/128x128@2x.png": "icon.png",
       "../LICENSE": "LICENSE",
       "../DISCLAIMER.md": "DISCLAIMER.md"
     },
-    "shortDescription": "Offline-first local audio player and importer"
+    "shortDescription": "Offline-first local audio player and importer",
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "installerHooks": "windows/hooks.nsh",
+        "customLanguageFiles": {
+          "English": "windows/English.nsh"
+        }
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDg3NTlDRTlFNUY3QkUxODIKUldTQzRYdGZuczVaaHdNQUpXRVFiVHFRS3NJV2RmVUpWMWlEUnQ5cXNRWTd4R2hlbFZhUjZZUjYK",
+      "endpoints": ["https://github.com/mailorq/spotless/releases/latest/download/latest.json"],
+      "requireSignedVersion": true,
+      "windows": { "installMode": "passive" }
+    }
   }
 }

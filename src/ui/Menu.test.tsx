@@ -46,6 +46,15 @@ describe("Menu", () => {
     expect(onClose.mock.calls).toEqual([[true], [true], [true]]);
   });
 
+  it.each([
+    ["another window comes to the front", new Event("blur")],
+    ["the window gets another size", new Event("resize")],
+  ])("closes and gives the focus back when %s", (_, event) => {
+    const { onClose } = renderMenu();
+    fireEvent(window, event);
+    expect(onClose.mock.calls).toEqual([[true]]);
+  });
+
   it("closes without taking the focus back when the user clicks elsewhere", () => {
     const { onClose } = renderMenu();
     fireEvent.pointerDown(screen.getByRole("menuitem", { name: "Second" }));

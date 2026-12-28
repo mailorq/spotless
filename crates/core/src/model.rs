@@ -3,7 +3,7 @@ use std::collections::HashSet;
 
 use crate::{
     AlbumId, ArtistId, AudioProperties, ContentHash, DomainError, PlaylistId, PlaylistItemId,
-    TrackId,
+    SearchQuery, TrackId,
 };
 
 const MAX_TITLE_CHARS: usize = 1000;
@@ -19,6 +19,66 @@ pub struct NewAlbum {
     pub year: Option<i32>,
 }
 
+/// The album of a track update. `title` is stated; the rest may be left to the stored album.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AlbumUpdate {
+    pub title: String,
+    /// The album artist the file states or its folder shows; `None` derives it.
+    pub artist: Option<String>,
+    /// `None` keeps the year of a stored album with the same title.
+    pub year: Option<Option<i32>>,
+}
+
+/// Metadata read from a file of a track already in the library. A field the file does not
+/// state stays as stored.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TagUpdate {
+    pub title: Option<String>,
+    pub artists: Vec<String>,
+    pub album: Option<AlbumUpdate>,
+    pub track_number: Option<u32>,
+    pub disc_number: Option<u32>,
+    /// The stored cover of the picture in the file.
+    pub cover: Option<ContentHash>,
+}
+
+impl TagUpdate {
+    /// Like `NewTrack::normalized`, for the fields that are present.
+    pub fn normalized(&self) -> Result<Self, DomainError> {
+        check_numbers(self.track_number, self.disc_number)?;
+        Ok(Self {
+            title: self
+                .title
+                .as_deref()
+                .map(|title| clean_text(title, "title", MAX_TITLE_CHARS))
+                .transpose()?,
+            artists: normalized_artists(&self.artists)?,
+            album: normalized_album_update(self.album.as_ref())?,
+            track_number: self.track_number,
+            disc_number: self.disc_number,
+            cover: self.cover,
+        })
+    }
+}
+
+fn normalized_album_update(
+    album: Option<&AlbumUpdate>,
+) -> Result<Option<AlbumUpdate>, DomainError> {
+    let Some(album) = album else {
+        return Ok(None);
+    };
+    let stated = NewAlbum {
+        title: album.title.clone(),
+        artist: album.artist.clone(),
+        year: album.year.flatten(),
+    };
+    Ok(normalized_album(Some(&stated))?.map(|clean| AlbumUpdate {
+        title: clean.title,
+        artist: clean.artist,
+        year: album.year.map(|_| clean.year),
+    }))
+}
+
 /// Metadata of a track that is about to enter the library. The content hash and the size
 /// are taken from the file pool, not from the caller.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -29,6 +89,8 @@ pub struct NewTrack {
     pub track_number: Option<u32>,
     pub disc_number: Option<u32>,
     pub duration_ms: Option<u64>,
+    /// The stored cover of the picture in the file.
+    pub cover: Option<ContentHash>,
     pub audio: AudioProperties,
 }
 
@@ -38,44 +100,10 @@ impl NewTrack {
     pub fn normalized(&self) -> Result<Self, DomainError> {
         let title = clean_text(&self.title, "title", MAX_TITLE_CHARS)?;
 
-        let mut artists: Vec<String> = Vec::new();
-        let mut seen: HashSet<&str> = HashSet::new();
-        for artist in &self.artists {
-            let trimmed = artist.trim();
-            if trimmed.is_empty() || !seen.insert(trimmed) {
-                continue;
-            }
-            if artists.len() == MAX_ARTISTS {
-                return Err(DomainError::field("artists", "too many artists"));
-            }
-            artists.push(clean_text(trimmed, "artist", MAX_NAME_CHARS)?);
-        }
+        let artists = normalized_artists(&self.artists)?;
+        let album = normalized_album(self.album.as_ref())?;
 
-        let album = match &self.album {
-            Some(album) if !album.title.trim().is_empty() => Some(NewAlbum {
-                title: clean_text(&album.title, "album", MAX_TITLE_CHARS)?,
-                artist: match album.artist.as_deref().map(str::trim) {
-                    Some(name) if !name.is_empty() => {
-                        Some(clean_text(name, "album artist", MAX_NAME_CHARS)?)
-                    }
-                    _ => None,
-                },
-                year: match album.year {
-                    Some(year) if !(0..=9999).contains(&year) => {
-                        return Err(DomainError::field("year", "out of range"));
-                    }
-                    year => year,
-                },
-            }),
-            _ => None,
-        };
-
-        if self.track_number == Some(0) {
-            return Err(DomainError::field("track number", "must be positive"));
-        }
-        if self.disc_number == Some(0) {
-            return Err(DomainError::field("disc number", "must be positive"));
-        }
+        check_numbers(self.track_number, self.disc_number)?;
         if self
             .duration_ms
             .is_some_and(|duration| i64::try_from(duration).is_err())
@@ -103,6 +131,7 @@ impl NewTrack {
             track_number: self.track_number,
             disc_number: self.disc_number,
             duration_ms: self.duration_ms,
+            cover: self.cover,
             audio: AudioProperties {
                 codec: codec.to_owned(),
                 ..self.audio.clone()
@@ -128,6 +157,8 @@ pub struct Track {
     pub track_number: Option<u32>,
     pub disc_number: Option<u32>,
     pub duration_ms: Option<u64>,
+    /// The cover of its own picture, or else of its album.
+    pub cover: Option<ContentHash>,
     pub audio: AudioProperties,
     pub content_hash: ContentHash,
     pub size_bytes: u64,
@@ -142,6 +173,8 @@ pub struct AlbumSummary {
     pub artist: Option<String>,
     pub year: Option<i32>,
     pub track_count: u32,
+    /// The cover of its first track that has a picture.
+    pub cover: Option<ContentHash>,
 }
 
 /// An artist of at least one track, with the number of those tracks.
@@ -159,6 +192,10 @@ pub struct Playlist {
     pub created_at_ms: i64,
     pub updated_at_ms: i64,
     pub item_count: u32,
+    /// The cover the user chose, or else that of its first track.
+    pub cover: Option<ContentHash>,
+    /// Whether the user chose the cover.
+    pub own_cover: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -169,17 +206,63 @@ pub struct PlaylistItem {
     pub added_at_ms: i64,
 }
 
+/// An entry of a playlist together with its track.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlaylistTrack {
+    pub item: PlaylistItemId,
+    pub track: Track,
+}
+
+/// What adding to a playlist does when the playlist already holds some of the tracks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Duplicates {
+    /// Adds nothing, so the caller can ask first.
+    Refuse,
+    /// Adds only tracks that are not there yet, each once.
+    Skip,
+    Add,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AddedTracks {
+    pub items: Vec<PlaylistItemId>,
+    /// How many of the given tracks the playlist held before.
+    pub duplicates: usize,
+}
+
+/// A list of tracks the library can give, each in an order of its own.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TrackList {
+    All,
+    Album(AlbumId),
+    Artist(ArtistId),
+    Playlist(PlaylistId),
+    Search(SearchQuery),
+    /// The tracks that belong to no album.
+    NoAlbum,
+    /// The tracks that name no artist.
+    NoArtist,
+}
+
+/// How many tracks no album and no artist lists.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct UngroupedTracks {
+    pub no_album: u32,
+    pub no_artist: u32,
+}
+
 pub fn normalize_playlist_name(name: &str) -> Result<String, DomainError> {
     clean_text(name, "playlist name", MAX_PLAYLIST_NAME_CHARS)
 }
 
-/// Free text of a track, each kind with its own length limit.
+/// Free text that comes from a file or a folder, each kind with its own length limit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TextKind {
     /// A track or album title.
     Title,
     /// An artist name.
     Name,
+    PlaylistName,
 }
 
 impl TextKind {
@@ -187,12 +270,13 @@ impl TextKind {
         match self {
             Self::Title => MAX_TITLE_CHARS,
             Self::Name => MAX_NAME_CHARS,
+            Self::PlaylistName => MAX_PLAYLIST_NAME_CHARS,
         }
     }
 }
 
 /// Turns untrusted text, such as a tag or a file name, into text that `NewTrack::normalized`
-/// accepts: control characters become spaces, characters that are never part of a name are
+/// or `normalize_playlist_name` accepts: control characters become spaces, characters that are never part of a name are
 /// dropped, and the rest is trimmed and cut to the limit. `None` when nothing visible is left.
 pub fn storable_text(value: &str, kind: TextKind) -> Option<String> {
     let kept: String = value
@@ -265,6 +349,54 @@ fn is_invisible(c: char) -> bool {
         )
 }
 
+fn normalized_artists(names: &[String]) -> Result<Vec<String>, DomainError> {
+    let mut artists: Vec<String> = Vec::new();
+    let mut seen: HashSet<&str> = HashSet::new();
+    for artist in names {
+        let trimmed = artist.trim();
+        if trimmed.is_empty() || !seen.insert(trimmed) {
+            continue;
+        }
+        if artists.len() == MAX_ARTISTS {
+            return Err(DomainError::field("artists", "too many artists"));
+        }
+        artists.push(clean_text(trimmed, "artist", MAX_NAME_CHARS)?);
+    }
+    Ok(artists)
+}
+
+/// An album without a title is none.
+fn normalized_album(album: Option<&NewAlbum>) -> Result<Option<NewAlbum>, DomainError> {
+    let Some(album) = album.filter(|album| !album.title.trim().is_empty()) else {
+        return Ok(None);
+    };
+    Ok(Some(NewAlbum {
+        title: clean_text(&album.title, "album", MAX_TITLE_CHARS)?,
+        artist: match album.artist.as_deref().map(str::trim) {
+            Some(name) if !name.is_empty() => {
+                Some(clean_text(name, "album artist", MAX_NAME_CHARS)?)
+            }
+            _ => None,
+        },
+        year: match album.year {
+            Some(year) if !(0..=9999).contains(&year) => {
+                return Err(DomainError::field("year", "out of range"));
+            }
+            year => year,
+        },
+    }))
+}
+
+fn check_numbers(track: Option<u32>, disc: Option<u32>) -> Result<(), DomainError> {
+    if track == Some(0) {
+        return Err(DomainError::field("track number", "must be positive"));
+    }
+    if disc == Some(0) {
+        return Err(DomainError::field("disc number", "must be positive"));
+    }
+    Ok(())
+}
+
 fn clean_text(value: &str, field: &'static str, max_chars: usize) -> Result<String, DomainError> {
     let trimmed = value.trim();
     if trimmed.chars().count() > max_chars {
@@ -302,6 +434,7 @@ mod tests {
             track_number: Some(1),
             disc_number: None,
             duration_ms: Some(1000),
+            cover: None,
             audio: AudioProperties {
                 container: AudioContainer::Flac,
                 codec: " flac ".into(),

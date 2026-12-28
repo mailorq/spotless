@@ -23,6 +23,19 @@ describe("player commands", () => {
     expect(invokeMock).toHaveBeenCalledWith("player_move", { entryId: 7, to: 2 });
   });
 
+  it("plays a list by its kind and id, from a track or from the start", async () => {
+    await player.playList({ kind: "playlist", id: "pl-1" }, { position: 7, trackId: "a" });
+    await player.playList({ kind: "all" }, null);
+    await player.playList({ kind: "noAlbum" }, null);
+    expect(invokeMock.mock.calls).toEqual([
+      ["player_play_list", { source: { kind: "playlist", id: "pl-1" }, from: { position: 7, trackId: "a" } }],
+      ["player_play_list", { source: { kind: "all" }, from: null }],
+      ["player_play_list", { source: { kind: "noAlbum" }, from: null }],
+    ]);
+    invokeMock.mockRejectedValueOnce("listChanged");
+    await expect(player.playList({ kind: "all" }, null)).rejects.toBe("listChanged");
+  });
+
   it("clamps volume and seek values before sending them", async () => {
     await player.setVolume(3);
     await player.setVolume(-1);

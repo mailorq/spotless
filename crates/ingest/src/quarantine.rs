@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 /// The directory where files wait while they are checked. Every import works in a
 /// directory of its own, named by a fresh UUID, that is removed when the import ends.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Quarantine {
     root: PathBuf,
 }
@@ -42,6 +42,11 @@ impl Quarantine {
         let path = self.root.join(Uuid::now_v7().to_string());
         fs::create_dir(&path)?;
         Ok(JobDir { path })
+    }
+
+    /// Fails when the directory is gone.
+    pub(crate) fn ensure_present(&self) -> io::Result<()> {
+        fs::symlink_metadata(&self.root).map(drop)
     }
 }
 

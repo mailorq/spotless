@@ -26,12 +26,12 @@ pub enum StorageError {
     SchemaTooNew { found: i64, supported: i64 },
     #[error("a library directory is a link or not a directory: {0}")]
     UnsafeDirectory(PathBuf),
+    #[error("the caller cancelled the change")]
+    Cancelled,
     #[error("{0} not found")]
     NotFound(&'static str),
     #[error("invalid input: {0}")]
     Invalid(#[from] DomainError),
-    #[error("position {position} is outside the playlist of length {len}")]
-    PositionOutOfRange { position: usize, len: usize },
     #[error("the playlist would exceed {0} items")]
     PlaylistTooLarge(usize),
     #[error("a pool entry with this name is not a regular file: {0}")]
@@ -63,6 +63,29 @@ impl StorageError {
             _ => false,
         }
     }
+
+    /// The database cannot be used as it is, whatever is done to the folder or the volume.
+    pub fn is_damage(&self) -> bool {
+        match self {
+            Self::DatabaseCorrupt
+            | Self::DatabaseMissing { .. }
+            | Self::ForeignDatabase
+            | Self::SchemaMismatch => true,
+            Self::Sqlite(rusqlite::Error::SqliteFailure(error, _)) => matches!(
+                error.code,
+                rusqlite::ErrorCode::DatabaseCorrupt | rusqlite::ErrorCode::NotADatabase
+            ),
+            _ => false,
+        }
+    }
+
+    /// The extended result code when SQLite failed. Its text may hold a path or a stored value.
+    pub fn sqlite_code(&self) -> Option<i32> {
+        match self {
+            Self::Sqlite(rusqlite::Error::SqliteFailure(error, _)) => Some(error.extended_code),
+            _ => None,
+        }
+    }
 }
 
 pub(crate) fn io_error(path: &Path) -> impl FnOnce(io::Error) -> StorageError + '_ {
@@ -87,6 +110,8 @@ mod tests {
             None,
         ));
         assert!(database.is_disk_full());
+        assert_eq!(database.sqlite_code(), Some(rusqlite::ffi::SQLITE_FULL));
+        assert_eq!(pool.sqlite_code(), None);
         assert!(!io_error(Path::new("x"))(io::ErrorKind::NotFound.into()).is_disk_full());
         assert!(!StorageError::LibraryLocked.is_disk_full());
     }

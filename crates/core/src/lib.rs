@@ -8,6 +8,8 @@ mod job;
 mod media;
 mod model;
 mod player;
+mod search;
+mod source;
 mod url_policy;
 
 pub use backoff::jittered_backoff;
@@ -22,8 +24,11 @@ pub use job::{
 };
 pub use media::{AudioContainer, AudioProperties};
 pub use model::{
-    AlbumRef, AlbumSummary, ArtistSummary, MAX_TRACK_ARTISTS, NewAlbum, NewTrack, Playlist,
-    PlaylistItem, TextKind, Track, normalize_playlist_name, storable_text,
+    AddedTracks, AlbumRef, AlbumSummary, AlbumUpdate, ArtistSummary, Duplicates, MAX_TRACK_ARTISTS,
+    NewAlbum, NewTrack, Playlist, PlaylistItem, PlaylistTrack, TagUpdate, TextKind, Track,
+    TrackList, UngroupedTracks, normalize_playlist_name, storable_text,
 };
 pub use player::{PlaybackStatus, RepeatMode, Volume};
+pub use search::{FoldedText, MAX_QUERY_CHARS, Relevance, SearchQuery, WordSet};
+pub use source::{SourceError, SourceItem, TrackSource};
 pub use url_policy::{MAX_URL_LEN, UrlError, check_url, is_public_address};

@@ -1,0 +1,10 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <rect width="1024" height="1024" rx="224" fill="#0a0908"/>
+  <g fill="#ffc845">
+    <rect x="238" y="176" width="104" height="560" rx="52"/>
+    <rect x="386" y="372" width="104" height="440" rx="52"/>
+    <rect x="534" y="232" width="104" height="616" rx="52"/>
+    <rect x="682" y="300" width="104" height="308" rx="52"/>
+  </g>
+</svg>

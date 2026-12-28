@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { findViolations, isAllowed } from "./licenses.mjs";
 
 describe("isAllowed", () => {
-  it.each(["MIT", "Apache-2.0", "(MIT OR Apache-2.0)", "MIT OR GPL-3.0", "(MIT AND Zlib)"])(
+  it.each(["MIT", "Apache-2.0", "(MIT OR Apache-2.0)", "MIT OR GPL-3.0", "(MIT AND Zlib)", "OFL-1.1"])(
     "accepts %s",
     (expression) => {
       expect(isAllowed(expression)).toBe(true);

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { mockConvertFileSrc } from "@tauri-apps/api/mocks";
 import { act, fireEvent, render, screen } from "@testing-library/react";
+import { useKeptFocus } from "../../app/keptFocus";
 import { useLocaleStore } from "../../i18n";
 import { player, type PlayerState } from "../../ipc/player";
 import { useLibraryStore } from "../../state/library";
@@ -36,6 +38,7 @@ function renderBar() {
 describe("PlayerBar", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockConvertFileSrc("windows");
     for (const command of [
       player.toggle,
       player.next,
@@ -68,6 +71,7 @@ describe("PlayerBar", () => {
             bitrateKbps: null,
             sampleRateHz: 44100,
             lossless: true,
+            cover: "c1",
           },
         ],
       ]),
@@ -75,8 +79,9 @@ describe("PlayerBar", () => {
   });
 
   it("shows the current track and sends the transport commands", () => {
-    renderBar();
+    const { container } = renderBar();
     expect(screen.getByText("Morning")).toBeInTheDocument();
+    expect(container.querySelector(".cover img")).toHaveAttribute("src", "http://cover.localhost/c1-small");
     expect(screen.getByText("A, B")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Pause" }));
     fireEvent.click(screen.getByRole("button", { name: "Next track" }));
@@ -109,7 +114,11 @@ describe("PlayerBar", () => {
   it("follows position updates", () => {
     renderBar();
     act(() => usePositionStore.setState({ positionMs: 125_000, durationMs: 200_000 }));
-    expect(screen.getByRole("slider", { name: "Position" })).toHaveAttribute("aria-valuetext", "2:05 of 3:20");
+    const slider = screen.getByRole("slider", { name: "Position" });
+    expect(slider).toHaveAttribute("aria-valuetext", "2:05 of 3:20");
+    expect(slider.style.getPropertyValue("--fill")).toBe("0.625");
+    act(() => usePositionStore.setState({ positionMs: 0, durationMs: null }));
+    expect(slider.style.getPropertyValue("--fill")).toBe("0");
   });
 
   it("sets the volume", () => {
@@ -126,6 +135,18 @@ describe("PlayerBar", () => {
     expect(screen.getByRole("status")).toHaveTextContent("No audio output device is available");
     expect(screen.getByRole("button", { name: "Play" })).toBeDisabled();
     expect(screen.getByText("Nothing is playing")).toBeInTheDocument();
+  });
+
+  it("keeps the focus in the player when the playback ends and disables the button that had it", async () => {
+    function Player() {
+      useKeptFocus();
+      return <PlayerBar queueOpen={false} onToggleQueue={() => {}} />;
+    }
+    render(<Player />);
+    act(() => screen.getByRole("button", { name: "Previous track" }).focus());
+    await act(async () => usePlayerStore.setState({ state: { ...playing, status: "stopped", current: null }, queue: null }));
+    expect(screen.getByRole("button", { name: "Previous track" })).toBeDisabled();
+    expect(screen.getByRole("region", { name: "Player" })).toHaveFocus();
   });
 
   it("keeps play and next available when a finished queue still holds entries", () => {
@@ -195,20 +216,6 @@ describe("PlayerBar", () => {
     }
   });
 
-  it("describes the volume with the right Russian plural form", () => {
-    useLocaleStore.setState({ locale: "ru" });
-    for (const [volume, text] of [
-      [0.21, "21 процент"],
-      [0.22, "22 процента"],
-      [0.25, "25 процентов"],
-    ] as const) {
-      usePlayerStore.setState({ state: { ...playing, volume } });
-      const { unmount } = renderBar();
-      expect(screen.getByRole("slider", { name: "Громкость" })).toHaveAttribute("aria-valuetext", text);
-      unmount();
-    }
-  });
-
   it("labels every icon button and shows the name as a tooltip", () => {
     renderBar();
     for (const name of ["Shuffle", "Previous track", "Pause", "Next track", "Repeat is off", "Show the queue"]) {
@@ -232,12 +239,5 @@ describe("PlayerBar", () => {
     fireEvent.click(button);
     fireEvent.pointerDown(document.body);
     expect(screen.queryByRole("slider", { name: "Volume" })).not.toBeInTheDocument();
-  });
-
-  it("translates the controls", () => {
-    useLocaleStore.setState({ locale: "ru" });
-    renderBar();
-    expect(screen.getByRole("button", { name: "Пауза" })).toBeInTheDocument();
-    expect(screen.getByRole("slider", { name: "Позиция" })).toHaveAttribute("aria-valuetext", "1:01 из 3:20");
   });
 });

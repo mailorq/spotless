@@ -1,141 +1,71 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { type KeyboardEvent, useEffect, useRef, useState } from "react";
-import { type Layout, useLayout } from "./app/layout";
-import { Preferences } from "./app/Preferences";
-import { useShortcuts } from "./app/shortcuts";
+import { useEffect } from "react";
+import { Guard } from "./app/Guard";
+import { useKeptFocus } from "./app/keptFocus";
+import { useNoPinch } from "./app/noPinch";
+import { Shell } from "./app/Shell";
 import { applyTheme, useThemeStore } from "./app/theme";
-import { ImportButton } from "./features/import/ImportButton";
-import { ImportDialog } from "./features/import/ImportDialog";
-import { LibraryPanel } from "./features/library/LibraryPanel";
-import { TrackList } from "./features/library/TrackList";
-import { PlayerBar } from "./features/player/PlayerBar";
-import { QueuePanel } from "./features/queue/QueuePanel";
+import { TitleBar } from "./app/TitleBar";
+import { FirstRun } from "./features/setup/FirstRun";
+import { UpdateDialog } from "./features/updates/UpdateDialog";
+import { UpdateAnnouncement, UpdateNotice } from "./features/updates/UpdateNotice";
 import { useLocaleStore, useT } from "./i18n";
-import { connectLibrary } from "./state/browse";
-import { connectImport } from "./state/import";
-import { connectPlayer } from "./state/player";
-import { Icon } from "./ui/Icon";
+import { useLocationStore } from "./state/location";
+import { connectUpdates } from "./state/updates";
+import { connectWindow } from "./state/window";
 
-const CONNECTIONS = [connectPlayer, connectLibrary, connectImport];
-
-/** Follows the Rust side; a connection that resolves after the unmount is stopped at once. */
-function useConnections() {
-  useEffect(() => {
-    let cancelled = false;
-    const stops: Array<() => void> = [];
-    for (const connect of CONNECTIONS) {
-      connect()
-        .then((stop) => (cancelled ? stop() : stops.push(stop)))
-        .catch(() => {});
-    }
-    return () => {
-      cancelled = true;
-      stops.forEach((stop) => stop());
-    };
-  }, []);
-}
-
-function focusFirst(selector: string) {
-  document.querySelector<HTMLElement>(selector)?.focus();
-}
-
-export function App() {
+/** A quiet screen for the moment before the Rust side says where the library is. */
+function Starting() {
   const { t } = useT();
-  const layout = useLayout();
-  // A choice holds for the layout it was made in; the queue starts open only beside the list.
-  const [queueChoice, setQueueChoice] = useState<{ open: boolean; layout: Layout } | null>(null);
-  const queueOpen = queueChoice?.layout === layout ? queueChoice.open : layout === "wide";
-  const [drawerChoice, setDrawerChoice] = useState(false);
-  const drawerOpen = layout === "narrow" && drawerChoice;
-  const focusAfterOpen = useRef<string | null>(null);
-  useShortcuts();
-  useConnections();
+  return (
+    <p className="visually-hidden" role="status">
+      {t("setup.loading")}
+    </p>
+  );
+}
+
+/**
+ * Asks where the library is. The main screen, and with it every connection to the library,
+ * the player, the import and ffmpeg, starts only once a library is open. Updates need no library
+ * and are offered on every screen.
+ */
+export function App() {
+  const location = useLocationStore((store) => store.location);
+  const loadError = useLocationStore((store) => store.loadError);
+  useKeptFocus();
+  useNoPinch();
 
   useEffect(() => {
     applyTheme(useThemeStore.getState().theme);
     document.documentElement.lang = useLocaleStore.getState().locale;
+    void useLocationStore.getState().load();
+    const connected = connectWindow();
+    const updates = connectUpdates().catch(() => () => {});
+    return () => {
+      void connected.then((stop) => stop());
+      void updates.then((stop) => stop());
+    };
   }, []);
 
-  useEffect(() => {
-    if (focusAfterOpen.current) {
-      focusFirst(focusAfterOpen.current);
-      focusAfterOpen.current = null;
-    }
-  });
-
-  const toggleQueue = () => {
-    if (!queueOpen && layout !== "wide") focusAfterOpen.current = "#queue-panel";
-    setQueueChoice({ open: !queueOpen, layout });
-  };
-  const closeQueue = () => {
-    setQueueChoice({ open: false, layout });
-    focusFirst("#queue-toggle");
-  };
-  const toggleDrawer = () => {
-    if (!drawerOpen) focusAfterOpen.current = '#library-panel [role="option"][tabindex="0"]';
-    setDrawerChoice(!drawerOpen);
-  };
-  const onPanelKey = (event: KeyboardEvent<HTMLElement>) => {
-    if (drawerOpen && event.key === "Escape") {
-      event.preventDefault();
-      setDrawerChoice(false);
-      focusFirst("#library-toggle");
-    }
-  };
-
   return (
-    <div className="shell" data-layout={layout}>
-      <a
-        className="skip-link"
-        href="#main"
-        onClick={(event) => {
-          event.preventDefault();
-          const row = document.querySelector<HTMLElement>('#main [role="row"][tabindex="0"]');
-          (row ?? document.getElementById("main"))?.focus();
-        }}
-      >
-        {t("app.skip")}
-      </a>
-      <header className="shell__header">
-        {layout === "narrow" && (
-          <button
-            id="library-toggle"
-            type="button"
-            className="icon-button"
-            aria-label={drawerOpen ? t("nav.close") : t("nav.open")}
-            title={drawerOpen ? t("nav.close") : t("nav.open")}
-            aria-expanded={drawerOpen}
-            aria-controls="library-panel"
-            onClick={toggleDrawer}
-          >
-            <Icon name="library" />
-          </button>
-        )}
-        <h1 className="shell__title">{t("app.title")}</h1>
-        <div className="shell__actions">
-          <ImportButton compact={layout === "narrow"} />
-          <Preferences />
+    <Guard>
+      {location?.state === "open" ? (
+        <Shell />
+      ) : (
+        <div className="screen">
+          <TitleBar />
+          {location === null && loadError === null ? (
+            <Starting />
+          ) : (
+            <>
+              <UpdateNotice />
+              <FirstRun />
+            </>
+          )}
         </div>
-      </header>
-      <nav
-        id="library-panel"
-        className={drawerOpen ? "shell__nav shell__nav--open" : "shell__nav"}
-        aria-label={t("nav.library")}
-        inert={layout === "narrow" && !drawerOpen}
-        onKeyDown={onPanelKey}
-      >
-        <LibraryPanel
-          collapsed={layout === "medium"}
-          onNavigate={layout === "narrow" ? () => setDrawerChoice(false) : undefined}
-        />
-      </nav>
-      {drawerOpen && <div className="scrim" aria-hidden="true" onClick={() => setDrawerChoice(false)} />}
-      <main id="main" className="shell__main" tabIndex={-1}>
-        <TrackList />
-      </main>
-      {queueOpen && <QueuePanel onDismiss={layout === "wide" ? undefined : closeQueue} />}
-      <PlayerBar queueOpen={queueOpen} onToggleQueue={toggleQueue} compact={layout === "narrow"} />
-      <ImportDialog />
-    </div>
+      )}
+      <UpdateAnnouncement />
+      <UpdateDialog />
+    </Guard>
   );
 }

@@ -1,23 +1,40 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// A release has no terminal, so what goes wrong is told to the journal.
+#![deny(clippy::print_stderr, clippy::print_stdout)]
+
 mod commands;
+mod covers;
+mod dialogs;
 mod import;
 mod ipc;
+mod journal;
+mod listening;
+mod location;
 mod media_keys;
+mod playlists;
+mod search;
+mod slot;
+mod tools;
+mod updates;
 
-use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use spotless_audio::{Event, OnEvent, Player, ResolveTrack};
-use spotless_storage::{Library, StorageError};
+use spotless_core::PlaybackStatus;
+use spotless_storage::StorageError;
 use tauri::plugin::{Builder as PluginBuilder, TauriPlugin};
 use tauri::webview::{PermissionResponse, WebviewWindowBuilder};
 use tauri::{AppHandle, Emitter, Manager, Url};
 
 use crate::commands::AppState;
 use crate::import::Imports;
-use crate::ipc::{CommandError, Snapshot};
+use crate::ipc::Snapshot;
+use crate::listening::{Change, Listening};
+use crate::location::{Location, SharedLibrary};
 use crate::media_keys::MediaKeys;
+use crate::tools::Tools;
+use crate::updates::Updates;
 
 const DEV_SERVER_PORT: u16 = 1420;
 
@@ -46,30 +63,14 @@ fn navigation_guard<R: tauri::Runtime>() -> TauriPlugin<R> {
         .build()
 }
 
-/// Opens the library in the local application data folder, creating it on first start. The
-/// roaming folder is not used: a roaming profile would copy the media files and the database
-/// between machines.
-fn open_library(root: &Path) -> Result<Library, StorageError> {
-    match Library::open(root) {
-        Err(StorageError::NotALibrary) => Library::create(root),
-        result => result,
-    }
-}
-
-/// The code the webview shows for a library that could not be opened.
-fn open_failure(error: &StorageError) -> CommandError {
-    match error {
-        StorageError::LibraryLocked => CommandError::LibraryLocked,
-        StorageError::SchemaTooNew { .. } => CommandError::LibraryTooNew,
-        _ => CommandError::LibraryUnavailable,
-    }
-}
-
-fn resolver(library: Option<Arc<Library>>) -> ResolveTrack {
+fn resolver(library: Arc<SharedLibrary>) -> ResolveTrack {
     Box::new(move |id| {
-        let library = library.as_ref()?;
-        let track = library.track(id).ok()??;
-        let path = library.track_path(id).ok()??;
+        let unread = |error: &StorageError| {
+            journal::failed("a track to play could not be looked up", error);
+        };
+        let library = library.opened()?;
+        let track = library.track(id).inspect_err(unread).ok()??;
+        let path = library.track_path(id).inspect_err(unread).ok()??;
         Some((path, track.audio.container))
     })
 }
@@ -91,12 +92,17 @@ fn event_forwarder(
     app: AppHandle,
     snapshot: Arc<Mutex<Snapshot>>,
     media_keys: Option<MediaKeys>,
-    library: Option<Arc<Library>>,
+    library: Arc<SharedLibrary>,
+    listening: Listening,
 ) -> OnEvent {
     Box::new(move |event| {
         let mut latest = snapshot.lock().unwrap_or_else(PoisonError::into_inner);
         let _ = match event {
             Event::State(state) => {
+                listening.note(Change::State {
+                    repeat: state.repeat.into(),
+                    playing: state.status == PlaybackStatus::Playing,
+                });
                 let state = ipc::state(&state);
                 let position = overlay_position(&latest, &state);
                 latest.state = Some(state.clone());
@@ -104,11 +110,23 @@ fn event_forwarder(
                 // media controls while holding it.
                 drop(latest);
                 if let Some(media_keys) = &media_keys {
-                    media_keys.update(&state, Duration::from_millis(position), library.as_deref());
+                    media_keys.update(
+                        &state,
+                        Duration::from_millis(position),
+                        library.opened().map(Arc::as_ref),
+                    );
                 }
                 app.emit("player://state", state)
             }
+            Event::Contents(contents) => {
+                listening.note(Change::Contents(contents));
+                Ok(())
+            }
             Event::Queue(view) => {
+                listening.note(Change::Current {
+                    cursor: view.cursor,
+                    entry: view.current.map(|entry| entry.id),
+                });
                 let queue = ipc::queue(&view);
                 latest.queue = Some(queue.clone());
                 app.emit("player://queue", queue)
@@ -118,6 +136,10 @@ fn event_forwarder(
                     position_ms: ipc::millis(position),
                     duration_ms: duration.map(ipc::millis),
                 };
+                listening.note(Change::Position {
+                    position_ms: position.position_ms,
+                    duration_ms: position.duration_ms,
+                });
                 latest.position = Some(position);
                 // The media key handler reads the snapshot too, as for the state event.
                 drop(latest);
@@ -141,53 +163,85 @@ fn create_main_window(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>
         .iter()
         .find(|window| window.label == "main")
         .ok_or("the main window is not configured")?;
-    WebviewWindowBuilder::from_config(app.handle(), config)?
+    let window = WebviewWindowBuilder::from_config(app.handle(), config)?
         .on_permission_request(|_, _| PermissionResponse::Deny)
-        .on_download(|_, _| false)
-        .build()?;
+        .on_download(|_, _| false);
+    // The header of the page is the top of the window, see `windowFrame` in src/ipc/window.ts.
+    #[cfg(windows)]
+    let window = window.decorations(false);
+    #[cfg(target_os = "macos")]
+    let window = window
+        .title_bar_style(tauri::TitleBarStyle::Overlay)
+        .hidden_title(true);
+    window.build()?;
     Ok(())
 }
 
 fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    journal::start(app.handle());
     create_main_window(app)?;
-    let library = match app.path().app_local_data_dir() {
-        Ok(dir) => open_library(&dir.join("library"))
-            .map(Arc::new)
-            .map_err(|error| {
-                eprintln!("the library could not be opened: {error}");
-                open_failure(&error)
-            }),
-        Err(error) => {
-            eprintln!("the local application data folder is unknown: {error}");
-            Err(CommandError::LibraryUnavailable)
-        }
-    };
-    let opened = library.as_ref().ok().cloned();
+    // The roaming folder is not used: a roaming profile would copy the settings, which name a
+    // folder of this computer.
+    let data_dir = app
+        .path()
+        .app_local_data_dir()
+        .inspect_err(|error| journal::failed("the local application data folder is unknown", error))
+        .ok();
+    let location = Location::new(data_dir.as_deref());
+    let library = Arc::new(SharedLibrary::default());
+    let listening = Listening::start(data_dir.as_deref());
     let snapshot = Arc::new(Mutex::new(Snapshot::default()));
     let media_keys = MediaKeys::create(app.handle());
     let player = Player::start(
-        resolver(opened.clone()),
+        resolver(Arc::clone(&library)),
         event_forwarder(
             app.handle().clone(),
             Arc::clone(&snapshot),
             media_keys,
-            opened,
+            Arc::clone(&library),
+            listening.clone(),
         ),
     )
-    .inspect_err(|error| eprintln!("the player could not be started: {error}"))
+    .inspect_err(|error| journal::failed("the player could not be started", error))
     .ok();
-    let imports = Imports::new(library.as_deref().ok());
-    app.manage(AppState::new(player, library, snapshot, imports));
+    let tools = Tools::new(data_dir.as_deref());
+    app.manage(Updates::new(data_dir.as_deref()));
+    let opened = location.start();
+    let state = AppState::new(
+        player,
+        library,
+        location,
+        snapshot,
+        Imports::new(),
+        tools,
+        listening,
+    );
+    match opened {
+        Ok(opened) => {
+            // A new state has no library yet, so binding cannot fail.
+            let _ = state.bind(opened);
+        }
+        Err(missing) => state.library.miss(missing),
+    }
+    app.manage(state);
+    let app = app.handle().clone();
+    tauri::async_runtime::spawn(async move { tools::look(&app).await });
     Ok(())
 }
 
 pub fn run() {
-    let app = tauri::Builder::default()
-        .plugin(navigation_guard())
+    journal::watch_panics();
+    let builder = tauri::Builder::default().plugin(navigation_guard());
+    // Its own commands are not granted to the window; updates.rs is the only way to it.
+    #[cfg(windows)]
+    let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+    let app = builder
+        .register_asynchronous_uri_scheme_protocol(covers::SCHEME, covers::serve)
         .setup(setup)
         .invoke_handler(tauri::generate_handler![
             commands::player_snapshot,
             commands::player_play_tracks,
+            commands::player_play_list,
             commands::player_pause,
             commands::player_resume,
             commands::player_toggle,
@@ -204,14 +258,44 @@ pub fn run() {
             commands::player_move,
             commands::player_clear,
             commands::library_tracks,
+            commands::library_tracks_by_id,
             commands::library_albums,
             commands::library_artists,
             commands::library_album_tracks,
             commands::library_artist_tracks,
+            commands::library_groups,
+            commands::library_group_tracks,
+            commands::library_track_details,
+            search::library_search,
+            search::library_search_tracks,
+            playlists::playlist_list,
+            playlists::playlist_tracks,
+            playlists::playlist_create,
+            playlists::playlist_rename,
+            playlists::playlist_delete,
+            playlists::playlist_add,
+            playlists::playlist_remove,
+            playlists::playlist_move,
+            covers::playlist_choose_cover,
+            covers::playlist_remove_cover,
+            location::library_location,
+            location::library_suggest,
+            location::library_choose_folder,
+            location::library_use,
+            location::library_retry,
             import::import_choose_folder,
             import::import_scan,
             import::import_start,
             import::import_cancel,
+            tools::tools_status,
+            tools::tools_download,
+            tools::tools_pick_archive,
+            tools::tools_cancel,
+            updates::update_check,
+            updates::update_install,
+            updates::update_cancel,
+            updates::update_open_page,
+            journal::log_open_folder,
         ])
         .build(tauri::generate_context!())
         .expect("failed to start the application");
@@ -253,6 +337,8 @@ mod tests {
             assert!(!allowed("tauri://localhost:81/", dev));
             assert!(!allowed("http://user:pass@tauri.localhost/", dev));
             assert!(!allowed("http://127.0.0.1:8765@tauri.localhost/", dev));
+            assert!(!allowed("http://cover.localhost/x", dev));
+            assert!(!allowed("cover://localhost/x", dev));
             assert!(!allowed("about:blank", dev));
             assert!(!allowed("about:srcdoc", dev));
             assert!(!allowed("file:///C:/Windows/win.ini", dev));
@@ -266,8 +352,8 @@ mod tests {
     fn shutdown_writes_the_log_into_the_database_and_stops_the_player() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("library");
-        let library = Arc::new(Library::create(&root).unwrap());
-        library.create_playlist("Mix").unwrap();
+        let library = spotless_storage::Library::create(&root).unwrap();
+        library.create_playlist("Mix", &[]).unwrap();
         let wal =
             || std::fs::metadata(root.join("library.db-wal")).map_or(0, |metadata| metadata.len());
         assert!(wal() > 0, "the commit is still in the log");
@@ -275,10 +361,14 @@ mod tests {
         let player = Player::start(Box::new(|_| None), Box::new(|_| {})).unwrap();
         let state = AppState::new(
             Some(player),
-            Ok(Arc::clone(&library)),
+            Arc::new(SharedLibrary::default()),
+            Location::new(None),
             Arc::new(Mutex::new(Snapshot::default())),
-            Imports::new(None),
+            Imports::new(),
+            Tools::new(None),
+            Listening::start(None),
         );
+        state.bind(library).unwrap();
         assert_eq!(state.send(spotless_audio::Command::Pause), Ok(()));
         state.shutdown();
         assert_eq!(wal(), 0);
@@ -290,22 +380,19 @@ mod tests {
     }
 
     #[test]
-    fn the_reason_a_library_did_not_open_has_its_own_code() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().join("library");
-        let _held = Library::create(&root).unwrap();
-        let locked = open_library(&root).err().unwrap();
-        assert_eq!(open_failure(&locked), CommandError::LibraryLocked);
-
-        let too_new = StorageError::SchemaTooNew {
-            found: 99,
-            supported: 1,
-        };
-        assert_eq!(open_failure(&too_new), CommandError::LibraryTooNew);
-        assert_eq!(
-            open_failure(&StorageError::DatabaseCorrupt),
-            CommandError::LibraryUnavailable
+    fn shutdown_cancels_the_download_of_an_update() {
+        let state = AppState::new(
+            None,
+            Arc::new(SharedLibrary::default()),
+            Location::new(None),
+            Arc::new(Mutex::new(Snapshot::default())),
+            Imports::new(),
+            Tools::new(None),
+            Listening::start(None),
         );
+        let download = state.updating.begin().unwrap();
+        state.shutdown();
+        assert!(download.cancel.is_cancelled());
     }
 
     #[test]

@@ -16,16 +16,28 @@ describe("library commands", () => {
 
   it("asks for pages with the names the Rust commands take", async () => {
     await library.tracks(500, 1000);
+    await library.tracksById(["t-2", "t-1"]);
     await library.albums(50, 0);
     await library.artists(50, 50);
     await library.albumTracks("al-1", 500, 0);
     await library.artistTracks("ar-1", 500, 500);
+    await library.search("blue train", 24);
+    await library.searchTracks("blue train", 500, 1000);
+    await library.groups();
+    await library.groupTracks("noArtist", 500, 500);
+    await library.trackFacts("t-1");
     expect(invokeMock.mock.calls).toEqual([
       ["library_tracks", { limit: 500, offset: 1000 }],
+      ["library_tracks_by_id", { trackIds: ["t-2", "t-1"] }],
       ["library_albums", { limit: 50, offset: 0 }],
       ["library_artists", { limit: 50, offset: 50 }],
       ["library_album_tracks", { album: "al-1", limit: 500, offset: 0 }],
       ["library_artist_tracks", { artist: "ar-1", limit: 500, offset: 500 }],
+      ["library_search", { query: "blue train", limit: 24 }],
+      ["library_search_tracks", { query: "blue train", limit: 500, offset: 1000 }],
+      ["library_groups", undefined],
+      ["library_group_tracks", { group: "noArtist", limit: 500, offset: 500 }],
+      ["library_track_details", { track: "t-1" }],
     ]);
   });
 

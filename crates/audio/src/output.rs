@@ -10,6 +10,7 @@ use crate::source::PlaybackSource;
 /// Where playback sources are mixed and played. The engine owns it on its own thread.
 pub(crate) trait Output {
     fn sample_rate(&self) -> NonZero<u32>;
+    fn channels(&self) -> NonZero<u16>;
     fn play(&self, source: PlaybackSource);
 }
 
@@ -66,6 +67,10 @@ impl DeviceOutput {
 impl Output for DeviceOutput {
     fn sample_rate(&self) -> NonZero<u32> {
         self.sink.config().sample_rate()
+    }
+
+    fn channels(&self) -> NonZero<u16> {
+        self.sink.config().channel_count()
     }
 
     fn play(&self, source: PlaybackSource) {

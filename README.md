@@ -1,80 +1,82 @@
-# Spotless
+<p align="center">
+  <img src="assets/app-icon.svg" width="112" alt="">
+</p>
 
-Lightweight open-source desktop audio player and importer for a local, offline-first music library.
+<h1 align="center">Spotless</h1>
 
-Status: early development. Implemented: the workspace and CI, the library storage layer (database, file pool, playlists), the audio engine (decoding of FLAC, MP3, AAC, ALAC and Vorbis, queue, shuffle and repeat, seek, volume, output device handling), a player interface (track list, queue, transport controls, light and dark themes, Russian and English), and the checking pipeline for incoming files (container detection, ffprobe rules, remux into a clean container, decode check). The pipeline is not connected to the interface yet, and no build of ffmpeg ships with the application, so the library is filled only through the storage API. Everything else under "Design goals" is not implemented yet.
+<p align="center">
+  A desktop player for the music files you already own.<br>
+  It works without a network, has no accounts and sends nothing about you anywhere.
+</p>
 
-## Design goals (mostly not implemented yet)
+<p align="center">
+  <a href="LICENSE"><img alt="License: GPL-3.0-or-later" src="https://img.shields.io/badge/license-GPL--3.0--or--later-2f6f4f"></a>
+  <img alt="Windows 10 and 11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-2b5797">
+  <a href="https://github.com/mailorq/spotless/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/mailorq/spotless/actions/workflows/ci.yml/badge.svg?branch=main"></a>
+</p>
 
-- Offline-first: playback, search and library management work without a network. The network is meant to be used only for import, metadata lookup and updates.
-- No telemetry, no accounts, no server component. This describes the application's own code; the operating system's web component (WebView2 on Windows, WebKit elsewhere) is outside the project's control.
-- Local library: a SQLite database plus a content-addressed file pool (implemented). Playlists are references to tracks, so a track added to many playlists is stored once. A library must be kept on a local disk: network shares and cloud-synchronized folders are not supported.
-- Spotify and Apple Music links are meant to be used only to read track lists. The project's own code does not download or record audio from them and does not decrypt DRM-protected content. See [DISCLAIMER.md](DISCLAIMER.md).
+<p align="center">
+  <a href="docs/user-guide.md">User guide</a> |
+  <a href="https://github.com/mailorq/spotless/releases">Releases</a> |
+  <a href="CONTRIBUTING.md">Contributing</a> |
+  <a href="docs/README.md">Documentation</a>
+</p>
 
-## Stack
+![The albums of a library with the queue and the player](docs/screenshots/library.webp)
 
-Tauri v2, Rust workspace, React and TypeScript frontend. `ffmpeg` and `ffprobe` run as independent sidecar binaries that are checked against pinned hashes before they start; `yt-dlp` is planned the same way.
+## Features
 
-## Layout
+- **Your files, your library.** Import folders of MP3, FLAC, Ogg, WAV, MP4/M4A and Matroska files. Every file is checked before it enters, and the files in your folder are only read.
+- **The sound as it is.** By default the audio stays exactly as it is in the file. Converting to MP3 is a choice you make, with the loss stated.
+- **Albums, artists, playlists.** A wall of covers, playlists you reorder by dragging, and covers from the files or your own pictures.
+- **Search as you type.** Tracks, albums, artists and playlists. Case, accents and word order do not matter.
+- **A queue you can see.** Play next, add to queue, shuffle and repeat.
+- **Easy to live with.** Light and dark themes, colours taken from the cover, panels you can resize, and every action from the keyboard.
+- **Media keys and the system player** on Windows.
+- **Updates when you choose.** Spotless says when a newer release is out; nothing is downloaded until you click.
 
-| Path | Purpose |
-|---|---|
-| `crates/core` | Domain types and validation, no I/O |
-| `crates/audio` | Playback engine, queue, decoding, resampling, output device |
-| `crates/ingest` | Quarantine, container detection, ffprobe rules, remux or conversion, result checks |
-| `crates/metadata` | Source resolving, track matching, tags, cover art (empty) |
-| `crates/sidecar` | Lookup, hash check and constrained execution of ffmpeg and ffprobe |
-| `crates/storage` | SQLite library database, content-addressed file pool, playlists, library lock |
-| `src-tauri` | Tauri adapter: commands, events, window, navigation guard, media keys (Windows) |
-| `src` | React frontend: track list, queue, player bar, themes, translations |
-| `docs/decisions` | Decision records with sources |
+<table>
+  <tr>
+    <td width="50%"><img alt="An album with its cover and tracks" src="docs/screenshots/album.webp"></td>
+    <td width="50%"><img alt="A playlist in the light theme" src="docs/screenshots/playlist.webp"></td>
+  </tr>
+  <tr>
+    <td><img alt="Search results with albums, artists and tracks" src="docs/screenshots/search.webp"></td>
+    <td><img alt="The preview of a folder before the import" src="docs/screenshots/import.webp"></td>
+  </tr>
+</table>
 
-## Development
+The screenshots show a demo library of invented music.
 
-Requirements: the Rust toolchain pinned in `rust-toolchain.toml` (the minimum supported version is 1.90, but only the pinned version is tested), Node.js 24 LTS (`^24.15.0`), `cargo-deny` (`cargo install --locked cargo-deny`), and the Tauri v2 platform prerequisites (https://v2.tauri.app/start/prerequisites/).
+## Get Spotless
 
-```bash
-npm ci
-npm run tauri dev
-```
+Windows packages are published on the [Releases](https://github.com/mailorq/spotless/releases) page. They are not code-signed, so Windows SmartScreen warns before the first start; each release lists SHA-256 sums. Until there is a release, [build from source](docs/development.md).
 
-Production binary (use the Tauri CLI; a plain `cargo build --release` produces a development-mode binary that expects the dev server):
+Linux and macOS build from source, but a release build cannot import there yet, because there is no ffmpeg build for them that the application can fetch.
 
-```bash
-npm run tauri build -- --no-bundle -- --locked
-```
+## First steps
 
-Installers carry a notice with the license texts of the bundled Rust crates and npm packages, written by `scripts/third-party-licenses.mjs` for the target being built. `npm run package` writes it and builds the installers with `src-tauri/tauri.release.conf.json`, which adds the file to the bundle; the base configuration does not list it, because a listed file that does not exist stops every cargo build.
+1. Start Spotless and choose the folder for your library.
+2. On the first import it offers to download FFmpeg, which it needs to check and copy files. The download happens only when you click Download; you can also pick the same archive from disk.
+3. Press **Import a folder** and choose your music.
+4. Open an album and press Play.
 
-Checks run in CI on pushes to `main`, `dev`, `feature/*`, `fix/*` and `hotfix/*` and on all pull requests:
+The [user guide](docs/user-guide.md) covers importing, playlists, the queue, keyboard shortcuts, where your files are and what to do when something fails.
 
-```bash
-node scripts/check-versions.mjs
-npm ci --ignore-scripts
-npm run typecheck
-npm run lint
-npm test
-npm run licenses
-npm run notice
-npm run build
-cargo fmt --all -- --check
-cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo test --workspace --locked
-cargo deny check
-```
+## What Spotless does not do
 
-The codec and ingest tests run `ffmpeg` and `ffprobe` from `PATH` and are skipped when they are missing; with `SPOTLESS_REQUIRE_FFMPEG=1` a missing tool fails them, as on the Linux CI job.
+It brings no music and downloads none. It does not stream, read the lists of streaming services, look up metadata online or circumvent digital rights management, and it has no accounts, telemetry or server. Its code goes to the network for two things, both to GitHub: it asks at start whether a newer release is out, which you can turn off, and it downloads what you click, an update or FFmpeg. GitHub sees your IP address; nothing else about you is sent. The operating system's web component (WebView2 on Windows, WebKit elsewhere) is outside the project's control.
 
-The development server (`npm run tauri dev`) is served by Vite without a Content Security Policy; the strict policy applies to production builds.
+Other places to bring audio from can be written as separate [track sources](docs/extending.md); none are part of this repository.
 
-## Releases
+## Help
 
-Builds attached to GitHub releases are development builds and are not code-signed. Windows SmartScreen and macOS Gatekeeper warn about unsigned software. Each release lists SHA-256 sums in `SHA256SUMS.txt`. They detect damaged downloads; they are not a signature and do not prove who built the files. Packages are built by a job without write access to the repository and attached to the draft by a separate job.
+- Something does not work: [open an issue](https://github.com/mailorq/spotless/issues). The settings of the application open the folder of its log, which holds no names of files, folders or tracks.
+- A security problem: see [SECURITY.md](SECURITY.md), and do not open a public issue.
+- Fixes, tests and documentation are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
 Copyright (C) 2026 The Spotless contributors.
 
-This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See [LICENSE](LICENSE) and [DISCLAIMER.md](DISCLAIMER.md).
+This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. It comes without any warranty. See [LICENSE](LICENSE) and [DISCLAIMER.md](DISCLAIMER.md). FFmpeg is a separate program with its own license.

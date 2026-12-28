@@ -76,12 +76,36 @@ pub(crate) fn encode_tone(
     seconds: u32,
     codec_args: &[&str],
 ) -> Option<std::path::PathBuf> {
-    let output = dir.join(file_name);
     let source = format!("sine=frequency=440:sample_rate=44100:duration={seconds}");
+    let stereo = [&["-ac", "2"], codec_args].concat();
+    encode(dir, file_name, &source, &stereo)
+}
+
+/// One tone per channel of a 5.1 file, in the order FL, FR, FC, LFE, BL, BR.
+pub(crate) const SURROUND_TONES: [u32; 6] = [300, 400, 500, 60, 700, 800];
+pub(crate) const SURROUND_AMPLITUDE: f64 = 0.2;
+
+/// Like `encode_sine`, for one second of 5.1 audio with its own tone on every channel.
+pub(crate) fn encode_surround(
+    dir: &Path,
+    file_name: &str,
+    codec_args: &[&str],
+) -> Option<std::path::PathBuf> {
+    let channels = SURROUND_TONES.map(|tone| format!("{SURROUND_AMPLITUDE}*sin(2*PI*{tone}*t)"));
+    let source = format!("aevalsrc={}:c=5.1:s=48000:d=1", channels.join("|"));
+    encode(dir, file_name, &source, codec_args)
+}
+
+fn encode(
+    dir: &Path,
+    file_name: &str,
+    source: &str,
+    codec_args: &[&str],
+) -> Option<std::path::PathBuf> {
+    let output = dir.join(file_name);
     let result = std::process::Command::new("ffmpeg")
         .args(["-nostdin", "-hide_banner", "-loglevel", "error", "-n"])
-        .args(["-f", "lavfi", "-i", &source])
-        .args(["-ac", "2"])
+        .args(["-f", "lavfi", "-i", source])
         .args(codec_args)
         .arg(&output)
         .output();

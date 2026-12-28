@@ -11,6 +11,7 @@ export const ALLOWED = new Set([
   "MIT",
   "MIT-0",
   "MPL-2.0",
+  "OFL-1.1",
   "Unicode-3.0",
   "Zlib",
 ]);

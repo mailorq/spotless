@@ -14,6 +14,10 @@ pub enum ToolError {
     HashMismatch(ToolKind),
     #[error("no pinned hash for {} on this target", .0.name())]
     NotPinned(ToolKind),
+    #[error("{0} is missing or does not match its pinned hash")]
+    Mismatch(PathBuf),
+    #[error("{0} does not belong to the pinned build")]
+    Foreign(PathBuf),
     #[error("{} changed after it was checked", .0.name())]
     Changed(ToolKind),
     #[error("I/O error at {path}: {source}")]
@@ -26,7 +30,8 @@ pub enum ToolError {
 
 #[derive(Debug, thiserror::Error)]
 pub enum RunError {
-    #[error(transparent)]
+    // Not transparent: the source has to name the error itself, not what caused it.
+    #[error("{0}")]
     Tool(#[from] ToolError),
     #[error("the process could not be started: {0}")]
     Spawn(#[source] io::Error),
