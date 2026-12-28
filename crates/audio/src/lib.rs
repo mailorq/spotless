@@ -5,6 +5,7 @@ mod decode;
 mod engine;
 #[cfg(test)]
 mod fixtures;
+mod mix;
 mod output;
 mod queue;
 mod resample;

@@ -10,6 +10,7 @@ use spotless_core::AudioContainer;
 
 use crate::control::PlaybackError;
 use crate::decode::Decoder;
+use crate::mix::Mix;
 use crate::resample::Resampler;
 use crate::source::{PlaybackSource, Shared, sanitize};
 
@@ -43,11 +44,17 @@ impl Session {
         container: AudioContainer,
         start: Duration,
         output_rate: NonZero<u32>,
+        output_channels: NonZero<u16>,
         gain: f32,
         paused: bool,
     ) -> Result<(Self, PlaybackSource), PlaybackError> {
         let (decoder, start) = guarded(|| open_at(path, container, start))?;
-        let channels = decoder.channels();
+        let mix = Mix::plan(
+            decoder.layout(),
+            decoder.channels(),
+            usize::from(output_channels.get()),
+        );
+        let channels = mix.as_ref().map_or(decoder.channels(), Mix::channels);
         let channel_count = u16::try_from(channels)
             .ok()
             .and_then(NonZero::new)
@@ -62,7 +69,7 @@ impl Session {
             .name("spotless-decode".into())
             .spawn(move || {
                 if guarded(|| {
-                    decode_loop(decoder, resampler, producer, &decode_shared);
+                    decode_loop(decoder, mix, resampler, producer, &decode_shared);
                     Ok(())
                 })
                 .is_err()
@@ -146,6 +153,7 @@ fn guarded<T>(work: impl FnOnce() -> Result<T, PlaybackError>) -> Result<T, Play
 
 fn decode_loop(
     mut decoder: Decoder,
+    mix: Option<Mix>,
     mut resampler: Resampler,
     mut producer: rtrb::Producer<f32>,
     shared: &Shared,
@@ -162,6 +170,9 @@ fn decode_loop(
                 decoded
                     .iter_mut()
                     .for_each(|sample| *sample = sanitize(*sample));
+                if let Some(mix) = &mix {
+                    mix.apply(&mut decoded);
+                }
                 resampler.process(&decoded, &mut converted).map(|()| true)
             }
             Ok(false) => resampler.finish(&mut converted).map(|()| false),
@@ -207,6 +218,8 @@ mod tests {
     use crate::fixtures::{write_float_wav, write_wav};
     use crate::source::HEADROOM;
 
+    const STEREO: NonZero<u16> = NonZero::new(2).unwrap();
+
     fn rate(value: u32) -> NonZero<u32> {
         NonZero::new(value).unwrap()
     }
@@ -234,6 +247,7 @@ mod tests {
             AudioContainer::Wav,
             Duration::ZERO,
             rate(48_000),
+            STEREO,
             1.0,
             false,
         )
@@ -247,13 +261,50 @@ mod tests {
     }
 
     #[test]
+    fn a_surround_file_reaches_a_stereo_output_with_its_centre() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("centre.wav");
+        // Only the third of six channels, the centre, carries a signal.
+        let samples: Vec<f32> = (0..4_800 * 6)
+            .map(|index| if index % 6 == 2 { 0.5 } else { 0.0 })
+            .collect();
+        write_float_wav(&path, 48_000, 6, &samples);
+        let (_session, mut source) = Session::start(
+            &path,
+            AudioContainer::Wav,
+            Duration::ZERO,
+            rate(48_000),
+            STEREO,
+            1.0,
+            false,
+        )
+        .unwrap();
+        assert_eq!(rodio::Source::channels(&source), STEREO);
+        let heard: Vec<f32> = drain(&mut source)
+            .into_iter()
+            .filter(|sample| *sample != 0.0)
+            .collect();
+        assert_eq!(heard.len(), 4_800 * 2, "both sides of every frame");
+        let peak = heard.iter().fold(0.0f32, |peak, sample| peak.max(*sample));
+        assert!((peak - 0.146).abs() < 0.001, "{peak}");
+    }
+
+    #[test]
     fn a_session_starts_at_the_requested_position() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("tone.wav");
         write_wav(&path, 48_000, 1, 96_000, 440.0);
         let start = Duration::from_millis(1_500);
-        let (session, mut source) =
-            Session::start(&path, AudioContainer::Wav, start, rate(48_000), 1.0, false).unwrap();
+        let (session, mut source) = Session::start(
+            &path,
+            AudioContainer::Wav,
+            start,
+            rate(48_000),
+            STEREO,
+            1.0,
+            false,
+        )
+        .unwrap();
         assert_eq!(session.position(), start);
         drain(&mut source);
         assert_eq!(session.position(), Duration::from_secs(2));
@@ -270,6 +321,7 @@ mod tests {
             AudioContainer::Wav,
             Duration::from_secs(60),
             rate(48_000),
+            STEREO,
             1.0,
             false,
         )
@@ -289,6 +341,7 @@ mod tests {
             AudioContainer::Wav,
             Duration::ZERO,
             rate(48_000),
+            STEREO,
             1.0,
             true,
         )
@@ -325,6 +378,7 @@ mod tests {
             AudioContainer::Wav,
             Duration::ZERO,
             rate(48_000),
+            STEREO,
             gain,
             false,
         )
@@ -349,6 +403,7 @@ mod tests {
             AudioContainer::Wav,
             Duration::ZERO,
             rate(48_000),
+            STEREO,
             1.0,
             false,
         )
@@ -380,6 +435,7 @@ mod tests {
                 AudioContainer::Flac,
                 Duration::ZERO,
                 rate(48_000),
+                STEREO,
                 1.0,
                 false
             )
