@@ -5,6 +5,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use spotless_core::AudioContainer;
+use symphonia::core::audio::Channels;
 use symphonia::core::codecs::CodecParameters;
 use symphonia::core::codecs::audio::{AudioDecoder, AudioDecoderOptions};
 use symphonia::core::errors::Error;
@@ -34,6 +35,8 @@ pub(crate) struct Decoder {
     time_base: Option<TimeBase>,
     sample_rate: u32,
     channels: usize,
+    /// Where each of the channels belongs, as far as the file says.
+    layout: Channels,
     duration: Option<Duration>,
     /// Frames to drop after an accurate seek landed before the requested position.
     skip_frames: u64,
@@ -90,6 +93,7 @@ impl Decoder {
             time_base,
             sample_rate: 0,
             channels: 0,
+            layout: Channels::None,
             duration,
             skip_frames: 0,
             ended: false,
@@ -112,6 +116,10 @@ impl Decoder {
 
     pub(crate) fn channels(&self) -> usize {
         self.channels
+    }
+
+    pub(crate) fn layout(&self) -> &Channels {
+        &self.layout
     }
 
     pub(crate) fn duration(&self) -> Option<Duration> {
@@ -239,6 +247,7 @@ impl Decoder {
                 }
                 self.sample_rate = rate;
                 self.channels = channels;
+                self.layout = decoded.spec().channels().clone();
             } else if (rate, channels) != (self.sample_rate, self.channels) {
                 // A format change inside one file (chained streams) is not supported.
                 return Err(PlaybackError::DecodeFailed);

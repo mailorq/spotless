@@ -427,8 +427,15 @@ impl Engine {
             .as_ref()
             .ok_or(PlaybackError::DeviceUnavailable)?;
         let gain = self.controller.snapshot().volume.gain();
-        let (session, source) =
-            Session::start(&path, container, start, output.sample_rate(), gain, paused)?;
+        let (session, source) = Session::start(
+            &path,
+            container,
+            start,
+            output.sample_rate(),
+            output.channels(),
+            gain,
+            paused,
+        )?;
         output.play(source);
         self.session = Some(session);
         Ok(())
@@ -658,6 +665,10 @@ mod tests {
     impl Output for FakeOutput {
         fn sample_rate(&self) -> NonZero<u32> {
             NonZero::new(48_000).unwrap()
+        }
+
+        fn channels(&self) -> NonZero<u16> {
+            NonZero::new(2).unwrap()
         }
 
         fn play(&self, mut source: PlaybackSource) {
@@ -1098,6 +1109,10 @@ mod tests {
     impl Output for WatchedOutput {
         fn sample_rate(&self) -> NonZero<u32> {
             NonZero::new(48_000).unwrap()
+        }
+
+        fn channels(&self) -> NonZero<u16> {
+            NonZero::new(2).unwrap()
         }
 
         fn play(&self, mut source: PlaybackSource) {
