@@ -58,6 +58,8 @@ export function createPagedList<T extends { id: string }>(
   return create<PagedList<T>>((set, get) => {
     let running: { kind: "page" | "all" | "refresh"; done: Promise<void> } | null = null;
     let refreshFailed = false;
+    /** The ids of `items`, so that a page of a long list does not go through all rows before it. */
+    let known: { items: T[]; ids: Set<string> } = { items: [], ids: new Set() };
 
     /** The rows from `start` up to `end` or the end of the list; null once they are outdated. */
     const read = async (source: Fetch<T>, start: number, end: number) => {
@@ -87,12 +89,14 @@ export function createPagedList<T extends { id: string }>(
           if (result === null) return;
           if (kind === "refresh") refreshFailed = false;
           const kept = start === 0 ? [] : get().items;
-          const known = new Set(kept.map((item) => item.id));
+          const ids = known.items === kept ? known.ids : new Set(kept.map((item) => item.id));
           // A track added with an older clock lands inside the list and shifts the rows after it
           // by one; the shifted row would come twice.
-          const fresh = result.rows.filter((item) => !known.has(item.id) && known.add(item.id));
+          const fresh = result.rows.filter((item) => !ids.has(item.id) && ids.add(item.id));
+          const items = fresh.length > 0 || start === 0 ? [...kept, ...fresh] : kept;
+          known = { items, ids };
           set({
-            items: fresh.length > 0 || start === 0 ? [...kept, ...fresh] : kept,
+            items,
             offset: result.offset,
             complete: result.last,
             loading: false,

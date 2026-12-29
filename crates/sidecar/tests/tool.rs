@@ -153,6 +153,31 @@ fn a_folder_with_another_or_an_altered_file_is_not_used() {
 }
 
 #[test]
+fn a_folder_looks_installed_by_the_names_and_sizes_of_its_files() {
+    let root = tempfile::tempdir().unwrap();
+    let (zip, dir) = (root.path().join("a.zip"), root.path().join("tools"));
+    archive(&zip, &contents());
+    let build = build_of(&zip, &contents());
+    assert!(!Toolset::looks_installed(&dir, &build));
+    install(&zip, &build, &dir, &Cancel::new()).unwrap();
+    assert!(Toolset::looks_installed(&dir, &build));
+
+    fs::write(dir.join("version.dll"), b"planted").unwrap();
+    assert!(!Toolset::looks_installed(&dir, &build));
+    fs::remove_file(dir.join("version.dll")).unwrap();
+
+    // Another content of the same length takes the check of the content to be noticed.
+    let helper = fs::read(dir.join("helper.dll")).unwrap();
+    fs::write(dir.join("helper.dll"), vec![b'x'; helper.len()]).unwrap();
+    assert!(Toolset::looks_installed(&dir, &build));
+    assert!(Toolset::installed(&dir, &build).is_err());
+    fs::write(dir.join("helper.dll"), vec![b'x'; helper.len() + 1]).unwrap();
+    assert!(!Toolset::looks_installed(&dir, &build));
+    fs::remove_file(dir.join("helper.dll")).unwrap();
+    assert!(!Toolset::looks_installed(&dir, &build));
+}
+
+#[test]
 fn a_file_added_after_the_check_stops_the_next_start() {
     let root = tempfile::tempdir().unwrap();
     let (zip, dir) = (root.path().join("a.zip"), root.path().join("tools"));

@@ -6,34 +6,23 @@ mod commands;
 mod covers;
 mod dialogs;
 mod import;
-mod ipc;
 mod journal;
-mod listening;
 mod location;
 mod media_keys;
-mod playlists;
-mod search;
-mod slot;
+mod shell;
 mod tools;
 mod updates;
 
-use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::sync::Arc;
+#[cfg(windows)]
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use spotless_audio::{Event, OnEvent, Player, ResolveTrack};
-use spotless_core::PlaybackStatus;
-use spotless_storage::StorageError;
+use spotless_application::App;
 use tauri::plugin::{Builder as PluginBuilder, TauriPlugin};
 use tauri::webview::{PermissionResponse, WebviewWindowBuilder};
-use tauri::{AppHandle, Emitter, Manager, Url};
+use tauri::{Manager, Url};
 
-use crate::commands::AppState;
-use crate::import::Imports;
-use crate::ipc::Snapshot;
-use crate::listening::{Change, Listening};
-use crate::location::{Location, SharedLibrary};
-use crate::media_keys::MediaKeys;
-use crate::tools::Tools;
+use crate::shell::Window;
 use crate::updates::Updates;
 
 const DEV_SERVER_PORT: u16 = 1420;
@@ -63,95 +52,6 @@ fn navigation_guard<R: tauri::Runtime>() -> TauriPlugin<R> {
         .build()
 }
 
-fn resolver(library: Arc<SharedLibrary>) -> ResolveTrack {
-    Box::new(move |id| {
-        let unread = |error: &StorageError| {
-            journal::failed("a track to play could not be looked up", error);
-        };
-        let library = library.opened()?;
-        let track = library.track(id).inspect_err(unread).ok()??;
-        let path = library.track_path(id).inspect_err(unread).ok()??;
-        Some((path, track.audio.container))
-    })
-}
-
-/// The position to show for `state` in the system overlay. The last reported position belongs
-/// to the previous entry until the engine reports one for the new entry.
-fn overlay_position(latest: &Snapshot, state: &ipc::State) -> u64 {
-    let same_entry =
-        latest.state.as_ref().map(|previous| &previous.current) == Some(&state.current);
-    match latest.position {
-        Some(position) if same_entry => position.position_ms,
-        _ => 0,
-    }
-}
-
-/// Forwards engine events to the webview and the system media overlay, and keeps the latest
-/// of each for `player_snapshot`.
-fn event_forwarder(
-    app: AppHandle,
-    snapshot: Arc<Mutex<Snapshot>>,
-    media_keys: Option<MediaKeys>,
-    library: Arc<SharedLibrary>,
-    listening: Listening,
-) -> OnEvent {
-    Box::new(move |event| {
-        let mut latest = snapshot.lock().unwrap_or_else(PoisonError::into_inner);
-        let _ = match event {
-            Event::State(state) => {
-                listening.note(Change::State {
-                    repeat: state.repeat.into(),
-                    playing: state.status == PlaybackStatus::Playing,
-                });
-                let state = ipc::state(&state);
-                let position = overlay_position(&latest, &state);
-                latest.state = Some(state.clone());
-                // The media key handler reads the snapshot too; never call into the system
-                // media controls while holding it.
-                drop(latest);
-                if let Some(media_keys) = &media_keys {
-                    media_keys.update(
-                        &state,
-                        Duration::from_millis(position),
-                        library.opened().map(Arc::as_ref),
-                    );
-                }
-                app.emit("player://state", state)
-            }
-            Event::Contents(contents) => {
-                listening.note(Change::Contents(contents));
-                Ok(())
-            }
-            Event::Queue(view) => {
-                listening.note(Change::Current {
-                    cursor: view.cursor,
-                    entry: view.current.map(|entry| entry.id),
-                });
-                let queue = ipc::queue(&view);
-                latest.queue = Some(queue.clone());
-                app.emit("player://queue", queue)
-            }
-            Event::Position { position, duration } => {
-                let position = ipc::Position {
-                    position_ms: ipc::millis(position),
-                    duration_ms: duration.map(ipc::millis),
-                };
-                listening.note(Change::Position {
-                    position_ms: position.position_ms,
-                    duration_ms: position.duration_ms,
-                });
-                latest.position = Some(position);
-                // The media key handler reads the snapshot too, as for the state event.
-                drop(latest);
-                if let Some(media_keys) = &media_keys {
-                    media_keys.sync_position(Duration::from_millis(position.position_ms));
-                }
-                app.emit("player://position", position)
-            }
-        };
-    })
-}
-
 /// Creates the main window from its configuration with the web view's own capabilities
 /// closed: a compromised page gets no permission prompt (microphone, camera, location), no
 /// file download and, through the configuration, no file paths from drag and drop.
@@ -173,8 +73,31 @@ fn create_main_window(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>
     let window = window
         .title_bar_style(tauri::TitleBarStyle::Overlay)
         .hidden_title(true);
-    window.build()?;
+    let window = window.build()?;
+    #[cfg(windows)]
+    rest_while_minimized(&window);
     Ok(())
+}
+
+/// Hides the web view while the window is minimised, as it goes on drawing by itself.
+#[cfg(windows)]
+fn rest_while_minimized(window: &tauri::WebviewWindow) {
+    let webview: tauri::Webview = AsRef::<tauri::Webview>::as_ref(window).clone();
+    let resting = AtomicBool::new(false);
+    window.on_window_event(move |event| {
+        if !matches!(event, tauri::WindowEvent::Resized(_)) {
+            return;
+        }
+        let minimized = webview.window().is_minimized().unwrap_or(false);
+        if resting.swap(minimized, Ordering::Relaxed) != minimized {
+            // Fails only for a window that is gone.
+            let _ = if minimized {
+                webview.hide()
+            } else {
+                webview.show()
+            };
+        }
+    });
 }
 
 fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
@@ -187,45 +110,13 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         .app_local_data_dir()
         .inspect_err(|error| journal::failed("the local application data folder is unknown", error))
         .ok();
-    let location = Location::new(data_dir.as_deref());
-    let library = Arc::new(SharedLibrary::default());
-    let listening = Listening::start(data_dir.as_deref());
-    let snapshot = Arc::new(Mutex::new(Snapshot::default()));
-    let media_keys = MediaKeys::create(app.handle());
-    let player = Player::start(
-        resolver(Arc::clone(&library)),
-        event_forwarder(
-            app.handle().clone(),
-            Arc::clone(&snapshot),
-            media_keys,
-            Arc::clone(&library),
-            listening.clone(),
-        ),
-    )
-    .inspect_err(|error| journal::failed("the player could not be started", error))
-    .ok();
-    let tools = Tools::new(data_dir.as_deref());
     app.manage(Updates::new(data_dir.as_deref()));
-    let opened = location.start();
-    let state = AppState::new(
-        player,
-        library,
-        location,
-        snapshot,
-        Imports::new(),
-        tools,
-        listening,
-    );
-    match opened {
-        Ok(opened) => {
-            // A new state has no library yet, so binding cannot fail.
-            let _ = state.bind(opened);
-        }
-        Err(missing) => state.library.miss(missing),
-    }
-    app.manage(state);
-    let app = app.handle().clone();
-    tauri::async_runtime::spawn(async move { tools::look(&app).await });
+    let app = app.handle();
+    app.manage(App::start(
+        data_dir.as_deref(),
+        Arc::new(Window(app.clone())),
+        media_keys::attach(app),
+    ));
     Ok(())
 }
 
@@ -266,16 +157,16 @@ pub fn run() {
             commands::library_groups,
             commands::library_group_tracks,
             commands::library_track_details,
-            search::library_search,
-            search::library_search_tracks,
-            playlists::playlist_list,
-            playlists::playlist_tracks,
-            playlists::playlist_create,
-            playlists::playlist_rename,
-            playlists::playlist_delete,
-            playlists::playlist_add,
-            playlists::playlist_remove,
-            playlists::playlist_move,
+            commands::library_search,
+            commands::library_search_tracks,
+            commands::playlist_list,
+            commands::playlist_tracks,
+            commands::playlist_create,
+            commands::playlist_rename,
+            commands::playlist_delete,
+            commands::playlist_add,
+            commands::playlist_remove,
+            commands::playlist_move,
             covers::playlist_choose_cover,
             covers::playlist_remove_cover,
             location::library_location,
@@ -301,9 +192,10 @@ pub fn run() {
         .expect("failed to start the application");
     app.run(|handle, event| {
         if matches!(event, tauri::RunEvent::Exit)
-            && let Some(state) = handle.try_state::<AppState>()
+            && let Some(app) = handle.try_state::<Arc<App>>()
         {
-            state.shutdown();
+            // The event loop ends the process without running destructors.
+            app.shutdown();
         }
     });
 }
@@ -346,85 +238,6 @@ mod tests {
             assert!(!allowed("blob:http://tauri.localhost/1", dev));
             assert!(!allowed("javascript:alert(1)", dev));
         }
-    }
-
-    #[test]
-    fn shutdown_writes_the_log_into_the_database_and_stops_the_player() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().join("library");
-        let library = spotless_storage::Library::create(&root).unwrap();
-        library.create_playlist("Mix", &[]).unwrap();
-        let wal =
-            || std::fs::metadata(root.join("library.db-wal")).map_or(0, |metadata| metadata.len());
-        assert!(wal() > 0, "the commit is still in the log");
-
-        let player = Player::start(Box::new(|_| None), Box::new(|_| {})).unwrap();
-        let state = AppState::new(
-            Some(player),
-            Arc::new(SharedLibrary::default()),
-            Location::new(None),
-            Arc::new(Mutex::new(Snapshot::default())),
-            Imports::new(),
-            Tools::new(None),
-            Listening::start(None),
-        );
-        state.bind(library).unwrap();
-        assert_eq!(state.send(spotless_audio::Command::Pause), Ok(()));
-        state.shutdown();
-        assert_eq!(wal(), 0);
-        assert_eq!(
-            state.send(spotless_audio::Command::Pause),
-            Err(crate::ipc::CommandError::PlayerUnavailable)
-        );
-        state.shutdown();
-    }
-
-    #[test]
-    fn shutdown_cancels_the_download_of_an_update() {
-        let state = AppState::new(
-            None,
-            Arc::new(SharedLibrary::default()),
-            Location::new(None),
-            Arc::new(Mutex::new(Snapshot::default())),
-            Imports::new(),
-            Tools::new(None),
-            Listening::start(None),
-        );
-        let download = state.updating.begin().unwrap();
-        state.shutdown();
-        assert!(download.cancel.is_cancelled());
-    }
-
-    #[test]
-    fn the_overlay_position_restarts_with_a_new_entry() {
-        let entry = |id: u64| ipc::Entry {
-            entry_id: id,
-            track_id: format!("t{id}"),
-        };
-        let state = |current: Option<ipc::Entry>| ipc::State {
-            status: ipc::Status::Playing,
-            current,
-            duration_ms: Some(1_000),
-            volume: 0.5,
-            repeat: ipc::Repeat::Off,
-            shuffle: false,
-            error: None,
-        };
-        let latest = Snapshot {
-            state: Some(state(Some(entry(1)))),
-            queue: None,
-            position: Some(ipc::Position {
-                position_ms: 700,
-                duration_ms: Some(1_000),
-            }),
-        };
-        assert_eq!(overlay_position(&latest, &state(Some(entry(1)))), 700);
-        assert_eq!(overlay_position(&latest, &state(Some(entry(2)))), 0);
-        assert_eq!(overlay_position(&latest, &state(None)), 0);
-        assert_eq!(
-            overlay_position(&Snapshot::default(), &state(Some(entry(1)))),
-            0
-        );
     }
 
     #[test]

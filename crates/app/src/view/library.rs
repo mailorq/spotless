@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Tracks, albums and artists as the webview shows them.
+//! Tracks, albums and artists as the interface shows them.
 use serde::{Deserialize, Serialize};
 use spotless_core::{AlbumSummary, ArtistSummary, ContentHash, Track, UngroupedTracks};
 

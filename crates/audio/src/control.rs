@@ -202,8 +202,11 @@ impl Controller {
         self.queue.set_repeat(repeat);
     }
 
+    /// Asking for what is set already keeps the order.
     pub fn set_shuffle(&mut self, on: bool, random_below: &mut dyn FnMut(usize) -> usize) {
-        self.queue.set_shuffle(on, random_below);
+        if on != self.queue.is_shuffled() {
+            self.queue.set_shuffle(on, random_below);
+        }
     }
 
     pub fn enqueue(&mut self, tracks: &[TrackId]) -> Result<Vec<EntryId>, DomainError> {
@@ -547,6 +550,20 @@ mod tests {
             controller.seek(Duration::from_secs(5)),
             vec![Effect::Seek(Duration::from_secs(5))]
         );
+    }
+
+    #[test]
+    fn asking_for_the_shuffle_that_is_on_keeps_the_order() {
+        let ids = tracks(9);
+        let mut controller = playing(&ids, 0);
+        let mut last = |below: usize| below - 1;
+        controller.set_shuffle(true, &mut first);
+        let order: Vec<_> = controller.queue().upcoming().collect();
+        controller.set_shuffle(true, &mut last);
+        assert_eq!(controller.queue().upcoming().collect::<Vec<_>>(), order);
+        controller.set_shuffle(false, &mut last);
+        controller.set_shuffle(true, &mut last);
+        assert_ne!(controller.queue().upcoming().collect::<Vec<_>>(), order);
     }
 
     #[test]

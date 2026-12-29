@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Values exchanged with the webview. The webview is untrusted: every input is validated here,
-//! and errors cross the boundary as stable codes that the interface translates.
+//! Values exchanged with the interface. A web page may show it, so every input is validated here,
+//! and errors leave as stable codes that the interface translates.
 mod library;
 mod playlists;
 mod search;
@@ -70,21 +70,15 @@ pub enum CommandError {
     ToolsBusy,
     /// New releases could not be asked for, or the answer was not usable.
     UpdateCheckFailed,
-    #[cfg_attr(not(windows), allow(dead_code))]
     UpdateDownloadFailed,
     /// The downloaded setup is not the one the project signed.
-    #[cfg_attr(not(windows), allow(dead_code))]
     UpdateRefused,
-    #[cfg_attr(not(windows), allow(dead_code))]
     UpdateCancelled,
     /// Another download of an update is running.
-    #[cfg_attr(not(windows), allow(dead_code))]
     UpdateBusy,
     /// The installer of the update did not start.
-    #[cfg_attr(not(windows), allow(dead_code))]
     UpdateNotStarted,
     /// Another copy of the application runs, and the installer would close it.
-    #[cfg_attr(not(windows), allow(dead_code))]
     UpdateOtherWindow,
     PlaylistMissing,
     /// An entry or a track the interface named is gone; it shows an older list.

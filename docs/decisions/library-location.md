@@ -23,6 +23,7 @@ The library (database, pool, quarantine) lives in one folder. Music collections 
 - A library is created only when the user confirms a folder. Whether the folder is opened or created is decided from what it holds when it is used, so a library that an earlier, failed attempt created is opened. A recorded location that cannot be opened is reported with the choice to try again or to pick another folder; it is never replaced by a new empty library.
 - On Windows a folder whose resolved path is a UNC path is refused. Until the check above is done, a mapped drive letter may pass. Other platforms do not check this yet.
 - The webview never sends a path. Rust keeps the suggested or picked folder and the webview refers to it by an id.
+- The recorded library is opened off the thread of the window, since SQLite checks the whole database first, which takes one to two seconds with 100 000 tracks. A command that needs the library waits until it is known whether it opened.
 - A process opens one library. When none opened, a chosen one is opened at once. Switching away from an open library takes a folder the user picked in the system dialog; it writes the new location and restarts the application.
 - The storage format the import dialog starts with is a preference of the interface; the dialog still asks on every import.
 

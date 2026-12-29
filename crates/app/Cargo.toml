@@ -1,0 +1,29 @@
+[package]
+name = "spotless-application"
+description = "What the application does, without a window"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+fs4 = "1.1.0"
+log = "0.4.34"
+serde.workspace = true
+serde_json.workspace = true
+spotless-core.workspace = true
+spotless-audio.workspace = true
+spotless-import.workspace = true
+spotless-ingest.workspace = true
+spotless-net.workspace = true
+spotless-sidecar.workspace = true
+spotless-storage.workspace = true
+tokio = { version = "1.53.3", features = ["macros", "rt", "time"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

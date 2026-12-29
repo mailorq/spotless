@@ -240,6 +240,17 @@ describe("changes made in the window", () => {
     expect(list.getState().complete).toBe(true);
   });
 
+  it("takes a row back that a change removed and a later page brings again", async () => {
+    const list = createPagedList<ReturnType<typeof track>>();
+    const first = tracks(PAGE_SIZE);
+    const source = vi.fn(async (_limit: number, offset: number) => (offset === 0 ? first : [first[0]!, track("last")]));
+    await list.getState().open(source);
+    list.getState().edit((items) => items.slice(1));
+    await list.getState().loadMore();
+    expect(ids(list)).toHaveLength(PAGE_SIZE + 1);
+    expect(ids(list).slice(-2)).toEqual([first[0]!.id, "last"]);
+  });
+
   it("drops a page that was asked for before the change and asks for it again", async () => {
     const { rows, source, list } = await opened(PAGE_SIZE + 3);
     const old = deferred<ReturnType<typeof tracks>>();

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The only place that calls Rust commands. Codes match `CommandError` in src-tauri/src/ipc.rs.
+// The only place that calls Rust commands. Codes match `CommandError` in crates/app/src/view.rs.
 import { invoke } from "@tauri-apps/api/core";
 
 export const COMMAND_ERRORS = [

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Playlists and lists to play as the webview names them.
+//! Playlists and lists to play as the interface names them.
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};

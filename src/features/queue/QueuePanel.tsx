@@ -21,6 +21,7 @@ interface Description {
 function useDescription() {
   const { t } = useT();
   const byId = useLibraryStore((store) => store.byId);
+  useLibraryStore((store) => store.revision);
   return (entry: Entry): Description => {
     const track = byId.get(entry.trackId);
     return {

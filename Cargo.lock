@@ -4189,26 +4189,36 @@ dependencies = [
 name = "spotless-app"
 version = "0.2.0"
 dependencies = [
- "fs4",
  "log",
  "open",
  "reqwest",
  "rfd",
- "serde",
  "serde_json",
  "souvlaki",
- "spotless-audio",
- "spotless-core",
- "spotless-import",
- "spotless-ingest",
- "spotless-metadata",
- "spotless-net",
- "spotless-sidecar",
- "spotless-storage",
+ "spotless-application",
  "tauri",
  "tauri-build",
  "tauri-plugin-log",
  "tauri-plugin-updater",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "spotless-application"
+version = "0.2.0"
+dependencies = [
+ "fs4",
+ "log",
+ "serde",
+ "serde_json",
+ "spotless-audio",
+ "spotless-core",
+ "spotless-import",
+ "spotless-ingest",
+ "spotless-net",
+ "spotless-sidecar",
+ "spotless-storage",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",

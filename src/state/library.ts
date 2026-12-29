@@ -26,25 +26,26 @@ export function libraryProblem(error: CommandError | null): LibraryProblem | nul
 interface LibraryStore {
   /**
    * Every track any list has loaded, so the queue and the player bar can name tracks from
-   * lists that are no longer shown.
+   * lists that are no longer shown. One map that grows, as a copy for each page of a large
+   * library would drop frames; `revision` tells that it changed.
    */
   byId: ReadonlyMap<string, TrackSummary>;
+  revision: number;
   remember: (tracks: readonly TrackSummary[]) => void;
 }
 
-export const useLibraryStore = create<LibraryStore>((set) => ({
+export const useLibraryStore = create<LibraryStore>((set, get) => ({
   byId: new Map(),
+  revision: 0,
   remember: (tracks) => {
     if (tracks.length === 0) {
       return;
     }
-    set((state) => {
-      const byId = new Map(state.byId);
-      for (const track of tracks) {
-        byId.set(track.id, track);
-      }
-      return { byId };
-    });
+    const byId = get().byId as Map<string, TrackSummary>;
+    for (const track of tracks) {
+      byId.set(track.id, track);
+    }
+    set(({ revision }) => ({ revision: revision + 1 }));
   },
 }));
 

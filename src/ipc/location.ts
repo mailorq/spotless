@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Commands that choose where the library lives. Shapes match src-tauri/src/ipc.rs. The webview
+// Commands that choose where the library lives. Shapes match crates/app/src/view.rs. The webview
 // shows paths but never sends one: a folder is referred to by the id of its offer.
 import { call, type CommandError } from "./invoke";
 
