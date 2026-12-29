@@ -5,10 +5,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use spotless_application::listening::Listening;
+use spotless_application::location::{Location, SharedLibrary};
 use spotless_audio::{Command, EntryId, Player, nearest_position, queue_window};
 use spotless_core::{AlbumId, ArtistId, TrackId};
 use spotless_storage::Library;
-use tauri::State;
+use tauri::{AppHandle, Manager, State};
 
 use crate::import::Imports;
 use crate::ipc::{
@@ -16,8 +18,6 @@ use crate::ipc::{
     Snapshot, TrackDetails, TrackSummary,
 };
 use crate::journal;
-use crate::listening::Listening;
-use crate::location::{Location, SharedLibrary};
 use crate::slot::Slot;
 use crate::tools::Tools;
 
@@ -164,6 +164,18 @@ impl AppState {
             journal::failed("the library could not be checkpointed", &error);
         }
     }
+}
+
+/// Runs `work` on a thread that may wait. `lost` is the answer when it panicked.
+pub async fn blocking<T: Send + 'static>(
+    app: &AppHandle,
+    lost: CommandError,
+    work: impl FnOnce(&AppState) -> Result<T, CommandError> + Send + 'static,
+) -> Result<T, CommandError> {
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || work(&app.state::<AppState>()))
+        .await
+        .unwrap_or(Err(lost))
 }
 
 #[tauri::command]

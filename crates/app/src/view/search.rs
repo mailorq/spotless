@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! What the webview searches for and what it gets back.
+//! What the interface searches for and what it gets back.
 use serde::Serialize;
 use spotless_core::{MAX_QUERY_CHARS, SearchQuery};
 use spotless_storage::Matches;
@@ -56,7 +56,7 @@ mod tests {
     use spotless_core::{ArtistId, ArtistSummary, TrackList};
 
     use super::*;
-    use crate::ipc::{ListSource, track_list};
+    use crate::view::{ListSource, track_list};
 
     #[test]
     fn results_match_what_the_interface_expects() {

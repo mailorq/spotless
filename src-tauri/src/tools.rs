@@ -389,14 +389,14 @@ pub fn tools_cancel(state: State<'_, AppState>) {
 mod tests {
     use std::sync::Arc;
 
+    use spotless_application::listening::Listening;
+    use spotless_application::location::Location;
     use spotless_core::check_url;
     use spotless_sidecar::{BUILDS, ToolKind};
     use spotless_storage::Library;
 
     use super::*;
     use crate::import::Imports;
-    use crate::listening::Listening;
-    use crate::location::Location;
 
     fn run<T>(future: impl Future<Output = T>) -> T {
         tauri::async_runtime::block_on(future)

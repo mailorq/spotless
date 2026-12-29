@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Playlist commands. Shapes match src-tauri/src/ipc/playlists.rs. The commands run on a thread
+// Playlist commands. Shapes match crates/app/src/view/playlists.rs. The commands run on a thread
 // pool, so two changes sent without waiting for the first may finish in either order.
 import { call } from "./invoke";
 import type { TrackSummary } from "./library";

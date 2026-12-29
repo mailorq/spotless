@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Folder import commands and events. Shapes match src-tauri/src/ipc.rs. The webview never
+// Folder import commands and events. Shapes match crates/app/src/view.rs. The webview never
 // sees or sends a path: a chosen folder is referred to by the id the Rust side hands out.
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import { listenAll } from "./events";

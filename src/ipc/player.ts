@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Player commands and events. Shapes match src-tauri/src/ipc.rs.
+// Player commands and events. Shapes match crates/app/src/view.rs.
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import { listenAll } from "./events";
 import { call } from "./invoke";

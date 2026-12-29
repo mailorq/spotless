@@ -13,9 +13,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use spotless_audio::{EntryId, MAX_QUEUE_LEN, QueueContents};
 
-use crate::ipc::{self, Repeat};
 use crate::journal;
 use crate::location::replace_file;
+use crate::view::{self, Repeat};
 
 const QUEUE_FILE: &str = "listening-queue.json";
 const PLACE_FILE: &str = "listening-place.json";
@@ -141,8 +141,8 @@ impl Keeper {
         if let Some(kept) = &kept {
             self.restoring = Some(kept.contents.clone());
             (self.cursor, self.entry, self.repeat) = (kept.cursor, None, kept.repeat);
-            self.position_ms = ipc::millis(kept.position);
-            self.duration_ms = kept.duration.map(ipc::millis);
+            self.position_ms = view::millis(kept.position);
+            self.duration_ms = kept.duration.map(view::millis);
         }
         kept
     }

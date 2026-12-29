@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Commands and events of the ffmpeg installation. Shapes match src-tauri/src/ipc.rs. The
+// Commands and events of the ffmpeg installation. Shapes match crates/app/src/view.rs. The
 // webview sends neither a link nor a path.
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import { listenAll } from "./events";
