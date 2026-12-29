@@ -13,10 +13,16 @@ describe("library store", () => {
     expect(byId.get("b")?.title).toBe("Renamed");
   });
 
-  it("keeps the same map when nothing arrives", () => {
-    const before = useLibraryStore.getState().byId;
+  it("tells of tracks that arrive and of nothing when none do", () => {
+    const heard = vi.fn();
+    const stop = useLibraryStore.subscribe(heard);
     useLibraryStore.getState().remember([]);
-    expect(useLibraryStore.getState().byId).toBe(before);
+    expect(heard).not.toHaveBeenCalled();
+    const { revision } = useLibraryStore.getState();
+    useLibraryStore.getState().remember([track("a")]);
+    expect(heard).toHaveBeenCalledOnce();
+    expect(useLibraryStore.getState().revision).not.toBe(revision);
+    stop();
   });
 
   it("tells problems of the library from failures of one list", () => {
