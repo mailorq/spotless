@@ -34,6 +34,14 @@ allow = [
 multiple-versions = "warn"
 wildcards = "deny"
 allow-wildcard-paths = true
+# Everything below the window crate runs without a window, so nothing else may depend on Tauri.
+deny = [
+    { crate = "tauri", wrappers = [
+        "spotless-app",
+        "tauri-plugin-log",
+        "tauri-plugin-updater",
+    ] },
+]
 
 [sources]
 unknown-registry = "deny"
