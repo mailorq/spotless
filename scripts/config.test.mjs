@@ -150,8 +150,8 @@ describe("Tauri security configuration", () => {
   it("runs every library command off the main thread", () => {
     const commands = read("src-tauri/src/commands.rs");
     // Without `async` a command runs on the main thread and holds the window while it reads.
-    const library = [...commands.matchAll(/(#\[tauri::command[^\]]*\])\s*pub fn (library_[a-z_]+)/g)];
-    expect(library.length).toBeGreaterThanOrEqual(5);
+    const library = [...commands.matchAll(/(#\[tauri::command[^\]]*\])\s*pub fn ((?:library|playlist)_[a-z_]+)/g)];
+    expect(library.length).toBeGreaterThanOrEqual(19);
     for (const [, attribute, name] of library) {
       expect(attribute, name).toBe("#[tauri::command(async)]");
     }
@@ -190,7 +190,7 @@ describe("Windows installer", () => {
   });
 
   it("deletes every folder of the application by name and never the library", () => {
-    const sources = ["src-tauri/src/location.rs", "src-tauri/src/tools.rs", "src-tauri/src/updates.rs"].map((path) => read(path).split("#[cfg(test)]")[0]).join("\n");
+    const sources = ["crates/app/src/location.rs", "crates/app/src/tools.rs", "src-tauri/src/updates.rs"].map((path) => read(path).split("#[cfg(test)]")[0]).join("\n");
     const folders = [...sources.matchAll(/\bdata\.join\("([^"]+)"\)/g)].map((match) => match[1]);
     expect(folders).toContain("library");
     const own = folders.filter((name) => name !== "library");
@@ -199,12 +199,12 @@ describe("Windows installer", () => {
   });
 
   it("deletes the files that keep the listening state", () => {
-    const names = [...read("src-tauri/src/listening.rs").matchAll(/^const \w+_FILE: &str = "([^"]+)";/gm)].map((match) => match[1]);
+    const names = [...read("crates/app/src/listening.rs").matchAll(/^const \w+_FILE: &str = "([^"]+)";/gm)].map((match) => match[1]);
     expect(names).toHaveLength(2);
     for (const name of names.flatMap((file) => [file, `${file}.new`])) {
       expect(hooks).toContain(`Delete "$LOCALAPPDATA\\\${BUNDLEID}\\${name}"`);
     }
-    const lock = /^const LOCK: &str = "([^"]+)";/m.exec(read("src-tauri/src/listening.rs"))[1];
+    const lock = /^const LOCK: &str = "([^"]+)";/m.exec(read("crates/app/src/listening.rs"))[1];
     expect(hooks).toContain(`Delete "$LOCALAPPDATA\\\${BUNDLEID}\\${lock}"`);
     const running = /^\s*const RUNNING: &str = "([^"]+)";/m.exec(read("src-tauri/src/updates.rs"))[1];
     expect(hooks).toContain(`Delete "$LOCALAPPDATA\\\${BUNDLEID}\\${running}"`);
