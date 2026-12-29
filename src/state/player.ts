@@ -11,7 +11,7 @@ export interface PlayerStore {
 /** Player status and queue; changes a few times per track. */
 export const usePlayerStore = create<PlayerStore>(() => ({ state: null, queue: null }));
 
-/** Playback position; changes up to ten times per second, so only the progress display reads it. */
+/** Playback position; changes about five times per second, so only what moves with the music reads it. */
 export const usePositionStore = create<Position>(() => ({ positionMs: 0, durationMs: null }));
 
 /**

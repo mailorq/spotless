@@ -11,7 +11,7 @@ Date verified: 2026-10-20 (npm registry through `npm view`, Tauri 2.12.4 sources
 
 ## Decision
 
-- State lives in zustand stores. The playback position has its own store, so the position updates (at most ten per second) re-render only the components that show it.
+- State lives in zustand stores. The playback position has its own store, so the position updates (about five per second) re-render only the components that show it. The bars that mark the playing track move with these updates and not with an animation: a frame costs about as much whatever changes in it, and this way the bars and the progress share one.
 - Translations use a small typed dictionary per locale with `Intl.PluralRules`; the interface is English only, and a missing key in a locale is a type error. i18next is reconsidered if the interface needs interpolation beyond named values, lazy loading or more locales.
 - Only `src/ipc` calls `invoke` and `listen`. Commands and payloads are typed by hand to match `crates/app/src/view.rs`; Rust tests pin the JSON shape. A generated binding (tauri-specta) is not used until its support for Tauri 2.12 is verified.
 - Every application command is listed in `src-tauri/build.rs` and granted one by one in `capabilities/default.json`.

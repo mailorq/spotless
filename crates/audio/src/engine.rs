@@ -15,8 +15,11 @@ use crate::output::{DeviceFault, DeviceOutput, Output};
 use crate::queue::{EntryId, QueueContents, QueueEntry};
 use crate::session::{Session, SessionStatus};
 
-/// Position updates are sent at most this often, as the interface needs no more.
-pub const POSITION_INTERVAL: Duration = Duration::from_millis(100);
+/// How often the engine looks after the track, which bounds the gap before the next one.
+const TICK: Duration = Duration::from_millis(100);
+/// While a track plays, its position is reported after it moved this far: every second tick, as
+/// each report makes the interface draw a frame. A jump further than this shows at once.
+const POSITION_STEP: Duration = Duration::from_millis(150);
 /// At most this many upcoming entries are sent with a queue update.
 pub const QUEUE_VIEW_LIMIT: usize = 1_000;
 /// A device lost again sooner than this after reopening is given up on.
@@ -250,7 +253,7 @@ impl Engine {
         self.emit_queue();
         // Position updates follow a clock, not the stream of commands, so a burst of commands
         // (dragging the volume slider) does not multiply them.
-        let mut next_tick = Instant::now() + POSITION_INTERVAL;
+        let mut next_tick = Instant::now() + TICK;
         loop {
             let wait = next_tick.saturating_duration_since(Instant::now());
             match receiver.recv_timeout(wait) {
@@ -268,7 +271,7 @@ impl Engine {
             if Instant::now() >= next_tick {
                 self.release_if_idle();
                 self.emit_position();
-                next_tick = Instant::now() + POSITION_INTERVAL;
+                next_tick = Instant::now() + TICK;
             }
         }
         // A dropped session fades out over `RAMP`; the output closes only after the fade has played.
@@ -598,7 +601,8 @@ impl Engine {
 
     fn emit_position(&mut self) {
         let position = self.position();
-        if position == self.last_position {
+        let playing = self.controller.snapshot().status == PlaybackStatus::Playing;
+        if !worth_reporting(playing, self.last_position, position) {
             return;
         }
         let had_position = self.last_position.is_some();
@@ -616,6 +620,15 @@ impl Engine {
             }),
             None => {}
         }
+    }
+}
+
+/// Whether `position` is to be reported after `last`: any change, but only a visible one while
+/// the track moves on by itself.
+fn worth_reporting(playing: bool, last: Option<Duration>, position: Option<Duration>) -> bool {
+    match (last, position) {
+        (Some(last), Some(position)) if playing => last.abs_diff(position) >= POSITION_STEP,
+        _ => last != position,
     }
 }
 
@@ -938,7 +951,7 @@ mod tests {
         harness.wait_for("the paused track restarted", |event| {
             matches!(event, Event::Position { position, .. } if *position < Duration::from_secs(1))
         });
-        thread::sleep(POSITION_INTERVAL * 2);
+        thread::sleep(TICK * 2);
         for event in harness.events.try_iter() {
             let current = match event {
                 Event::State(state) => state.current,
@@ -1092,7 +1105,7 @@ mod tests {
             thread::sleep(Duration::from_millis(10));
         }
         harness.fault_from(1, DeviceFault::Unavailable);
-        thread::sleep(POSITION_INTERVAL * 3);
+        thread::sleep(TICK * 3);
         for event in harness.events.try_iter() {
             if let Event::State(state) = event {
                 assert_eq!(state.status, PlaybackStatus::Playing, "{state:?}");
@@ -1194,6 +1207,20 @@ mod tests {
             unreachable!()
         };
         assert_eq!(duration, Some(Duration::from_secs(5)));
+    }
+
+    #[test]
+    fn a_playing_track_reports_every_second_tick_and_every_jump() {
+        let at = |millis| Some(Duration::from_millis(millis));
+        // The output takes sound in blocks, so a tick moves the position by a little more or less.
+        assert!(!worth_reporting(true, at(1_000), at(1_110)));
+        assert!(worth_reporting(true, at(1_000), at(1_190)));
+        assert!(worth_reporting(true, at(1_000), at(0)));
+        assert!(worth_reporting(true, None, at(0)));
+        assert!(worth_reporting(true, at(1_000), None));
+        assert!(worth_reporting(false, at(1_000), at(1_001)));
+        assert!(!worth_reporting(false, at(1_000), at(1_000)));
+        assert!(!worth_reporting(false, None, None));
     }
 
     #[test]
