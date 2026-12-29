@@ -40,6 +40,8 @@ pub(crate) struct Tools {
     /// Held while the tool folder is read or replaced as a whole.
     looking: Mutex<()>,
     cleaned: AtomicBool,
+    /// The last check of the content found no usable tools, so a look at the folder is no answer.
+    refused: AtomicBool,
     /// One installation at a time: they share the folders.
     pub running: Slot,
 }
@@ -91,6 +93,7 @@ impl Tools {
                 .map(PathBuf::from),
             looking: Mutex::default(),
             cleaned: AtomicBool::new(false),
+            refused: AtomicBool::new(false),
             running: Slot::default(),
         }
     }
@@ -100,9 +103,19 @@ impl Tools {
             Some(dir) => Toolset::unpinned(dir),
             None => Toolset::installed(&self.folders.as_ref()?.installed, self.build?),
         };
+        self.refused.store(found.is_err(), Ordering::Relaxed);
         found
             .inspect_err(|error| journal::failed("ffmpeg and ffprobe are not available", error))
             .ok()
+    }
+
+    /// Whether the installed tools seem to be there, without reading them.
+    fn seem_installed(&self) -> bool {
+        self.unpinned.is_none()
+            && !self.refused.load(Ordering::Relaxed)
+            && self
+                .target()
+                .is_ok_and(|(build, folders)| Toolset::looks_installed(&folders.installed, build))
     }
 
     /// Removes, once, what an installation that was killed left behind.
@@ -160,9 +173,10 @@ impl Tools {
 pub struct Installation(Running);
 
 impl App {
-    /// Finds the tools unless import has them. A second call waits for the first one. They are
-    /// hashed as a whole, which takes seconds when the disk has not read them lately.
-    pub fn look_for_tools(&self) {
+    /// Finds and checks the tools unless import has them. A second call waits for the first one.
+    /// They are hashed as a whole, which takes seconds when the disk has not read them lately, so
+    /// this is left to the first use.
+    pub(crate) fn look_for_tools(&self) {
         let _looking = self.tools.hold();
         self.tools.clean_up();
         if !self.imports.has_tools()
@@ -170,15 +184,25 @@ impl App {
         {
             self.imports.equip(tools);
         }
+    }
+
+    /// Removes what an installation or import that was killed left behind.
+    pub fn clean_up(&self) {
+        {
+            let _looking = self.tools.hold();
+            self.tools.clean_up();
+        }
         if let Some(library) = self.library.opened() {
-            // Empties the quarantine ahead of the first import; what fails here fails there again.
-            let _ = self.imports.ingest(library);
+            self.imports.empty_quarantine(library);
         }
     }
 
     pub fn tools_status(&self) -> view::ToolsStatus {
-        self.look_for_tools();
-        self.tools.status(self.imports.has_tools())
+        let found = self.imports.has_tools() || self.tools.seem_installed() || {
+            self.look_for_tools();
+            self.imports.has_tools()
+        };
+        self.tools.status(found)
     }
 
     /// Starts an installation; `None` when the tools are there. Tools in use cannot be replaced,
@@ -500,6 +524,32 @@ mod tests {
         assert!(!app.imports.has_tools());
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn installed_tools_are_read_at_the_first_use_and_offered_again_when_they_are_damaged() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = App::with_player(None, Tools::new(Some(dir.path())));
+        assert_eq!(app.tools_status().state, view::ToolsState::Missing);
+
+        // Files of the right names and sizes, which hold nothing.
+        let folder = dir.path().join("tools");
+        fs::create_dir(&folder).unwrap();
+        for file in BUILDS[0].files {
+            let made = File::create(folder.join(file.name)).unwrap();
+            made.set_len(file.bytes).unwrap();
+        }
+        // The look before found nothing, so this one reads the files.
+        assert_eq!(app.tools_status().state, view::ToolsState::Missing);
+
+        let app = App::with_player(None, Tools::new(Some(dir.path())));
+        let library = Library::create(dir.path().join("library")).unwrap();
+        app.bind(library).unwrap();
+        assert_eq!(app.tools_status().state, view::ToolsState::Ready);
+        assert!(!app.imports.has_tools());
+        assert_eq!(app.can_import(), Err(CommandError::ImportUnavailable));
+        assert_eq!(app.tools_status().state, view::ToolsState::Missing);
+    }
+
     #[test]
     fn what_a_killed_installation_left_goes_unless_another_process_installs() {
         let dir = tempfile::tempdir().unwrap();
@@ -521,11 +571,11 @@ mod tests {
         let folders = app.tools.folders.as_ref().unwrap();
         let other = folders.claim().unwrap();
         assert!(matches!(folders.claim(), Err(CommandError::ToolsBusy)));
-        app.look_for_tools();
+        app.clean_up();
         assert!(left.iter().all(|file| file.exists()));
 
         drop(other);
-        app.look_for_tools();
+        app.clean_up();
         assert!(
             left[1..]
                 .iter()

@@ -93,7 +93,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         media_keys::attach(app),
     ));
     app.manage(Arc::clone(&core));
-    tauri::async_runtime::spawn_blocking(move || core.look_for_tools());
+    tauri::async_runtime::spawn_blocking(move || core.clean_up());
     Ok(())
 }
 

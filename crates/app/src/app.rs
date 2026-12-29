@@ -111,8 +111,6 @@ impl App {
     pub(crate) fn bind(&self, library: Library) -> Result<(), CommandError> {
         let library = Arc::new(library);
         self.library.set(Arc::clone(&library))?;
-        // Fails while ffmpeg is not found; import asks again.
-        let _ = self.imports.ingest(&library);
         self.resume_listening(&library);
         Ok(())
     }

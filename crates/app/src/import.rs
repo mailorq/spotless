@@ -101,6 +101,15 @@ impl Imports {
         checks.tools.is_some() || checks.ingest.is_some()
     }
 
+    /// Removes what an import that was killed left in the quarantine. What fails here fails again
+    /// at the next import, which reports it.
+    pub fn empty_quarantine(&self, library: &Library) {
+        let mut checks = self.checks();
+        if checks.quarantine.is_none() {
+            checks.quarantine = quarantine(library).ok();
+        }
+    }
+
     /// Checks files in the quarantine of `library`, the only library this process opens.
     pub fn ingest(&self, library: &Library) -> Result<Arc<Ingest>, CommandError> {
         let mut checks = self.checks();
@@ -471,6 +480,19 @@ mod tests {
         imports.equip(tools_in(again.path()));
         imports.ingest(&library).unwrap();
         assert!(work.exists());
+    }
+
+    #[test]
+    fn what_a_killed_import_left_goes_without_ffmpeg() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = Library::create(dir.path().join("library")).unwrap();
+        let work = library
+            .quarantine_dir()
+            .unwrap()
+            .join("019b5f00-0000-7000-8000-000000000001");
+        std::fs::create_dir(&work).unwrap();
+        Imports::new().empty_quarantine(&library);
+        assert!(!work.exists());
     }
 
     #[test]

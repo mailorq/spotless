@@ -189,6 +189,17 @@ impl Toolset {
         })
     }
 
+    /// Whether `dir` looks like an installation of `build`, told from the names and sizes of the
+    /// files. Quick, and no proof: only what `installed` returns can be started.
+    pub fn looks_installed(dir: &Path, build: &Build) -> bool {
+        let names: Vec<&str> = build.files.iter().map(|file| file.name).collect();
+        let as_pinned = |file: &PinnedFile| {
+            fs::symlink_metadata(dir.join(file.name))
+                .is_ok_and(|metadata| metadata.is_file() && metadata.len() == file.bytes)
+        };
+        build.files.iter().all(as_pinned) && ensure_only(dir, &names).is_ok()
+    }
+
     /// The binaries in `dir` without a hash check, for tests and development builds that use
     /// a locally installed ffmpeg.
     pub fn unpinned(dir: &Path) -> Result<Self, ToolError> {
