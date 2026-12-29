@@ -14,6 +14,8 @@ mod tools;
 mod updates;
 
 use std::sync::Arc;
+#[cfg(windows)]
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use spotless_application::App;
 use tauri::plugin::{Builder as PluginBuilder, TauriPlugin};
@@ -71,8 +73,31 @@ fn create_main_window(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>
     let window = window
         .title_bar_style(tauri::TitleBarStyle::Overlay)
         .hidden_title(true);
-    window.build()?;
+    let window = window.build()?;
+    #[cfg(windows)]
+    rest_while_minimized(&window);
     Ok(())
+}
+
+/// Hides the web view while the window is minimised, as it goes on drawing by itself.
+#[cfg(windows)]
+fn rest_while_minimized(window: &tauri::WebviewWindow) {
+    let webview: tauri::Webview = AsRef::<tauri::Webview>::as_ref(window).clone();
+    let resting = AtomicBool::new(false);
+    window.on_window_event(move |event| {
+        if !matches!(event, tauri::WindowEvent::Resized(_)) {
+            return;
+        }
+        let minimized = webview.window().is_minimized().unwrap_or(false);
+        if resting.swap(minimized, Ordering::Relaxed) != minimized {
+            // Fails only for a window that is gone.
+            let _ = if minimized {
+                webview.hide()
+            } else {
+                webview.show()
+            };
+        }
+    });
 }
 
 fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
