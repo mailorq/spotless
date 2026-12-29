@@ -41,6 +41,8 @@ deny = [
         "tauri-plugin-log",
         "tauri-plugin-updater",
     ] },
+    { crate = "tauri-plugin-log", wrappers = ["spotless-app"] },
+    { crate = "tauri-plugin-updater", wrappers = ["spotless-app"] },
 ]
 
 [sources]

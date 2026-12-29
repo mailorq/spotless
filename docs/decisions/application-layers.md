@@ -13,7 +13,7 @@ The interface is a web page in a Tauri window. What the application does, such a
 - The operations take and give plain values, which `crates/app/src/view.rs` defines, and check every input: the interface is not trusted. Files and folders of the user are referred to by an id; only the window crate passes a path in, the one the system dialog gave.
 - An operation blocks the thread it runs on, and the window crate picks the thread. `App` needs no async runtime around it: the download of ffmpeg starts one of its own.
 - What changed reaches the interface through the `Shell` trait, the media overlay through `MediaControls`. Both are called from the threads of the application.
-- `cargo deny` refuses a dependency on `tauri` from any crate but the window crate and the plugins of Tauri (`bans.deny` in `deny.toml`), so the border cannot be crossed by accident.
+- `cargo deny` refuses a dependency on `tauri` or one of its plugins from any crate but the window crate (`bans.deny` in `deny.toml`), so the border cannot be crossed by accident.
 
 ## Sources
 
