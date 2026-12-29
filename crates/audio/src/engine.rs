@@ -31,6 +31,9 @@ const IDLE_RELEASE: Duration = Duration::from_secs(60);
 #[cfg(test)]
 const IDLE_RELEASE: Duration = Duration::from_millis(300);
 
+/// A position and the duration of its track.
+type Place = (Duration, Option<Duration>);
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
     PlayTracks {
@@ -204,7 +207,8 @@ struct Engine {
     sender: Sender<Message>,
     random: SplitMix64,
     last_state: Option<PlayerState>,
-    last_position: Option<Duration>,
+    /// The position last sent, with the duration.
+    last_position: Option<Place>,
     /// Revision of the queue contents last sent.
     sent_revision: u64,
     /// When the output was last reopened after a device loss.
@@ -600,7 +604,7 @@ impl Engine {
     }
 
     fn emit_position(&mut self) {
-        let position = self.position();
+        let position = self.position().map(|position| (position, self.duration()));
         let playing = self.controller.snapshot().status == PlaybackStatus::Playing;
         if !worth_reporting(playing, self.last_position, position) {
             return;
@@ -608,8 +612,7 @@ impl Engine {
         let had_position = self.last_position.is_some();
         self.last_position = position;
         match position {
-            Some(position) => {
-                let duration = self.duration();
+            Some((position, duration)) => {
                 (self.on_event)(Event::Position { position, duration });
             }
             // Consumers keep the last position until told otherwise: when the track is
@@ -623,12 +626,14 @@ impl Engine {
     }
 }
 
-/// Whether `position` is to be reported after `last`: any change, but only a visible one while
+/// Whether `place` is to be reported after `last`: any change, but only a visible one while
 /// the track moves on by itself.
-fn worth_reporting(playing: bool, last: Option<Duration>, position: Option<Duration>) -> bool {
-    match (last, position) {
-        (Some(last), Some(position)) if playing => last.abs_diff(position) >= POSITION_STEP,
-        _ => last != position,
+fn worth_reporting(playing: bool, last: Option<Place>, place: Option<Place>) -> bool {
+    match (last, place) {
+        (Some((last, length)), Some((position, duration))) if playing && length == duration => {
+            last.abs_diff(position) >= POSITION_STEP
+        }
+        _ => last != place,
     }
 }
 
@@ -1211,11 +1216,19 @@ mod tests {
 
     #[test]
     fn a_playing_track_reports_every_second_tick_and_every_jump() {
-        let at = |millis| Some(Duration::from_millis(millis));
+        let of = |length, millis| {
+            Some((
+                Duration::from_millis(millis),
+                Some(Duration::from_millis(length)),
+            ))
+        };
+        let at = |millis| of(60_000, millis);
         // The output takes sound in blocks, so a tick moves the position by a little more or less.
         assert!(!worth_reporting(true, at(1_000), at(1_110)));
         assert!(worth_reporting(true, at(1_000), at(1_190)));
         assert!(worth_reporting(true, at(1_000), at(0)));
+        // The next track, skipped to right after the start of this one.
+        assert!(worth_reporting(true, at(100), of(30_000, 20)));
         assert!(worth_reporting(true, None, at(0)));
         assert!(worth_reporting(true, at(1_000), None));
         assert!(worth_reporting(false, at(1_000), at(1_001)));
