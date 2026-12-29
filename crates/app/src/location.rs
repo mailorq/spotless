@@ -351,17 +351,22 @@ pub struct SharedLibrary {
     known: Condvar,
 }
 
-/// The opening of the recorded library. Ends the wait for it when dropped, also by a panic.
+/// The opening of the recorded library. Whoever waits for the library goes on when it is
+/// dropped, also by a panic.
 pub struct Opening<'a>(&'a SharedLibrary);
 
 impl Drop for Opening<'_> {
     fn drop(&mut self) {
-        self.0.answer(|missing| {
-            missing.get_or_insert(Missing::Failed {
-                root: None,
-                error: CommandError::LibraryUnavailable,
-            });
+        let shared = self.0;
+        let mut missing = shared
+            .missing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        missing.get_or_insert(Missing::Failed {
+            root: None,
+            error: CommandError::LibraryUnavailable,
         });
+        shared.known.notify_all();
     }
 }
 
@@ -375,7 +380,7 @@ impl Default for SharedLibrary {
 }
 
 impl SharedLibrary {
-    /// Whoever asks for the library waits until an `Opening` of it ends or has an answer.
+    /// Whoever asks for the library waits until an `Opening` of it ends.
     pub fn opening() -> Self {
         Self {
             opened: OnceLock::new(),
@@ -400,26 +405,18 @@ impl SharedLibrary {
 
     /// The open library, once it is known whether the recorded one opened.
     fn settled(&self) -> Option<&Arc<Library>> {
-        if self.opened().is_none() {
-            self.missing();
-        }
+        self.missing();
         self.opened()
     }
 
     pub fn set(&self, library: Arc<Library>) -> Result<(), CommandError> {
-        let set = self.opened.set(library);
-        self.answer(|missing| {
-            missing.get_or_insert_default();
-        });
-        set.map_err(|_| CommandError::InvalidInput)
+        self.opened
+            .set(library)
+            .map_err(|_| CommandError::InvalidInput)
     }
 
     pub fn miss(&self, missing: Missing) {
-        self.answer(|known| *known = Some(missing));
-    }
-
-    fn answer(&self, change: impl FnOnce(&mut Option<Missing>)) {
-        change(&mut self.missing.lock().unwrap_or_else(PoisonError::into_inner));
+        *self.missing.lock().unwrap_or_else(PoisonError::into_inner) = Some(missing);
         self.known.notify_all();
     }
 
@@ -823,12 +820,14 @@ mod tests {
         };
 
         let shared = Arc::new(SharedLibrary::opening());
-        let asked = ask(&shared);
         assert!(shared.opened().is_none(), "looking does not wait");
         let opening = shared.begin();
         shared.set(Arc::clone(&library)).unwrap();
-        assert_eq!(asked.recv().unwrap(), Ok(library.root().to_path_buf()));
+        assert!(shared.opened().is_some());
+        // What the opening does after that, such as putting the queue back, comes first.
+        let asked = ask(&shared);
         drop(opening);
+        assert_eq!(asked.recv().unwrap(), Ok(library.root().to_path_buf()));
         assert!(shared.get().is_ok());
 
         let shared = Arc::new(SharedLibrary::opening());

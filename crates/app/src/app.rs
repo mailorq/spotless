@@ -98,7 +98,7 @@ impl App {
         let opening = Arc::clone(&app);
         thread::spawn(move || {
             opening.open_recorded();
-            opening.clean_up_tools();
+            opening.clean_up();
         });
         app
     }
@@ -123,8 +123,15 @@ impl App {
         let library = Arc::new(library);
         self.library.set(Arc::clone(&library))?;
         self.resume_listening(&library);
-        self.imports.empty_quarantine(&library);
         Ok(())
+    }
+
+    /// Removes what an import or an installation of ffmpeg that was killed left behind.
+    fn clean_up(&self) {
+        self.clean_up_tools();
+        if let Some(library) = self.library.opened() {
+            self.imports.empty_quarantine(library);
+        }
     }
 
     /// Puts back the queue of the last run of this library, paused where it was left.
@@ -158,14 +165,19 @@ impl App {
     /// Puts the library into the offered folder. With one open already the application has to
     /// start again, which the answer says; the running import, if any, stops on the way.
     pub fn use_library(&self, folder: u64) -> Result<UseOutcome, CommandError> {
-        self.location
-            .use_offer(folder, &self.library, |library| self.bind(library))
+        let outcome = self
+            .location
+            .use_offer(folder, &self.library, |library| self.bind(library))?;
+        self.clean_up();
+        Ok(outcome)
     }
 
     /// Opens the recorded library after the start could not.
     pub fn retry_library(&self) -> Result<(), CommandError> {
         self.location
-            .retry(&self.library, |library| self.bind(library))
+            .retry(&self.library, |library| self.bind(library))?;
+        self.clean_up();
+        Ok(())
     }
 
     pub fn begin_update(&self) -> Result<Update, CommandError> {
@@ -278,7 +290,7 @@ mod tests {
     }
 
     #[test]
-    fn the_recorded_library_opens_without_holding_up_the_start() {
+    fn what_is_asked_right_after_the_start_waits_for_the_recorded_library() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("library");
         drop(Library::create(&root).unwrap());
