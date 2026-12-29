@@ -5,10 +5,10 @@
 
 use std::path::Path;
 
+use spotless_application::view::{self, CommandError};
 use tauri::{AppHandle, State};
 
-use crate::commands::AppState;
-use crate::ipc::{self, CommandError};
+use crate::commands::Core;
 use crate::journal;
 
 /// Where releases are published; the manifest, the setup and the page of a release are under it.
@@ -38,7 +38,7 @@ impl Updates {
 pub async fn update_check(
     app: AppHandle,
     updates: State<'_, Updates>,
-) -> Result<Option<ipc::UpdateInfo>, CommandError> {
+) -> Result<Option<view::UpdateInfo>, CommandError> {
     platform::check(&app, &updates).await
 }
 
@@ -47,15 +47,15 @@ pub async fn update_check(
 #[tauri::command]
 pub async fn update_install(
     app: AppHandle,
-    state: State<'_, AppState>,
+    core: Core<'_>,
     updates: State<'_, Updates>,
 ) -> Result<(), CommandError> {
-    platform::install(&app, &state, &updates).await
+    platform::install(&app, &core, &updates).await
 }
 
 #[tauri::command]
-pub fn update_cancel(state: State<'_, AppState>) {
-    state.updating.cancel();
+pub fn update_cancel(app: Core<'_>) {
+    app.cancel_update();
 }
 
 /// Shows the page of the release the last check found, for copies that cannot install it.
@@ -75,22 +75,19 @@ mod platform {
     use std::os::windows::fs::MetadataExt;
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicU64, Ordering};
-    use std::sync::{Mutex, MutexGuard, PoisonError};
+    use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
     use std::thread;
     use std::time::{Duration, Instant};
 
-    use spotless_core::Cancel;
+    use spotless_application::view::{self, CommandError};
+    use spotless_application::{App, Cancel, GITHUB_HOSTS, Throttle, cancelled};
     use tauri::utils::{config::BundleType, platform::bundle_type};
     use tauri::{AppHandle, Emitter, Manager, Url};
     use tauri_plugin_updater::{Error, UpdaterExt};
     use tokio::sync::Notify;
 
     use super::{RELEASES, Updates};
-    use crate::commands::AppState;
-    use crate::ipc::{self, CommandError};
     use crate::journal;
-    use crate::slot::cancelled;
-    use crate::tools::{GITHUB_HOSTS, Throttle};
 
     const CHECK_TIME_LIMIT: Duration = Duration::from_secs(20);
     const DOWNLOAD_TIME_LIMIT: Duration = Duration::from_secs(30 * 60);
@@ -307,7 +304,7 @@ mod platform {
     pub async fn check(
         app: &AppHandle,
         updates: &Updates,
-    ) -> Result<Option<ipc::UpdateInfo>, CommandError> {
+    ) -> Result<Option<view::UpdateInfo>, CommandError> {
         let failed = |error: Error| {
             journal::failed("new releases could not be checked", &error);
             CommandError::UpdateCheckFailed
@@ -330,7 +327,7 @@ mod platform {
                     }
                 }))
             })
-            .on_before_exit(move || exiting.state::<AppState>().before_update())
+            .on_before_exit(move || exiting.state::<Arc<App>>().before_update())
             .build()
             .map_err(failed)?;
         let question = updates.found.ask();
@@ -342,7 +339,7 @@ mod platform {
             }
             release.timeout = Some(DOWNLOAD_TIME_LIMIT);
         }
-        let info = found.as_ref().map(|release| ipc::UpdateInfo {
+        let info = found.as_ref().map(|release| view::UpdateInfo {
             version: release.version.clone(),
             notes: release
                 .body
@@ -355,8 +352,8 @@ mod platform {
         Ok(info)
     }
 
-    fn report(app: &AppHandle, phase: ipc::UpdatePhase, received: u64, total: Option<u64>) {
-        let progress = ipc::UpdateProgress {
+    fn report(app: &AppHandle, phase: view::UpdatePhase, received: u64, total: Option<u64>) {
+        let progress = view::UpdateProgress {
             phase,
             received,
             total,
@@ -418,7 +415,7 @@ mod platform {
                 wake.notify_one();
             }
             if throttle.due(Instant::now(), Some(received) == total) {
-                report(&window, ipc::UpdatePhase::Downloading, received, total);
+                report(&window, view::UpdatePhase::Downloading, received, total);
             }
         };
         let download = async {
@@ -430,24 +427,22 @@ mod platform {
 
     pub async fn install(
         app: &AppHandle,
-        state: &AppState,
+        core: &App,
         updates: &Updates,
     ) -> Result<(), CommandError> {
         let release = updates.found.found().clone();
         let release = release.ok_or(CommandError::InvalidInput)?;
         let place = updates.folder.as_ref().filter(|_| can_install(app));
         let place = place.ok_or(CommandError::InvalidInput)?;
-        let running = state.updating.begin().ok_or(CommandError::UpdateBusy)?;
-        // Held until the process ends: the installer would cut either of them off.
-        let _import = state.imports.begin()?;
-        let _tools = state.tools.running.begin().ok_or(CommandError::ToolsBusy)?;
-        let bytes = download(app, &release, &running.cancel).await?;
+        // Held until the process ends.
+        let update = core.begin_update()?;
+        let bytes = download(app, &release, update.cancel()).await?;
         // The installer closes every copy that runs, whatever it does. Held until the end.
         let _alone = place
             .copies
             .alone()
             .ok_or(CommandError::UpdateOtherWindow)?;
-        report(app, ipc::UpdatePhase::Installing, 0, None);
+        report(app, view::UpdatePhase::Installing, 0, None);
         let not_started = |error: &(dyn std::error::Error + 'static)| {
             journal::failed("the installer could not be started", error);
             CommandError::UpdateNotStarted
@@ -632,8 +627,8 @@ mod platform {
     use tauri::AppHandle;
 
     use super::Updates;
-    use crate::commands::AppState;
-    use crate::ipc::{self, CommandError};
+    use spotless_application::App;
+    use spotless_application::view::{self, CommandError};
 
     #[derive(Default)]
     pub struct Found;
@@ -650,14 +645,14 @@ mod platform {
     pub async fn check(
         _app: &AppHandle,
         _updates: &Updates,
-    ) -> Result<Option<ipc::UpdateInfo>, CommandError> {
+    ) -> Result<Option<view::UpdateInfo>, CommandError> {
         // Not `Ok(None)`, which says that nothing newer is out.
         Err(CommandError::UpdateCheckFailed)
     }
 
     pub async fn install(
         _app: &AppHandle,
-        _state: &AppState,
+        _core: &App,
         _updates: &Updates,
     ) -> Result<(), CommandError> {
         Err(CommandError::InvalidInput)

@@ -16,9 +16,10 @@ spotless-core.workspace = true
 spotless-audio.workspace = true
 spotless-import.workspace = true
 spotless-ingest.workspace = true
+spotless-net.workspace = true
 spotless-sidecar.workspace = true
 spotless-storage.workspace = true
-tokio = { version = "1.53.3", features = ["time"] }
+tokio = { version = "1.53.3", features = ["macros", "rt", "time"] }
 
 [dev-dependencies]
 tempfile.workspace = true

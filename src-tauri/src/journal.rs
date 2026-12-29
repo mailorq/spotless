@@ -10,11 +10,10 @@ use std::path::Path;
 use log::{LevelFilter, error};
 use spotless_application::journal::TARGET;
 use spotless_application::journal::echo;
-pub use spotless_application::journal::{failed, note, unanswered, warn};
+pub use spotless_application::journal::{failed, note, warn};
+use spotless_application::view::CommandError;
 use tauri::{AppHandle, Manager, Runtime};
 use tauri_plugin_log::{Builder, RotationStrategy, Target, TargetKind, attach_logger};
-
-use crate::ipc::CommandError;
 
 const FILE_NAME: &str = "spotless";
 const MAX_FILE_BYTES: u128 = 1 << 20;

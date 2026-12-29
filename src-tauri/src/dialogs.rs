@@ -3,9 +3,9 @@ use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver};
 
 use rfd::FileDialog;
+use spotless_application::view::CommandError;
 use tauri::WebviewWindow;
 
-use crate::ipc::CommandError;
 use crate::journal;
 
 /// Shows the native dialog `open` asks for over `window`; `None` when the user closed it. The
