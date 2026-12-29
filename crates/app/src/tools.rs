@@ -331,15 +331,8 @@ fn download(
     cancel: &Cancel,
     progress: &(dyn Fn(u64, Option<u64>) + Send + Sync),
 ) -> Result<(), CommandError> {
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(|error| {
-            journal::failed("ffmpeg could not be downloaded", &error);
-            CommandError::DownloadFailed
-        })?;
     // The client belongs to the runtime it is made in.
-    runtime.block_on(async {
+    on_own_runtime(async {
         let client = HttpClient::new(ClientConfig::new(&GITHUB_HOSTS)).map_err(net_error)?;
         if let Some(folder) = target.parent() {
             fs::create_dir_all(folder).map_err(|error| write_error(&error))?;
@@ -354,6 +347,22 @@ fn download(
             }
         }
     })
+    .map_err(|error| {
+        journal::failed("ffmpeg could not be downloaded", &error);
+        CommandError::DownloadFailed
+    })?
+}
+
+/// Runs `work` to its end. A blocking call it gave up, such as the lookup of a name that the
+/// system does not answer, is left behind: it cannot be stopped, and a cancelled download and
+/// the exit would wait for it.
+fn on_own_runtime<T>(work: impl Future<Output = T>) -> io::Result<T> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let result = runtime.block_on(work);
+    runtime.shutdown_background();
+    Ok(result)
 }
 
 fn install_archive(
@@ -388,7 +397,7 @@ impl Throttle {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
+    use std::sync::{Arc, mpsc};
 
     use spotless_core::check_url;
     use spotless_sidecar::{BUILDS, ToolKind};
@@ -451,6 +460,23 @@ mod tests {
             )
         }));
         assert_eq!(result.unwrap(), Err(CommandError::ToolsCancelled));
+    }
+
+    #[test]
+    fn a_blocking_call_that_hangs_is_not_waited_for() {
+        let (started, start) = mpsc::channel();
+        let (release, released) = mpsc::channel::<()>();
+        let began = Instant::now();
+        on_own_runtime(async move {
+            tokio::task::spawn_blocking(move || {
+                started.send(()).unwrap();
+                let _ = released.recv_timeout(Duration::from_secs(10));
+            });
+            start.recv().unwrap();
+        })
+        .unwrap();
+        assert!(began.elapsed() < Duration::from_secs(5));
+        drop(release);
     }
 
     #[test]
