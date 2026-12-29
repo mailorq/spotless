@@ -186,15 +186,9 @@ impl App {
         }
     }
 
-    /// Removes what an installation or import that was killed left behind.
-    pub fn clean_up(&self) {
-        {
-            let _looking = self.tools.hold();
-            self.tools.clean_up();
-        }
-        if let Some(library) = self.library.opened() {
-            self.imports.empty_quarantine(library);
-        }
+    pub(crate) fn clean_up_tools(&self) {
+        let _looking = self.tools.hold();
+        self.tools.clean_up();
     }
 
     pub fn tools_status(&self) -> view::ToolsStatus {
@@ -571,11 +565,11 @@ mod tests {
         let folders = app.tools.folders.as_ref().unwrap();
         let other = folders.claim().unwrap();
         assert!(matches!(folders.claim(), Err(CommandError::ToolsBusy)));
-        app.clean_up();
+        app.clean_up_tools();
         assert!(left.iter().all(|file| file.exists()));
 
         drop(other);
-        app.clean_up();
+        app.clean_up_tools();
         assert!(
             left[1..]
                 .iter()

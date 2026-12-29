@@ -2,6 +2,7 @@
 use std::path::Path;
 use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::thread;
 use std::time::Duration;
 
 use spotless_audio::{Command, Player};
@@ -57,16 +58,17 @@ impl Update {
 }
 
 impl App {
-    /// Starts the player and opens the recorded library. `data` is the folder of the files of
-    /// this application on this computer. Without any of them the application runs on and says
-    /// what is missing when it is asked for.
+    /// Starts the player and, on a thread of its own, opens the recorded library: a large one
+    /// takes seconds to check. Operations that need the library wait for it. `data` is the folder
+    /// of the files of this application on this computer. Without any of them the application
+    /// runs on and says what is missing when it is asked for.
     pub fn start(
         data: Option<&Path>,
         shell: Arc<dyn Shell>,
         controls: Option<Box<dyn MediaControls>>,
-    ) -> Self {
+    ) -> Arc<Self> {
         let location = Location::new(data);
-        let library = Arc::new(SharedLibrary::default());
+        let library = Arc::new(SharedLibrary::opening());
         let listening = Listening::start(data);
         let snapshot = Arc::new(Mutex::new(Snapshot::default()));
         let player = Player::start(
@@ -81,7 +83,7 @@ impl App {
         )
         .inspect_err(|error| journal::failed("the player could not be started", error))
         .ok();
-        let app = Self {
+        let app = Arc::new(Self {
             shell,
             player: Mutex::new(player),
             plays: AtomicU64::new(0),
@@ -92,15 +94,24 @@ impl App {
             tools: Tools::new(data),
             updating: Slot::default(),
             listening,
-        };
-        match app.location.start() {
-            Ok(opened) => {
-                // A new state has no library yet, so binding cannot fail.
-                let _ = app.bind(opened);
-            }
-            Err(missing) => app.library.miss(missing),
-        }
+        });
+        let opening = Arc::clone(&app);
+        thread::spawn(move || {
+            opening.open_recorded();
+            opening.clean_up_tools();
+        });
         app
+    }
+
+    fn open_recorded(&self) {
+        let _opening = self.library.begin();
+        match self.location.start() {
+            Ok(opened) => {
+                // Nothing else can have opened one: that waits for this to end.
+                let _ = self.bind(opened);
+            }
+            Err(missing) => self.library.miss(missing),
+        }
     }
 
     pub(crate) fn library(&self) -> Result<&Library, CommandError> {
@@ -112,6 +123,7 @@ impl App {
         let library = Arc::new(library);
         self.library.set(Arc::clone(&library))?;
         self.resume_listening(&library);
+        self.imports.empty_quarantine(&library);
         Ok(())
     }
 
@@ -262,6 +274,25 @@ mod tests {
         app.shutdown();
         assert_eq!(wal(), 0);
         assert_eq!(app.pause(), Err(CommandError::PlayerUnavailable));
+        app.shutdown();
+    }
+
+    #[test]
+    fn the_recorded_library_opens_without_holding_up_the_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("library");
+        drop(Library::create(&root).unwrap());
+        let app = App::start(Some(dir.path()), Arc::new(Nobody), None);
+        assert!(app.tracks(10, 0).unwrap().is_empty());
+        assert!(matches!(
+            app.library_location(),
+            LibraryLocation::Open { .. }
+        ));
+        app.shutdown();
+
+        let empty = tempfile::tempdir().unwrap();
+        let app = App::start(Some(empty.path()), Arc::new(Nobody), None);
+        assert_eq!(app.tracks(10, 0), Err(CommandError::LibraryNotChosen));
         app.shutdown();
     }
 

@@ -6,7 +6,7 @@ use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 
 use serde::{Deserialize, Serialize};
 use spotless_storage::{FolderState, Library, StorageError};
@@ -344,37 +344,98 @@ fn start(paths: Option<&Paths>) -> Result<Library, Missing> {
 
 /// The library of this process. It is opened at the start, or later when the user chooses a
 /// folder while none is open; it is never replaced while the process runs.
-#[derive(Default)]
 pub struct SharedLibrary {
     opened: OnceLock<Arc<Library>>,
-    /// Why none is open; meaningless once one is.
-    missing: Mutex<Missing>,
+    /// Why none is open; meaningless once one is. Unknown while the recorded one is being opened.
+    missing: Mutex<Option<Missing>>,
+    known: Condvar,
+}
+
+/// The opening of the recorded library. Ends the wait for it when dropped, also by a panic.
+pub struct Opening<'a>(&'a SharedLibrary);
+
+impl Drop for Opening<'_> {
+    fn drop(&mut self) {
+        self.0.answer(|missing| {
+            missing.get_or_insert(Missing::Failed {
+                root: None,
+                error: CommandError::LibraryUnavailable,
+            });
+        });
+    }
+}
+
+impl Default for SharedLibrary {
+    fn default() -> Self {
+        Self {
+            missing: Mutex::new(Some(Missing::default())),
+            ..Self::opening()
+        }
+    }
 }
 
 impl SharedLibrary {
-    pub fn get(&self) -> Result<&Arc<Library>, CommandError> {
-        self.opened.get().ok_or_else(|| self.missing().code())
+    /// Whoever asks for the library waits until an `Opening` of it ends or has an answer.
+    pub fn opening() -> Self {
+        Self {
+            opened: OnceLock::new(),
+            missing: Mutex::new(None),
+            known: Condvar::new(),
+        }
     }
 
+    pub fn begin(&self) -> Opening<'_> {
+        Opening(self)
+    }
+
+    /// Waits while the recorded library is being opened.
+    pub fn get(&self) -> Result<&Arc<Library>, CommandError> {
+        self.settled().ok_or_else(|| self.missing().code())
+    }
+
+    /// The open library, if there is one yet.
     pub fn opened(&self) -> Option<&Arc<Library>> {
         self.opened.get()
     }
 
+    /// The open library, once it is known whether the recorded one opened.
+    fn settled(&self) -> Option<&Arc<Library>> {
+        if self.opened().is_none() {
+            self.missing();
+        }
+        self.opened()
+    }
+
     pub fn set(&self, library: Arc<Library>) -> Result<(), CommandError> {
-        self.opened
-            .set(library)
-            .map_err(|_| CommandError::InvalidInput)
+        let set = self.opened.set(library);
+        self.answer(|missing| {
+            missing.get_or_insert_default();
+        });
+        set.map_err(|_| CommandError::InvalidInput)
     }
 
     pub fn miss(&self, missing: Missing) {
-        *self.missing.lock().unwrap_or_else(PoisonError::into_inner) = missing;
+        self.answer(|known| *known = Some(missing));
+    }
+
+    fn answer(&self, change: impl FnOnce(&mut Option<Missing>)) {
+        change(&mut self.missing.lock().unwrap_or_else(PoisonError::into_inner));
+        self.known.notify_all();
     }
 
     fn missing(&self) -> Missing {
-        self.missing
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        let mut missing = self.missing.lock().unwrap_or_else(PoisonError::into_inner);
+        loop {
+            match &*missing {
+                Some(known) => return known.clone(),
+                None => {
+                    missing = self
+                        .known
+                        .wait(missing)
+                        .unwrap_or_else(PoisonError::into_inner);
+                }
+            }
+        }
     }
 }
 
@@ -439,7 +500,7 @@ impl Location {
 
     pub fn status(&self, library: &SharedLibrary) -> view::LibraryLocation {
         let text = |path: &Path| path.to_string_lossy().into_owned();
-        if let Some(opened) = library.opened() {
+        if let Some(opened) = library.settled() {
             return view::LibraryLocation::Open {
                 path: text(opened.root()),
                 available_bytes: available(opened.root()),
@@ -461,7 +522,7 @@ impl Location {
 
     /// Offers the suggested folder, for a start without a library.
     pub fn suggest(&self, library: &SharedLibrary) -> Result<view::FolderOffer, CommandError> {
-        if library.opened().is_some() {
+        if library.settled().is_some() {
             return Err(CommandError::InvalidInput);
         }
         let paths = self
@@ -489,7 +550,7 @@ impl Location {
             .as_ref()
             .ok_or(CommandError::LibraryUnavailable)?;
         let _changing = self.changing.begin().ok_or(CommandError::LibraryBusy)?;
-        let open = library.opened().map(|library| library.root());
+        let open = library.settled().map(|library| library.root());
         let place = self.offered(folder, open.is_some())?;
         if open.is_some_and(|open| resolved(open) == resolved(&place.root)) {
             return Ok(UseOutcome::Current);
@@ -517,7 +578,7 @@ impl Location {
         bind: impl FnOnce(Library) -> Result<(), CommandError>,
     ) -> Result<(), CommandError> {
         let _changing = self.changing.begin().ok_or(CommandError::LibraryBusy)?;
-        if library.opened().is_some() {
+        if library.settled().is_some() {
             return Ok(());
         }
         match self.start() {
@@ -743,6 +804,45 @@ mod tests {
                 error: CommandError::LibraryDamaged
             })
         );
+    }
+
+    #[test]
+    fn whoever_asks_waits_until_the_recorded_library_opened_or_did_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("library");
+        let library = Arc::new(Library::create(&root).unwrap());
+        let ask = |shared: &Arc<SharedLibrary>| {
+            let (shared, (answer, asked)) = (Arc::clone(shared), std::sync::mpsc::channel());
+            std::thread::spawn(move || {
+                let root = shared.get().map(|library| library.root().to_path_buf());
+                answer.send(root).unwrap();
+            });
+            let early = asked.recv_timeout(std::time::Duration::from_millis(50));
+            assert!(early.is_err(), "answered before anything was known");
+            asked
+        };
+
+        let shared = Arc::new(SharedLibrary::opening());
+        let asked = ask(&shared);
+        assert!(shared.opened().is_none(), "looking does not wait");
+        let opening = shared.begin();
+        shared.set(Arc::clone(&library)).unwrap();
+        assert_eq!(asked.recv().unwrap(), Ok(library.root().to_path_buf()));
+        drop(opening);
+        assert!(shared.get().is_ok());
+
+        let shared = Arc::new(SharedLibrary::opening());
+        let asked = ask(&shared);
+        let opening = shared.begin();
+        shared.miss(Missing::NotChosen);
+        drop(opening);
+        assert_eq!(asked.recv().unwrap(), Err(CommandError::LibraryNotChosen));
+
+        // An end without an answer, as after a panic.
+        let shared = Arc::new(SharedLibrary::opening());
+        let asked = ask(&shared);
+        drop(shared.begin());
+        assert_eq!(asked.recv().unwrap(), Err(CommandError::LibraryUnavailable));
     }
 
     #[test]

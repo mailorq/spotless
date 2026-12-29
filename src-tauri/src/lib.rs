@@ -87,13 +87,11 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         .ok();
     app.manage(Updates::new(data_dir.as_deref()));
     let app = app.handle();
-    let core = Arc::new(App::start(
+    app.manage(App::start(
         data_dir.as_deref(),
         Arc::new(Window(app.clone())),
         media_keys::attach(app),
     ));
-    app.manage(Arc::clone(&core));
-    tauri::async_runtime::spawn_blocking(move || core.clean_up());
     Ok(())
 }
 
