@@ -33,7 +33,8 @@ impl App {
     ) -> Result<PlaylistCard, CommandError> {
         let playlist = playlist_id(playlist)?;
         let library = Arc::clone(self.library.get()?);
-        let ingest = self.imports.ingest(&library)?;
+        // An import may have given the tools up while the user looked for the picture.
+        let ingest = self.checker()?;
         // The interface asks for one cover at a time; only one that was loaded again can ask for
         // more.
         let running = self

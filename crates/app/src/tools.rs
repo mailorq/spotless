@@ -186,6 +186,7 @@ impl App {
         }
     }
 
+    /// Removes what an installation that was killed left behind.
     pub(crate) fn clean_up_tools(&self) {
         let _looking = self.tools.hold();
         self.tools.clean_up();
@@ -432,6 +433,27 @@ mod tests {
     }
 
     #[test]
+    fn a_download_may_run_on_a_blocking_thread_of_another_runtime() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join(PARTIAL_ARCHIVE);
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let result = runtime.block_on(runtime.spawn_blocking(move || {
+            let cancel = Cancel::new();
+            cancel.cancel();
+            download(
+                "https://github.com/ffmpeg.zip",
+                1,
+                &target,
+                &cancel,
+                &|_, _| {},
+            )
+        }));
+        assert_eq!(result.unwrap(), Err(CommandError::ToolsCancelled));
+    }
+
+    #[test]
     fn a_full_disk_has_its_own_code() {
         let full = || io::Error::from(ErrorKind::StorageFull);
         assert_eq!(net_error(NetError::Write(full())), CommandError::NoSpace);
@@ -542,6 +564,28 @@ mod tests {
         assert!(!app.imports.has_tools());
         assert_eq!(app.can_import(), Err(CommandError::ImportUnavailable));
         assert_eq!(app.tools_status().state, view::ToolsState::Missing);
+    }
+
+    #[test]
+    fn a_cover_looks_for_the_tools_an_import_gave_up() {
+        let dir = tempfile::tempdir().unwrap();
+        for kind in [ToolKind::Ffmpeg, ToolKind::Ffprobe] {
+            fs::write(dir.path().join(kind.file_name()), b"tool").unwrap();
+        }
+        let app = app_with(dir.path(), dir.path());
+        app.bind(Library::create(dir.path().join("library")).unwrap())
+            .unwrap();
+        let playlist = app.create_playlist("Mix", &[]).unwrap().id;
+        assert_eq!(app.can_choose_cover(&playlist), Ok(()));
+        // While the user looks for the picture.
+        app.imports.drop_tools();
+        let picture = dir.path().join("picture.png");
+        fs::write(&picture, b"no picture").unwrap();
+        // Refused for what it is, which takes the tools.
+        assert_eq!(
+            app.choose_cover(&playlist, &picture),
+            Err(CommandError::PictureRefused)
+        );
     }
 
     #[test]
